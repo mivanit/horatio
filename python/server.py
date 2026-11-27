@@ -2132,10 +2132,14 @@ async def collect_history_sample(
     # Every whole-machine reading, so the stacked chart never stacks one as a part.
     power_totals: list[str] = []
     hw_fans: dict[str, float] = {}
+    fan_labels: dict[str, str] = {}
     for sensor in temps_data:
         value_hw: float | None = _round(sensor.get("value"), 1)
         if sensor.get("type") == hwmon.FAN and value_hw is not None:
-            hw_fans[sensor.get("id") or sensor["label"]] = value_hw
+            fan_key = sensor.get("id") or sensor["label"]
+            hw_fans[fan_key] = value_hw
+            if sensor.get("id"):
+                fan_labels[fan_key] = sensor["label"]
         elif sensor.get("type") == hwmon.POWER and value_hw is not None:
             power[sensor["label"]] = value_hw
             if sensor.get("total"):
@@ -2207,6 +2211,8 @@ async def collect_history_sample(
         )
     if hw_fans:
         record["fans"] = hw_fans
+    if fan_labels:
+        record["fan_labels"] = fan_labels
     if temps:
         record["temps"] = temps
     st: dict[str, Any]
@@ -6714,8 +6720,8 @@ class _HistRow(NamedTuple):
         if self.scale == "load":
             return 0.0, max(float(os.cpu_count() or 1), top)
         if self.scale == "temp":
-            thr: float = _num(self.threshold) or 60.0
-            return 20.0, max(thr + 10, top)
+            thr: float = _default_temp_limit(self.threshold)
+            return min(20.0, thr - 10), max(thr + 10, top)
         return 0.0, max(top, 1.0)
 
 
@@ -6866,11 +6872,16 @@ def _temp_limit(label: str, default: float) -> float:
     return default
 
 
+def _default_temp_limit(value: object) -> float:
+    limit = _num(value)
+    return 60.0 if limit is None else limit
+
+
 def _worst_temp(record: dict[str, Any], threshold: object) -> float | None:
     """The hottest reading measured against each sensor's own limit, on the
     global threshold's scale: a sensor 20 °C under its own 95 °C limit counts as
     20 °C under the global one. None without readings."""
-    base: float = _num(threshold) or 60.0
+    base: float = _default_temp_limit(threshold)
     shifted: list[float] = [
         v - (_temp_limit(label, base) - base)
         for label, v in (
@@ -6884,7 +6895,7 @@ def _worst_temp(record: dict[str, Any], threshold: object) -> float | None:
 def _temp_key(value: object, threshold: object) -> str:
     v: float | None
     t: float
-    v, t = _num(value), _num(threshold) or 60.0
+    v, t = _num(value), _default_temp_limit(threshold)
     if v is None:
         return "muted"
     return "ok" if v < t - 10 else "temp_mid" if v < t else "error"
@@ -7001,7 +7012,10 @@ def _render_latest(
             else _paint(
                 f"{_fmt(t, '.0f')}{deg}",
                 _temp_key(
-                    t, _temp_limit(f"GPU {idx}", _num(th.get("temp_celsius")) or 60.0)
+                    t,
+                    _temp_limit(
+                        f"GPU {idx}", _default_temp_limit(th.get("temp_celsius"))
+                    ),
                 ),
                 color,
             )

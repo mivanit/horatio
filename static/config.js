@@ -145,6 +145,7 @@ function escapeHtml(str) {
 let pollingInterval = null;
 let slowPollingInterval = null;
 let isConnected = true;
+let dashboardReady = false;
 let disconnectTime = null;
 
 // Per-card connection tracking (keys match data-card-id attributes)
@@ -772,6 +773,15 @@ function aggregateCoreTemps(entries) {
     cores: rangeStats(entries.filter(e => CORE_TEMP_LABEL.test(e.label)).map(e => e.value)),
     rest: entries.filter(e => !CORE_TEMP_LABEL.test(e.label)),
   };
+}
+
+// A cooler core with a lower limit can be the one in danger. The band keeps
+// its actual min/max geometry; its colour follows the most severe real reading.
+function worstCoreTemperature(entries) {
+  const severity = t => t.value >= t.critical ? 2 : t.value >= t.warning ? 1 : 0;
+  return entries.filter(t => CORE_TEMP_LABEL.test(t.label)).reduce((worst, t) =>
+    !worst || severity(t) > severity(worst) ||
+    (severity(t) === severity(worst) && t.value - t.warning > worst.value - worst.warning) ? t : worst, null);
 }
 
 function formatTimeAgo(timestamp) {

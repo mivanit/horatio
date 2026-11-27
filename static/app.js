@@ -1948,6 +1948,21 @@ function syncProcessTableHeader(table) {
 
 // Fetch slow-changing data; CPU/System Info retry until their permanent caches fill.
 async function fetchSlowData() {
+  if (slowPollPending) return slowPollPending;
+  slowPollPending = queueSlowRefresh(fetchSlowDataOnce);
+  try { await slowPollPending; } finally { slowPollPending = null; }
+}
+let slowRefreshTail = Promise.resolve();
+let slowPollPending = null;
+const manualRefreshPending = new Map();
+// Scheduled polls coalesce; explicit refreshes run after the current observation.
+// A late response can never overwrite a newer manual refresh of the same card.
+function queueSlowRefresh(work) {
+  const pending = slowRefreshTail.then(work);
+  slowRefreshTail = pending.catch(() => {});
+  return pending;
+}
+async function fetchSlowDataOnce() {
   // Taken before any await: the capture stamps below must not drift with how
   // long this tick's other fetches (the public-IP lookup) took.
   const tickAt = Date.now();
@@ -2040,18 +2055,18 @@ async function fetchSlowData() {
 
   // Not awaited with the rest: the public-IP lookup can take its whole timeout
   // when the WAN is down, and nothing below depends on it.
-  ipPromise.then(ipInfo => {
+  const ipRender = ipPromise.then(ipInfo => guard('ip-info', () => {
     if (ipInfo.ok) {
       if (!ipInfo.cached) {
         updateCache('ipInfo', ipInfo.data);
       }
-      guard('ip-info', () => renderIpInfo(ipInfo.data));
+      renderIpInfo(ipInfo.data);
     } else {
       const ipContent = document.getElementById('ip-info-content');
       ipContent.innerHTML = '<div class="info-item text-error">Error loading IP info</div>';
       updateCardNoData('ip-info', false);
     }
-  });
+  }));
 
   const [fs, mail, storageHealth, sensorsSnap, services, alarmsLog] = await Promise.all([
     drivesPromise, mailPromise, storageHealthPromise, sensorsPromise, servicesPromise, alarmsPromise, infoPromise
@@ -2178,6 +2193,9 @@ async function fetchSlowData() {
       })
       .finally(() => { networkCapture.requestPending = false; });
   }
+  // Rendering the other cards happens above; retain ownership until the
+  // independent IP request also finishes, so it cannot race the next refresh.
+  await ipRender;
 }
 
 // One poll at a time: safeFetch's 5 s timeout is longer than the 2 s poll, so a
@@ -2605,7 +2623,6 @@ async function fetchDataOnce() {
         warning: s.warning ?? thresholds.temp_celsius, critical: s.critical ?? 90
       }));
       sensors.data.filter(s => s.type === 'fan_speed' && s.value != null).forEach(s => {
-        if (s.id) fanDisplayNames.set(s.id, s.label);
         fans.push(s);
       });
       // hwmon power (the server's reader; Glances and the Lua backend have none).
@@ -2714,11 +2731,12 @@ async function fetchDataOnce() {
     // is the [min, max] span (a floating bar; tempsChartConfig); the rest stays.
     const { cores, rest: nonCores } = aggregateCoreTemps(temps);
     if (cores) {
-      const first = temps.find(t => CORE_TEMP_LABEL.test(t.label));
+      const worst = worstCoreTemperature(temps);
       temps.length = 0;
-      temps.push({ label: 'Cores', value: [cores.min, cores.max], warning: first.warning, critical: first.critical }, ...nonCores);
+      temps.push({ label: 'Cores', coreBand: true, value: [cores.min, cores.max], colorValue: worst.value, warning: worst.warning, critical: worst.critical }, ...nonCores);
     }
     charts.temps._cores = cores;
+    charts.temps._coreBandIndex = temps.findIndex(t => t.coreBand);
     const hi = t => Array.isArray(t.value) ? t.value[1] : (t.value || 0);   // the reading that colours and warns
 
     // Temperatures chart
@@ -2728,8 +2746,8 @@ async function fetchDataOnce() {
       tempsCard.style.display = '';
       charts.temps.data.labels = temps.map(t => abbreviateSensorLabel(t.label));
       charts.temps.data.datasets[0].data = temps.map(t => t.value ?? 0);
-      charts.temps.data.datasets[0].backgroundColor = temps.map(t => getTempColor(hi(t), t.warning, t.critical));
-      charts.temps.data.datasets[1].data = temps.map(t => t.label === 'Cores' ? cores.median : null);   // the median tick
+      charts.temps.data.datasets[0].backgroundColor = temps.map(t => getTempColor(t.colorValue ?? hi(t), t.warning, t.critical));
+      charts.temps.data.datasets[1].data = temps.map(t => t.coreBand ? cores.median : null);   // the median tick
       charts.temps.update();
       const maxTemp = Math.max(...temps.map(hi));
       tempsValueEl.style.color = '';
@@ -2737,7 +2755,7 @@ async function fetchDataOnce() {
       updateCardNoData('temps', true);
       // Orange when any sensor is at or over ITS OWN line (>= matches getTempColor),
       // not when the hottest sensor (usually a GPU under load) is over the chassis line.
-      updateCardWarning('temps', temps.filter(t => hi(t) >= t.warning).length, 0);
+      updateCardWarning('temps', temps.filter(t => (t.colorValue ?? hi(t)) >= t.warning).length, 0);
     } else if (sensors.ok && (gpu.ok || gpu.errorType === 'unavailable') &&
                !getCache('sensors')?.temps?.length &&
                !getCache('storageHealth')?.drives?.some(d => d.temperature_c != null)) {
@@ -2759,6 +2777,7 @@ async function fetchDataOnce() {
       // exactly one, measured against its own axis.
       const pct = f => f.unit === '%';
       charts.fans.data.labels = fans.map(f => tempDisplayLabel(f.id || f.label, f.label));
+      charts.fans._sensorDetails = fans.map(f => `${f.id || f.label} · ${f.unit === '%' ? '%' : 'RPM'}`);
       charts.fans.data.datasets[0].data = fans.map(f => pct(f) ? null : f.value || 0);
       charts.fans.data.datasets[1].data = fans.map(f => pct(f) ? f.value : null);
       charts.fans.options.scales.y1.display = fans.some(pct);
@@ -2912,7 +2931,7 @@ async function fetchDataOnce() {
 
 // Startup may finish after Pause or Reconnect. Keep one timer per polling loop.
 function startPolling() {
-  if (!isConnected) return;
+  if (!dashboardReady || !isConnected) return;
   // A hidden tab does not poll (see the visibilitychange handler).
   if (typeof document !== 'undefined' && document.hidden) return;
   if (pollingInterval === null) pollingInterval = setInterval(fetchData, pollInterval);
@@ -2973,8 +2992,10 @@ function toggleConnection() {
     // Resume polling
     isConnected = true;
     disconnectTime = null;
-    fetchSlowData();
-    fetchData();
+    if (dashboardReady) {
+      fetchSlowData();
+      fetchData();
+    }
     startPolling();
     btn.textContent = 'Disconnect';
     btn.classList.remove('disconnected');
@@ -3053,7 +3074,8 @@ loadConfig().then(async () => {
   await fetchEndpointList();
   hideUnavailableCards();
   initProcessTableListeners();  // Set up event delegation once
-  if (isConnected) {
+  dashboardReady = true;
+  if (isConnected && !document.hidden) {
     fetchSlowData();
     fetchData();
   }
@@ -3074,7 +3096,7 @@ document.addEventListener('visibilitychange', () => {
     pollingInterval = null;
     slowPollingInterval = null;
     hiddenSince = Date.now();
-  } else if (isConnected) {
+  } else if (dashboardReady && isConnected) {
     if (hiddenSince !== null) {
       fillHistoryGaps(Math.min(Math.floor((Date.now() - hiddenSince) / pollInterval), historyLength));
       hiddenSince = null;
@@ -3374,6 +3396,16 @@ historyLengthBtn.addEventListener('click', () => {
 
 // Manual refresh handlers
 async function refreshData(cacheKey, btn) {
+  if (manualRefreshPending.has(cacheKey)) return manualRefreshPending.get(cacheKey);
+  btn.classList.add('refreshing');
+  const pending = queueSlowRefresh(() => refreshDataOnce(cacheKey, btn));
+  manualRefreshPending.set(cacheKey, pending);
+  try { await pending; } finally {
+    manualRefreshPending.delete(cacheKey);
+    btn.classList.remove('refreshing');
+  }
+}
+async function refreshDataOnce(cacheKey, btn) {
   btn.classList.add('refreshing');
   // The cache is NOT cleared first: the fetch below is unconditional anyway, and
   // the fast poll draws fans/power/drive temps from the cache, so a cleared one
@@ -3767,7 +3799,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
       if (!t) return null;
       const { cores, rest } = aggregateCoreTemps(Object.entries(t).map(([label, value]) => ({ label, value })));
       const out = cores ? { 'Cores min': cores.min, 'Cores max': cores.max, 'Cores median': cores.median, 'Cores mean': cores.mean } : {};
-      rest.forEach(e => { out[e.label] = e.value; });
+      rest.forEach(e => { out[sensorReadingKey(e.label)] = e.value; });
       // The hottest reading of the record, whatever sensor it was (cores, board, GPUs).
       const all = Object.values(t).filter(v => typeof v === 'number' && Number.isFinite(v));
       out['Max'] = all.length ? Math.max(...all) : null;
@@ -3776,9 +3808,12 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
     case 'fans':
       // RPM fans, then GPU fans in percent (their own record field; drawn on the
       // chart's second axis).
-      return record.fans || record.gpu_fans ? { ...record.fans, ...record.gpu_fans } : null;
+      return record.fans || record.gpu_fans ? Object.fromEntries([
+        ...Object.entries(record.fans || {}).map(([key, value]) => [sensorReadingKey(key), value]),
+        ...Object.entries(record.gpu_fans || {}).map(([key, value]) => [sensorReadingKey(key, '%'), value]),
+      ]) : null;
     case 'power':
-      return record[metric] ?? null;  // Full dict of sensor -> value
+      return record.power ? Object.fromEntries(Object.entries(record.power).map(([key, value]) => [sensorReadingKey(key), value])) : null;
     case 'load':
       return record.load ? {
         min1: record.load.min1,
@@ -3854,11 +3889,11 @@ function powerStack(record) {
   // Older collectors recorded per-PSU inputs beside components. Keep those
   // readings in raw history, but never stack them beside CPU/GPU consumption.
   const parts = Object.fromEntries(Object.entries(record.power).filter(([k]) =>
-    !totals.has(k) && !/^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(k)));
+    !totals.has(k) && !/^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(k)).map(([key, value]) => [sensorReadingKey(key), value]));
   const total = powerTotalKey(record);
   if (total) {
     const measured = Object.values(parts).reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
-    parts.other = (parts.other ?? 0) + Math.max(0, record.power[total] - measured);
+    parts.other = Math.max(0, record.power[total] - measured);
   }
   return parts;
 }
@@ -4106,7 +4141,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       let values = records.map(r => stack ? powerStack(r) : extractHistoryValue(r, metric));
       // GPU fans are percent, not RPM: never in the RPM band, always on the y1 axis.
       const pctSensors = new Set(metric === 'fans'
-        ? records.flatMap(r => r?.gpu_fans && typeof r.gpu_fans === 'object' ? Object.keys(r.gpu_fans) : []) : []);
+        ? records.flatMap(r => r?.gpu_fans && typeof r.gpu_fans === 'object' ? Object.keys(r.gpu_fans).map(k => sensorReadingKey(k, '%')) : []) : []);
       const band = metric === 'temps' ? 'Cores' : metric === 'fans' && mode === 'range' ? 'Fans' : null;
       if (band === 'Fans') {
         values = values.map(v => {
@@ -4136,7 +4171,8 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         [`${band} max`]: { borderDash: [4, 4], borderWidth: 1, pointRadius: 0, fill: '-1' },
         [`${band} mean`]: { borderDash: [2, 3], borderWidth: 1, pointRadius: 0 },
       } : {};
-      const displayLabels = ['temps', 'fans', 'power'].includes(metric) ? historySensorLabels(sensors) : sensors;
+      const metadata = metric === 'fans' ? Object.fromEntries(records.flatMap(r => Object.entries(r.fan_labels || {}))) : {};
+      const displayLabels = historySensorLabels(sensors, metadata);
       datasets = sensors.map((sensor, i) => {
         const data = values.map(v => v?.[sensor] ?? null);
         const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
@@ -4464,6 +4500,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         callbacks: {
           title: (ctx) => new Date(ctx[0].parsed.x).toLocaleString(),
           label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1)}${ctx.dataset.unitSuffix ?? displayUnit}`,
+          afterLabel: (ctx) => {
+            if (!ctx.dataset.sensorKey || !datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) return '';
+            return sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · ');
+          },
           // Stacked power: the rows are the parts, so add their sum.
           footer: (items) => {
             if (!items.length) return '';

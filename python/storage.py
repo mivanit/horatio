@@ -366,7 +366,7 @@ def physical_rows(
     selected = sample([], inventory, config, lambda *_: None)["drives"]
     by_device = {
         d["device"]: d
-        for d in health.get("drives", [])
+        for d in (health.get("drives") or [])
         if isinstance(d, dict) and d.get("device")
     }
     fresh = health.get("status") == "ok"

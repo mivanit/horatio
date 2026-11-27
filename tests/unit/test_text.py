@@ -170,3 +170,17 @@ def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
         patch.dict(server.TEMP_THRESHOLDS, {"P40": 75}),
     ):
         assert server._paint("70°C", "temp_mid", True) in gpu_row()
+
+
+def test_zero_global_temperature_limit_is_valid() -> None:
+    import server
+
+    assert server._default_temp_limit(0) == 0
+    assert server._default_temp_limit(None) == 60
+    assert server._default_temp_limit(float("nan")) == 60
+    assert server._temp_key(1, 0) == "error"
+    assert server._temp_key(-1, 0) == "temp_mid"
+    assert server._worst_temp({"temps": {"Board": 1}}, 0) == 1
+    row = server._HistRow("t", "Temperature", [1.0], ".0f", "temp", 0, "temp")
+    low, high = row.bounds()
+    assert low < high and low <= 0 <= high

@@ -5,6 +5,16 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Fan history labels use recorded metadata instead of the latest live inventory;
+  older IDs honor aliases and have readable fallbacks before the first poll.
+  Tooltips distinguish duplicate names. Generated chart summaries and GPU fan
+  percentages no longer collide with real sensor names or RPM readings.
+- Core-temperature bands respect each core's own limits; a global temperature
+  threshold of zero now works in text output too.
+- Coalesce slow dashboard polls and serialize manual refreshes with them so an
+  older response cannot overwrite a newer one. Reconnect and visibility changes
+  wait for configuration and endpoint discovery before starting polling.
+
 - Separate Physical Drives, Filesystems and ZFS Pools views and resource histories.
   Physical capacity is no longer shown as the usage of attached filesystems;
   ZFS dataset space no longer masquerades as pool capacity. Bind aliases use

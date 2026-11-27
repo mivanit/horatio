@@ -276,7 +276,7 @@ async function testStartupReadTimeouts() {
       const calls = { fast: 0, slow: 0, intervals: 0 };
       const context = vm.createContext({
         availableEndpoints: null, dashboardConfig: {}, thresholds: {}, limits: { network_mbps: 1250 },
-        isConnected: true, pollingInterval: null, slowPollingInterval: null,
+        isConnected: true, dashboardReady: true, pollingInterval: null, slowPollingInterval: null,
         pollInterval: 2000, SLOW_POLL_INTERVAL: 30000, AbortController, console: { warn() {} },
         fetch: (url, options) => fetch(`http://127.0.0.1:${server.address().port}/${phase}${url}`, options),
         setTimeout(callback, delay) {
@@ -287,7 +287,7 @@ async function testStartupReadTimeouts() {
         },
         clearTimeout(timer) { timers.delete(timer); clearTimeout(timer); },
         setInterval() { return ++calls.intervals; },
-        applyConfigToDom() {}, hideUnavailableCards() {}, initProcessTableListeners() {},
+        document: { hidden: false }, applyConfigToDom() {}, hideUnavailableCards() {}, initProcessTableListeners() {},
         fetchData() { calls.fast++; }, fetchSlowData() { calls.slow++; },
       });
       evaluate(context,
@@ -603,13 +603,13 @@ function testTempLabelsAndLimits() {
   assert.equal(context.tempDisplayLabel(fan, 'amdgpu fan1'), 'Original fan alias', 'display aliases do not require migration to ids');
   assert.equal(context.tempDisplayLabel(fan, 'Processor Fan'), 'Processor Fan', 'an available kernel label wins over an id-built name');
   const otherFan = fan.replace('01:00.0', '02:00.0');
-  evaluate(context, `fanDisplayNames.set('${fan}', 'Processor Fan'); fanDisplayNames.set('${otherFan}', 'Processor Fan');`);
-  assert.deepEqual(plain(context.historySensorLabels([fan, otherFan])), ['Processor Fan', 'Processor Fan'],
+  const fanLabels = { [fan]: 'Processor Fan', [otherFan]: 'Processor Fan' };
+  assert.deepEqual(plain(context.historySensorLabels([fan, otherFan], fanLabels)), ['Processor Fan', 'Processor Fan'],
     'equal sensor names do not grow path suffixes');
   const removedFan = fan.replace('01:00.0', '03:00.0');
   context.dashboardConfig.sensor_labels[removedFan] = 'Old GPU fan';
-  assert.deepEqual(plain(context.historySensorLabels([removedFan])), [removedFan],
-    'an unresolved old fan identity keeps its raw key, without an alias or invented name');
+  assert.deepEqual(plain(context.historySensorLabels([removedFan])), ['Old GPU fan'],
+    'an explicit alias works before a live poll and for removed hardware');
   assert.equal(context.tempDisplayLabel('legacy fan'), 'legacy fan');
   const composite = 'Composite [pci0000:00/0000:01:00.0/temp1]';
   assert.equal(context.tempDisplayLabel(composite), 'Composite', 'an unambiguous history label hides its physical path');
@@ -638,6 +638,22 @@ function testTempLabelsAndLimits() {
   ]);
   assert.equal(aggregated.cores.median, 50, 'old and physical-key CPU samples retain their core band');
   assert.deepEqual(plain(aggregated.rest), [{ label: composite, value: 30 }]);
+  context.dashboardConfig.temp_thresholds = { 'Core 1': 40 };
+  context.sensors.data = [
+    { type: 'temperature_core', label: 'Core 0', value: 70, warning: 80, critical: 90 },
+    { type: 'temperature_core', label: 'Core 1', value: 50, warning: 80, critical: 90 },
+    { type: 'temperature_core', label: 'Cores', value: 30, warning: 80, critical: 90 },
+  ];
+  context.tickTemps();
+  assert.deepEqual(plain(context.charts.temps.data.datasets[0].data), [[50, 70], 30]);
+  assert.equal(context.charts.temps.data.datasets[0].backgroundColor[0], '50/40/90', 'the cooler core exceeds its own limit');
+  assert.deepEqual(plain(context.charts.temps.data.datasets[1].data), [60, null], 'a real Cores sensor is not the generated core band');
+  assert.equal(context.charts.temps._coreBandIndex, 0, 'band tooltips use the generated row identity');
+  context.dashboardConfig.temp_thresholds = { 'Core 1': 60 };
+  context.tickTemps();
+  assert.equal(context.charts.temps.data.datasets[0].backgroundColor[0], '70/80/90', 'the hottest core is not judged against a cooler core limit');
+  assert.deepEqual(context.errors, []);
+
 }
 
 function testTempsWithoutSensors() {
@@ -973,14 +989,16 @@ function testPowerFromHwmonAndTotals() {
   context.dashboardConfig.sensor_labels = { 'f71889ed fan1': 'CPU fan' };
   context.tickTemps();
   assert.deepEqual(plain(context.charts.fans.data.labels), ['CPU fan']);
-  assert.equal(context.tempDisplayLabel('@platform/controller0/acme/fan1'), 'CPU fan', 'history can use the current inventory label without changing its key');
-  assert.deepEqual(plain(context.historySensorLabels(['f71889ed fan1', '@platform/controller0/acme/fan1'])),
-    ['f71889ed fan1', 'CPU fan'], 'the old label stays raw while current fan inventory supplies its alias');
-  assert.deepEqual(plain(context.historySensorLabels(['f71889ed fan1'])), ['f71889ed fan1'],
-    'current fan inventory also identifies legacy-only ranges');
+  const recordedLabels = { '@platform/controller0/acme/fan1': 'f71889ed fan1' };
+  assert.equal(context.tempDisplayLabel('@platform/controller0/acme/fan1'), 'acme fan1 (controller0)', 'live inventory does not mutate history label resolution');
+  assert.deepEqual(plain(context.historySensorLabels(['f71889ed fan1', '@platform/controller0/acme/fan1'], recordedLabels)),
+    ['f71889ed fan1', 'CPU fan'], 'record metadata identifies the counterpart within this history window');
+  assert.deepEqual(plain(context.historySensorLabels(['f71889ed fan1'])), ['CPU fan'],
+    'live inventory cannot falsely mark a legacy-only range as replaced');
   context.sensors.data.push({ type: 'fan_speed', id: '@platform/controller1/acme/fan1', label: 'f71889ed fan1', value: 900 });
   context.tickTemps();
   assert.deepEqual(plain(context.charts.fans.data.labels), ['CPU fan', 'CPU fan'], 'live fan bars also omit path suffixes');
+  assert.notEqual(context.charts.fans._sensorDetails[0], context.charts.fans._sensorDetails[1], 'tooltips distinguish identically named devices');
   assert.deepEqual(context.errors, []);
 }
 
@@ -1016,7 +1034,7 @@ async function testPausedStatus() {
     dom.elements.get('status').querySelector = selector => dom.elements.get(selector.slice(1));
     let finish;
     const completed = new Promise(resolve => { finish = resolve; });
-    const context = vm.createContext({ ...dom, isConnected: true, pollingInterval: 1, slowPollingInterval: 2,
+    const context = vm.createContext({ ...dom, isConnected: true, dashboardReady: true, pollingInterval: 1, slowPollingInterval: 2,
       disconnectTime: null, clearInterval() {}, cardStatus: { cpu: { ok } },
       COLORS: { success: 'green', errorLight: 'red', partial: 'orange' },
       async fetchDataOnce() { await completed; context.updateConnectionStatus(); },
@@ -1047,7 +1065,7 @@ async function testStartupPolling() {
     const timers = new Map(), calls = { fast: 0, slow: 0, setup: 0 };
     let nextTimer = 1;
     const context = vm.createContext({
-      ...dom, isConnected: true, pollingInterval: null, slowPollingInterval: null, disconnectTime: null,
+      ...dom, isConnected: true, dashboardReady: false, pollingInterval: null, slowPollingInterval: null, disconnectTime: null,
       pollInterval: 2000, SLOW_POLL_INTERVAL: 30000, historyLength: 3,
       COLORS: { success: 'green', errorLight: 'red', partial: 'orange' }, cardStatus: { cpu: { ok: true } },
       dataCache: Object.fromEntries(['drives', 'processes', 'networkProcesses', 'diskProcesses', 'cpuInfo', 'systemInfo', 'gpuInfo']
@@ -1071,7 +1089,8 @@ async function testStartupPolling() {
     if (action !== 'normal') context.toggleConnection();
     if (action === 'pause-resume') {
       context.toggleConnection();
-      assert.equal(timers.size, 2);
+      assert.equal(timers.size, 0, 'reconnect waits for configuration and discovery');
+      assert.deepEqual([calls.fast, calls.slow], [0, 0]);
     }
     finishDiscovery();
     await context.startup;
@@ -1265,31 +1284,38 @@ async function testStaticInfoRecovery() {
   evaluate(context, 'dataCache.ipInfo.lastUpdate = null;');
   const pendingPoll = context.fetchSlowData().then(() => { finished = true; });
   await new Promise(setImmediate);
-  assert.equal(finished, true, 'the slow poll does not wait for the IP lookup');
+  assert.equal(finished, false, 'the slow refresh retains ownership while IP is pending');
   assert.equal(rendered.cpu.length, 1, 'metadata renders before the pending IP lookup finishes');
   assert.equal(calls['/api/4/uptime'], 2, 'one uptime request per slow poll');
+  const joinedPoll = context.fetchSlowData();
+  const refreshButton = { classList: { add() {}, remove() {} } };
+  const manual = context.refreshData('cpuInfo', refreshButton);
+  const duplicateManual = context.refreshData('cpuInfo', refreshButton);
+  await new Promise(setImmediate);
+  assert.equal(calls['/api/4/uptime'], 2, 'another scheduled tick joins the pending poll');
+  assert.equal(calls['/api/cpu-info'], 2, 'manual refresh waits until the older poll settles');
   finishIp({ ok: true, data: [] });
-  await pendingPoll;
+  await Promise.all([pendingPoll, joinedPoll, manual, duplicateManual]);
   pendingIp = null;
   assert.deepEqual(statuses, { 'cpu-info': true, 'system-info': false }, 'each static endpoint recovers independently');
   now += 30000;
   await context.fetchSlowData();
   assert.deepEqual(statuses, { 'cpu-info': true, 'system-info': true });
-  assert.equal(calls['/api/cpu-info'], 2);
+  assert.equal(calls['/api/cpu-info'], 3);
   assert.equal(calls['/api/4/system'], 3);
-  assert.equal(rendered.cpu.length, 1);
+  assert.equal(rendered.cpu.length, 2);
   assert.equal(rendered.system.length, 1);
 
   now += 86400000;
   await context.fetchSlowData();
-  assert.equal(calls['/api/cpu-info'], 2, 'successful CPU metadata stays cached');
+  assert.equal(calls['/api/cpu-info'], 3, 'successful CPU metadata stays cached');
   assert.equal(calls['/api/4/system'], 3, 'successful system metadata stays cached');
   assert.equal(rendered.system.at(-1).uptime, `${now}s`, 'uptime still refreshes beside cached metadata');
 
   const button = { classList: { add() {}, remove() {} } };
   await context.refreshData('cpuInfo', button);
   await context.refreshData('systemInfo', button);
-  assert.equal(calls['/api/cpu-info'], 3, 'manual CPU refresh bypasses the permanent cache');
+  assert.equal(calls['/api/cpu-info'], 4, 'manual CPU refresh bypasses the permanent cache');
   assert.equal(calls['/api/4/system'], 4, 'manual system refresh bypasses the permanent cache');
 }
 
@@ -1362,7 +1388,7 @@ async function testCapturePendingAndHiddenTab() {
 
   const timers = [];
   const polling = vm.createContext({
-    isConnected: true, pollingInterval: null, slowPollingInterval: null, pollInterval: 2000,
+    isConnected: true, dashboardReady: true, pollingInterval: null, slowPollingInterval: null, pollInterval: 2000,
     SLOW_POLL_INTERVAL: 30000, document: { hidden: true }, fetchData() {}, fetchSlowData() {},
     setInterval: (callback, delay) => timers.push(delay),
   });
@@ -2155,9 +2181,27 @@ async function testPowerHistoryPerRecord() {
   assert.equal(fans.data.datasets.find(d => d.label === 'Fans median').data[0], 1200, 'GPU percent never enters the RPM range');
   assert.equal(fans.data.datasets.find(d => d.label === 'GPU 1 fan').yAxisID, 'y1');
   const individual = context.createHistoryChart('canvas', 'fans', [
-    { timestamp: old.timestamp, fans: { [fanId]: 1200, 'legacy fan': 800 } },
+    { timestamp: old.timestamp, fans: { [fanId]: 1200, 'legacy fan': 800 }, fan_labels: { [fanId]: 'CPU fan' } },
   ]);
-  assert.deepEqual(plain(individual.data.datasets.map(d => d.label)), [fanId, 'legacy fan']);
+  assert.deepEqual(plain(individual.data.datasets.map(d => d.label)), ['CPU fan', 'legacy fan']);
+  const collision = { timestamp: old.timestamp, temps: { Max: 30, 'Cores min': 35, 'Core 0': 40, 'Core 1': 60 },
+    fans: { 'GPU 0 fan': 1200 }, gpu_fans: { 'GPU 0 fan': 25 } };
+  const tc = context.createHistoryChart('canvas', 'temps', [collision]);
+  assert.equal(tc.data.datasets.find(d => d.label === 'Max').data[0], 60);
+  assert.equal(tc.data.datasets.find(d => d.label === 'Max (sensor)').data[0], 30);
+  assert.equal(tc.data.datasets.find(d => d.label === 'Cores min').data[0], 40);
+  assert.equal(tc.data.datasets.find(d => d.label === 'Cores min (sensor)').data[0], 35);
+  const fc = context.createHistoryChart('canvas', 'fans', [collision]);
+  assert.deepEqual(plain(fc.data.datasets.map(d => d.data[0])), [1200, 25]);
+  assert.notEqual(fc.data.datasets[0].sensorKey, fc.data.datasets[1].sensorKey);
+  assert.equal(fc.data.datasets[1].yAxisID, 'y1');
+  assert.equal(fc.options.plugins.tooltip.callbacks.afterLabel({ dataset: fc.data.datasets[1] }), 'GPU 0 fan · %');
+  const pc = plot([record({ 'System Power': 100, other: 15, 'CPU 0': 50 })]);
+  assert.equal(pc.data.datasets.find(d => d.label === 'other (sensor)').data[0], 15);
+  assert.equal(pc.data.datasets.find(d => d.label === 'other').data[0], 35);
+  context.dashboardConfig.sensor_labels = { Max: 'Probe max' };
+  assert.equal(context.createHistoryChart('canvas', 'temps', [collision]).data.datasets.find(d => d.sensorKey === 'Max').label, 'Max', 'derived labels do not borrow sensor aliases');
+  context.dashboardConfig.sensor_labels = {};
   const physical = 'Composite [pci0000:00/0000:01:00.0/temp1]';
   const temperatures = records => context.createHistoryChart('canvas', 'temps', records);
   const current = { timestamp: old.timestamp, temps: { [physical]: 43 } };

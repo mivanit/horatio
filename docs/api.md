@@ -51,7 +51,10 @@ by the configured `fans` rules. See [sensor configuration](configuration.md#sens
 
 NVIDIA GPU details, including `fan_percent`: a percentage of the fan's maximum,
 since nvidia-smi gives no RPM; `null` on a passive card. History records GPU fans
-as `gpu_fans`, for example `{"GPU 0 fan": 28}`. See
+as `gpu_fans`, for example `{"GPU 0 fan": 28}`. RPM fan records additionally
+carry `fan_labels` when stable hwmon IDs are available: an ID-to-original-label
+map captured with that record. Display aliases never change these IDs, and
+older records need no migration. See
 [sensor configuration](configuration.md#sensors) for how GPU fans are displayed.
 
 ### `GET /api/disk-io`

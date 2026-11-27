@@ -430,7 +430,7 @@ function tempsChartConfig() {
     ] },
     tooltip: { displayColors: false, filter: (item) => item.datasetIndex === 0, callbacks: { label: (ctx) => {
       const c = ctx.chart._cores;
-      if (c && ctx.label === 'Cores') return `min ${c.min} · median ${c.median} · mean ${c.mean} · max ${c.max} °C (${c.n} cores)`;
+      if (c && ctx.dataIndex === ctx.chart._coreBandIndex) return `min ${c.min} · median ${c.median} · mean ${c.mean} · max ${c.max} °C (${c.n} cores)`;
       return ctx.parsed.y.toFixed(0) + '°C';
     } } },
     xAxis: CHART_X_AXIS_BAR,
@@ -451,7 +451,9 @@ function fansChartConfig() {
       { data: [], yAxisID: 'y1', backgroundColor: pctColor, borderWidth: 0, borderRadius: CHART_RADIUS, grouped: false },
     ] },
     tooltip: { displayColors: false, filter: (item) => item.parsed.y != null, callbacks: {
-      label: (ctx) => ctx.parsed.y.toFixed(0) + (ctx.datasetIndex === 1 ? '% of max' : ' RPM') } },
+      label: (ctx) => ctx.parsed.y.toFixed(0) + (ctx.datasetIndex === 1 ? '% of max' : ' RPM'),
+      afterLabel: (ctx) => ctx.chart.data.labels.filter(label => label === ctx.label).length > 1
+        ? ctx.chart._sensorDetails?.[ctx.dataIndex] || '' : '' } },
     xAxis: CHART_X_AXIS_BAR,
     // Not axisNumber: fans run in the low thousands, where it writes "1,500".
     yAxis: makeYAxis({ tickFormat: (v) => v >= 1000 ? (v/1000).toFixed(1) + 'k' : v })
@@ -481,31 +483,58 @@ function getDriveUsageColor(percent) {
 // fan, power): a display name, e.g. {"loc1": "I350 NIC", "f71889ed fan1": "CPU fan"};
 // sensor_labels wins where both name a sensor. Display only: history records keep the sensor's own
 // name, so a series does not split in two on the day it is renamed.
-const fanDisplayNames = new Map(); // display only; never changes a series or alarm key
-function sensorOriginalLabel(label) {
-  return fanDisplayNames.get(label) ?? label.replace(/ \[[^\]]+\]$/, '');
+// Labels are derived from the record being plotted, never a live inventory cache.
+// Generated chart rows and percentage fans have their own keys even when a real
+// sensor happens to be named "Max", "Cores min", "other" or "GPU 0 fan".
+function sensorReadingKey(label, unit = '') {
+  return unit || label.startsWith('\0') || /^(Max|Cores (min|max|median|mean)|Fans (min|max|median|mean)|other)$/.test(label)
+    ? '\0sensor:' + JSON.stringify([label, unit]) : label;
 }
-function tempDisplayLabel(label, originalLabel = sensorOriginalLabel(label)) {
+function sensorReadingDescriptor(key) {
+  if (key.startsWith('\0sensor:')) {
+    try {
+      const value = JSON.parse(key.slice(8));
+      if (Array.isArray(value) && value.length === 2 && value.every(v => typeof v === 'string')) return value;
+    } catch (_) { /* an older raw label can contain any text */ }
+  }
+  return [key, ''];
+}
+function sensorOriginalLabel(label) {
+  const fan = /^@(.+)\/([^/]+)\/(fan\d+)$/.exec(label);
+  return fan ? `${fan[2]} ${fan[3]}` : label.replace(/ \[[^\]]+\]$/, '');
+}
+function tempDisplayLabel(label, originalLabel) {
+  const inferred = originalLabel === undefined;
+  originalLabel ??= sensorOriginalLabel(label);
   const alias = [dashboardConfig.sensor_labels?.[label], dashboardConfig.temp_labels?.[label],
     dashboardConfig.sensor_labels?.[originalLabel], dashboardConfig.temp_labels?.[originalLabel]]
     .find(a => typeof a === 'string' && a);
   if (alias) return alias;
-  if (originalLabel !== label) return originalLabel;
-  // Old records may have an id without a current inventory label.
   const fan = /^@(.+)\/([^/]+)\/(fan\d+)$/.exec(label);
-  return fan ? `${fan[2]} ${fan[3]} (${fan[1].split('/').at(-1)})` : label;
+  if (fan && inferred) return `${originalLabel} (${fan[1].split('/').at(-1)})`;
+  return originalLabel;
 }
 
-// Keep old label-keyed series raw when an identity-based counterpart is known.
-// Equal display names are allowed: values and chart visibility use sensor keys.
-function historySensorLabels(keys) {
-  const replacedLabels = new Set(fanDisplayNames.values());
-  keys.forEach(key => {
-    const original = sensorOriginalLabel(key);
-    if (original !== key) replacedLabels.add(original);
+// Metadata belongs to this metric/window. A matching label in another metric or
+// a sensor observed by an unrelated live poll cannot mark a series as legacy.
+function historySensorLabels(keys, metadata = {}) {
+  const originals = keys.map(key => {
+    const [label] = sensorReadingDescriptor(key);
+    const recorded = Object.prototype.hasOwnProperty.call(metadata, label) ? metadata[label] : null;
+    return typeof recorded === 'string' && recorded ? recorded : sensorOriginalLabel(label);
   });
-  return keys.map(key => replacedLabels.has(key) || (key.startsWith('@') && !fanDisplayNames.has(key))
-    ? key : tempDisplayLabel(key));
+  const replaced = new Set(keys.flatMap((key, i) => {
+    const [label] = sensorReadingDescriptor(key);
+    return originals[i] !== label ? [originals[i]] : [];
+  }));
+  return keys.map(key => {
+    const [label, unit] = sensorReadingDescriptor(key);
+    const reserved = /^(Max|Cores (min|max|median|mean)|Fans (min|max|median|mean)|other)$/.test(label);
+    if (reserved && key === label) return label; // a generated series has no sensor alias
+    const recorded = Object.prototype.hasOwnProperty.call(metadata, label) ? metadata[label] : null;
+    const display = replaced.has(label) ? label : tempDisplayLabel(label, typeof recorded === 'string' && recorded ? recorded : undefined);
+    return reserved && !unit && display === label ? display + ' (sensor)' : display;
+  });
 }
 
 // config.json temp_thresholds: a sensor's own limit in °C, by its own name or

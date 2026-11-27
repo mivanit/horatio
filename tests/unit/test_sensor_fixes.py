@@ -424,3 +424,20 @@ def test_sensor_hide_skips_patterns_that_do_not_compile(monkeypatch: Any) -> Non
 
     monkeypatch.setitem(server._CONFIG, "sensor_hide", ["(", "nouveau", 3])
     assert [p.pattern for p in server._sensor_hide_patterns()] == ["nouveau"]
+
+
+def test_recorded_fan_labels_are_self_contained() -> None:
+    import server
+
+    identity = "@platform/controller0/chip/fan1"
+    hw = [
+        {"id": identity, "type": "fan_speed", "label": "Processor Fan", "value": 1250}
+    ]
+    record = _record(server, hw, {"status": "missing"})
+    assert record["fans"][identity] == 1250
+    assert record["fan_labels"] == {identity: "Processor Fan"}
+    hw[0]["label"] = "Renamed by kernel"
+    renamed = _record(server, hw, {"status": "missing"})
+    assert renamed["fans"] == record["fans"]
+    assert renamed["fan_labels"][identity] == "Renamed by kernel"
+    assert record["fan_labels"][identity] == "Processor Fan"

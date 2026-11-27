@@ -125,15 +125,18 @@ identity to the sensor name where available; display aliases still use the name.
 Other history records keep the sensor's own name. `temp_labels` is the older
 setting and is still read; `sensor_labels` wins where both name a sensor.
 
-When a name-based history series has a known identity-based counterpart, the old
-series shows its raw name and the identified series can use its alias. Old fan
-ids without a known label also show their raw key. Other series keep normal
-alias lookup; records do not carry enough information to identify every old
-name as a legacy key.
+New fan records include their identity-to-label metadata, so history can be drawn
+before the first live poll and after hardware disappears. An older fan ID without
+metadata uses its configured alias, or a label derived from its chip, channel and
+controller. When a name-based series has an identified counterpart in the same
+metric and selected window, the old series keeps its raw name. Live inventory and
+other metrics never determine whether a history series is legacy.
 
-Charts do not add path suffixes to distinguish equal display names. Two series
-may have the same name, but their readings and visibility remain separate,
-keyed by sensor identity. No history records are renamed or merged.
+Known labels do not gain path suffixes merely because they are equal. Their
+readings and visibility remain separate; duplicate fan names and history labels
+show identity details in tooltips. Generated summaries (`Max`, core/fan bands and
+power `other`) cannot overwrite real sensors with those names, and percentage
+fans remain separate from RPM readings. No history records are renamed or merged.
 
 A chart remembers hidden lines only while their series remain in its selected
 range. A series that leaves the range returns visible; an empty range resets all
@@ -191,6 +194,11 @@ separate lines; see [history identities across upgrades](operations.md#history-i
 Alarm raising is deliberately immediate, while clearing requires three clean
 observations. Readings repeatedly crossing a limit can still produce repeated
 alarm events; see [alarm behavior and threshold tuning](operations.md#alarms).
+
+The live core-temperature band keeps the actual minimum/maximum range, while
+its colour follows the core in the most severe state against its own limits.
+A cooler core can therefore trigger the warning. A configured temperature limit
+of zero is valid in both dashboard and text output.
 
 ### Hidden sensors
 
