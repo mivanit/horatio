@@ -123,10 +123,13 @@ def test_06_two_collector_totals_server_picks_the_first_like_the_frontend() -> N
     }
     record = _record(server, [ACPI], snap)
     # app.js: power.find(p => p.total && p.fromCollector) -> the first.
-    assert record["power_total"] == "Pwr Consumption", record.get("power")
+    assert (
+        record["sensor_meta"]["power"][record["power_total"]]["label"]
+        == "Pwr Consumption"
+    )
 
 
-def test_06b_history_record_lets_the_stack_skip_every_total() -> None:
+def test_06b_history_record_keeps_alternate_meters_separate() -> None:
     import server
 
     snap = {
@@ -137,12 +140,16 @@ def test_06b_history_record_lets_the_stack_skip_every_total() -> None:
     }
     hw = [ACPI, {"type": "power", "label": "CPU (est.)", "value": 64.0, "total": False}]
     record = _record(server, hw, snap)
-    assert record["power_total"] == "Pwr Consumption"
-    # The stacked chart drops only power_total (everTotal); every other key is a part.
-    totals = set(record.get("power_totals", [record["power_total"]]))
-    parts = sum(v for k, v in record["power"].items() if k not in totals)
-    assert parts <= record["power"][record["power_total"]], (
-        f"ACPI meter stacked as a part: parts {parts} W > total 200 W: {record['power']}"
+    assert (
+        record["sensor_meta"]["power"][record["power_total"]]["label"]
+        == "Pwr Consumption"
+    )
+    assert len(record["power_totals"]) == 2
+    assert record["power"][record["power_total"]] == 200
+    assert len(record["power"]) == 3
+    assert all(
+        record["sensor_meta"]["power"][key]["role"] == "total"
+        for key in record["power_totals"]
     )
 
 
@@ -261,11 +268,10 @@ def test_07c_per_psu_input_is_not_a_part() -> None:
     }
     # What the collector would write for these names today (_bmc_total false).
     rows = server.collector_power_rows(snap)
-    parts = [r["label"] for r in rows if not r["total"]]
-    assert "PS1 Input Power" not in parts, "PSU wall input summed with CPU 0 as a part"
-    assert [r for r in rows if r["total"]] == [
-        {"label": "PSU input", "value": 238, "total": True}
-    ]
+    assert [r["label"] for r in rows] == ["PS1 Input Power", "PS2 Input Power", "CPU 0"]
+    assert not any(r["total"] for r in rows), (
+        "independent PSU inputs do not establish a whole-machine total"
+    )
 
 
 # ---- 8. amdgpu APU ---------------------------------------------------------------
@@ -434,10 +440,11 @@ def test_recorded_fan_labels_are_self_contained() -> None:
         {"id": identity, "type": "fan_speed", "label": "Processor Fan", "value": 1250}
     ]
     record = _record(server, hw, {"status": "missing"})
-    assert record["fans"][identity] == 1250
-    assert record["fan_labels"] == {identity: "Processor Fan"}
+    key = next(iter(record["fans"]))
+    assert record["fans"][key] == 1250
+    assert record["sensor_meta"]["fans"][key]["label"] == "Processor Fan"
     hw[0]["label"] = "Renamed by kernel"
     renamed = _record(server, hw, {"status": "missing"})
     assert renamed["fans"] == record["fans"]
-    assert renamed["fan_labels"][identity] == "Renamed by kernel"
-    assert record["fan_labels"][identity] == "Processor Fan"
+    assert renamed["sensor_meta"]["fans"][key]["label"] == "Renamed by kernel"
+    assert record["sensor_meta"]["fans"][key]["label"] == "Processor Fan"

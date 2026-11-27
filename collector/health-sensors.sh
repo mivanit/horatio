@@ -459,7 +459,7 @@ if t1 is not None and t2 is not None and t2 > t1:
         label = f"CPU {socket}" if domain.startswith("package") else f"DRAM {socket}"
         state["power"].append({"name": label, "label": label, "status": "ok", "entity": "rapl",
                                "reading": f"{watts} Watts", "value": watts,
-                               "unit": "W", "total": False})
+                               "unit": "W", "total": False, "id": f"{path}:{domain}"})
 
 # ---- collection failures (any non-empty .err sidecar) ------------------------
 for path in sorted(glob.glob(os.path.join(tmp, "*.err"))):

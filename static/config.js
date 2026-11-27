@@ -505,8 +505,7 @@ const HISTORY_METRICS = {
   // modeToggle: one button that switches the card into an alternative drawing (app.js createHistoryChart).
   fans: { name: 'Fan Speeds', color: getCssColor('--color-download'), unit: ' RPM', perDevice: true,
           modeToggle: { mode: 'range', title: 'One band: min / median / mean / max of all fans' } },
-  power: { name: 'Power', color: getCssColor('--color-upload'), unit: ' W', perDevice: true,
-           modeToggle: { mode: 'stack', title: 'Stack the sources on top of each other' } },
+  power: { name: 'Power', color: getCssColor('--color-upload'), unit: ' W', perDevice: true },
   load: {
     name: 'System Load',
     color: getCssColor('--color-warning'),
@@ -768,10 +767,13 @@ function rangeStats(nums) {
     n: xs.length,
   };
 }
+function isCoreTemperature(row) {
+  return row.kind === undefined ? CORE_TEMP_LABEL.test(row.label) : row.kind === 'cpu_core';
+}
 function aggregateCoreTemps(entries) {
   return {
-    cores: rangeStats(entries.filter(e => CORE_TEMP_LABEL.test(e.label)).map(e => e.value)),
-    rest: entries.filter(e => !CORE_TEMP_LABEL.test(e.label)),
+    cores: rangeStats(entries.filter(e => isCoreTemperature(e)).map(e => e.value)),
+    rest: entries.filter(e => !isCoreTemperature(e)),
   };
 }
 
@@ -779,7 +781,7 @@ function aggregateCoreTemps(entries) {
 // its actual min/max geometry; its colour follows the most severe real reading.
 function worstCoreTemperature(entries) {
   const severity = t => t.value >= t.critical ? 2 : t.value >= t.warning ? 1 : 0;
-  return entries.filter(t => CORE_TEMP_LABEL.test(t.label)).reduce((worst, t) =>
+  return entries.filter(t => isCoreTemperature(t)).reduce((worst, t) =>
     !worst || severity(t) > severity(worst) ||
     (severity(t) === severity(worst) && t.value - t.warning > worst.value - worst.warning) ? t : worst, null);
 }

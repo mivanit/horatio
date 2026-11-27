@@ -347,6 +347,52 @@
   const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   // One record as server.py's build_history_record writes it, from a burst of samples ending at t.
+  // The demo uses explicit synthetic channels with the production record shape.
+  function demoReading(source, metric, label, value, unit, extra = {}) {
+    return { id: JSON.stringify(['sensor-v1', source, metric, 'demo:' + label, '', unit]),
+      source, metric, label, value, unit, identity_scope: 'source', kind: 'sensor', role: 'reading', ...extra };
+  }
+  function demoSource(metric, label) {
+    if (/^GPU /.test(label)) return 'nvidia';
+    if (metric === 'fans' || /^(Inlet|Exhaust|Pwr) /.test(label)) return 'bmc';
+    if (metric === 'power') return 'rapl';
+    return /^(sd[a-z]|nvme)/.test(label) ? 'smart' : 'hwmon';
+  }
+  function demoHistorySensors(record) {
+    const meta = {}, output = { ...record, sensor_schema: 1 };
+    for (const metric of ['temps', 'fans', 'power']) {
+      output[metric] = {}; meta[metric] = {};
+      const entries = [...Object.entries(record[metric] || {}).map(([label, value]) => [label, value, metric === 'temps' ? 'C' : metric === 'power' ? 'W' : 'RPM']),
+        ...(metric === 'fans' ? Object.entries(record.gpu_fans || {}).map(([label, value]) => [label, value, '%']) : [])];
+      for (const [label, value, unit] of entries) {
+        const row = demoReading(demoSource(metric, label), metric, label, value, unit,
+          { kind: /^Core \d+$/.test(label) ? 'cpu_core' : /^GPU \d+$/.test(label) && metric === 'temps' ? 'gpu_core' : 'sensor',
+            role: metric === 'power' && label === 'Pwr Consumption' ? 'total' : 'reading' });
+        const { id, value: reading, metric: _, ...descriptor } = row;
+        output[metric][id] = reading; meta[metric][id] = descriptor;
+        if (row.role === 'total') output.power_total = id;
+      }
+    }
+    delete output.gpu_fans;
+    output.sensor_meta = meta;
+    output.power_totals = output.power_total ? [output.power_total] : [];
+    return output;
+  }
+  function demoDescriptors(path, data) {
+    if (path === '/4/sensors') return data.map(r => ({ ...r, measurement: demoReading('hwmon', 'temps', r.label, r.value, 'C',
+      { warning: r.warning, critical: r.critical, kind: /^Core \d+$/.test(r.label) ? 'cpu_core' : 'sensor' }) }));
+    if (path === '/gpu-info') return data.map(g => ({ ...g, measurements: [
+      demoReading('nvidia', 'temps', `GPU ${g.index}`, g.temperature, 'C', { kind: 'gpu_core', gpu_index: g.index, warning: 80, critical: 90 }),
+      demoReading('nvidia', 'fans', `GPU ${g.index} fan`, g.fan_percent, '%'),
+      demoReading('nvidia', 'power', `GPU ${g.index}`, g.power_draw, 'W'),
+    ] }));
+    if (path === '/sensors') return { ...data, measurements: ['temps', 'fans', 'power'].flatMap(metric => (data[metric] || [])
+      .filter(r => metric !== 'power' || r.unit === 'W').map(r => demoReading(r.entity === 'rapl' ? 'rapl' : 'bmc', metric, r.label, r.value,
+        metric === 'temps' ? 'C' : metric === 'fans' ? 'RPM' : 'W', { role: r.total ? 'total' : 'reading' }))) };
+    if (path === '/storage-health') return { ...data, measurements: data.drives.map(d => demoReading('smart', 'temps', d.device, d.temperature_c, 'C', { kind: 'drive', warning: 50, critical: 60 })) };
+    return data;
+  }
+
   function historyRecord(t) {
     const burst = [];
     for (let i = SAMPLE_COUNT - 1; i >= 0; i--) burst.push(state(t - i * SAMPLE_DURATION / SAMPLE_COUNT));
@@ -366,7 +412,7 @@
       ping[addr] = { ...stats(v), loss };
     }
     const io = burst.map(deviceDiskIO);
-    return {
+    return demoHistorySensors({
       timestamp: iso(t),
       duration_sec: SAMPLE_DURATION,
       cpu: stats(burst.map(b => b.cpu)),
@@ -403,7 +449,7 @@
       load: s.load,
       processes: historyProcesses(t),
       ping,
-    };
+    });
   }
 
   function historyProcesses(t) {
@@ -443,11 +489,13 @@
     const body = { count: records.length, skipped_lines: 0, truncated: false, cutoff, now: t };
     if (field) {
       body.field = field;
-      body.records = records.map(r => ({ timestamp: r.timestamp, [field]: r[field] }));
+      body.records = records.map(r => ({ timestamp: r.timestamp, [field]: r[field],
+        ...(field === 'temps' ? { sensor_schema: r.sensor_schema, sensor_meta: { temps: r.sensor_meta.temps } } : {}) }));
     } else {
       body.records = records.map(r => {
         const slim = { ...r };
         SIDE_FIELDS.forEach(k => delete slim[k]);
+        slim.sensor_meta = Object.fromEntries(Object.entries(r.sensor_meta).filter(([key]) => !SIDE_FIELDS.includes(key)));
         return slim;
       });
       const last = Math.floor(t / RECORD_INTERVAL) * RECORD_INTERVAL;
@@ -718,7 +766,7 @@
     if (!path.startsWith('/api/')) return null;
     const sub = path.slice(4);
     if (method === 'POST') return POST[sub] ? POST[sub]() : [404, { error: 'Not found' }];
-    return GET[sub] ? [200, GET[sub](query, now())] : [404, { error: 'Not found' }];
+    return GET[sub] ? [200, demoDescriptors(sub, GET[sub](query, now()))] : [404, { error: 'Not found' }];
   }
 
   const realFetch = globalThis.fetch && globalThis.fetch.bind(globalThis);

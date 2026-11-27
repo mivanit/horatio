@@ -169,6 +169,11 @@ def _temperatures(root: Path, thermal_root: Path) -> list[dict[str, Any]]:
         chips.setdefault(chip, []).append(
             {
                 "kernel_label": _read(attr_dir / f"temp{n}_label") or "",
+                "id": _channel_id(
+                    attr_dir.parent if attr_dir.name == "device" else attr_dir,
+                    chip,
+                    f"temp{n}",
+                ),
                 "value": value,
                 "warning": _number(attr_dir / f"temp{n}_max", 1000),
                 "critical": _number(attr_dir / f"temp{n}_crit", 1000),
@@ -205,6 +210,7 @@ def _temperatures(root: Path, thermal_root: Path) -> list[dict[str, Any]]:
                 {
                     "type": TEMP,
                     "label": label,
+                    "id": reading.get("id"),
                     "value": round(reading["value"], 1),
                     "unit": "C",
                     "warning": warning,
@@ -337,7 +343,7 @@ def _physical_device_path(device: Path, depth: int = 0) -> str | None:
     return f"{prefix}/{name}".lstrip("/") if prefix is not None else None
 
 
-def _fan_id(hwmon: Path, chip: str, channel: int) -> str | None:
+def _channel_id(hwmon: Path, chip: str, channel: str) -> str | None:
     """A physical device and channel, independent of the hwmon probe number.
 
     Most drivers expose device/; others put the class symlink directly below
@@ -354,7 +360,11 @@ def _fan_id(hwmon: Path, chip: str, channel: int) -> str | None:
     if re.search(r"/hwmon\d+(?:/device)?$", path):
         return None
     physical: str | None = _physical_device_path(Path(path))
-    return f"@{physical}/{chip}/fan{channel}" if physical else None
+    return f"@{physical}/{chip}/{channel}" if physical else None
+
+
+def _fan_id(hwmon: Path, chip: str, channel: int) -> str | None:
+    return _channel_id(hwmon, chip, f"fan{channel}")
 
 
 # amdgpu on an APU reports the whole package (CPU + GPU) as slowPPT / fastPPT: the
@@ -424,6 +434,7 @@ def _fans_and_power(root: Path) -> list[dict[str, Any]]:
                     {
                         "type": POWER,
                         "label": _unique(label, taken),
+                        "id": _channel_id(hwmon, chip, f"power{n}"),
                         "value": round(watts, 1),
                         "unit": "W",
                         "warning": None,

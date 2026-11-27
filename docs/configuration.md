@@ -105,27 +105,36 @@ runtime settings changes; edit `www/config.json` and restart its service.
 `thresholds.disk_io_mbps`, and `thresholds.ping_ms` control orange-card warnings.
 The [example config](../config.example.json) lists the defaults.
 
-For the power bar:
+For the independent power-meter bars:
 
 | Key | Meaning |
 |---|---|
-| `thresholds.power_psu_watts` | Dashed PSU line; absent means no line and no PSU warning. |
-| `thresholds.power_max_watts` | Bar's right edge; absent means PSU watts plus 10%, or, without a PSU, 1.5 times the reading rounded up to 50 W. |
+| `thresholds.power_psu_watts` | Rating used to show the selected measured total as a percentage and warn near capacity; absent means no PSU warning. |
+| `thresholds.power_max_watts` | Bars' right edge; absent means 110% of the largest of the PSU rating, individual readings, and 50 W. |
 | `thresholds.power_warn_fraction` | Orange threshold as a fraction of the PSU rating. |
+
+Meters may overlap: CPU estimates, RAPL domains, GPU board power and PSU inputs
+are independent observations. They are never added or stacked, and no remainder
+or lower bound is inferred. The headline uses one available whole-machine meter
+(BMC preferred), or says **Total unavailable**. Only that measured total drives
+the PSU warning. History plots each meter separately, including older records;
+old recorded totals are labelled legacy because their accounting is unverified.
 
 ## Sensors
 
 ### Labels and temperature limits
 
 `sensor_labels` gives display names to temperature, fan, and power sensors, for
-example `{"loc1": "I350 NIC"}`. For Python's Linux hwmon fans, use the stable `id`
-returned by `/api/4/sensors` as the key. New fan history uses that physical identity;
-old name-based history remains readable. Lua temperature history adds physical
+example `{"loc1": "I350 NIC"}`. Python accepts the normalized measurement ID,
+the hwmon `id` selector returned by `/api/4/sensors`, or the original label.
+Prefer an ID to distinguish equal names. New temperature, fan and power history
+stores source-qualified IDs and `sensor_meta` descriptors; display aliases never
+change identity. Old history remains readable. Lua temperature history adds physical
 identity to the sensor name where available; display aliases still use the name.
-Other history records keep the sensor's own name. `temp_labels` is the older
+`temp_labels` is the older
 setting and is still read; `sensor_labels` wins where both name a sensor.
 
-New fan records include their identity-to-label metadata, so history can be drawn
+New sensor records include their identity-to-label metadata, so history can be drawn
 before the first live poll and after hardware disappears. An older fan ID without
 metadata uses its configured alias, or a label derived from its chip, channel and
 controller. When a name-based series has an identified counterpart in the same
@@ -134,8 +143,8 @@ other metrics never determine whether a history series is legacy.
 
 Known labels do not gain path suffixes merely because they are equal. Their
 readings and visibility remain separate; duplicate fan names and history labels
-show identity details in tooltips. Generated summaries (`Max`, core/fan bands and
-power `other`) cannot overwrite real sensors with those names, and percentage
+show identity details in tooltips. Generated summaries (`Max` and core/fan bands)
+cannot overwrite real sensors with those names, and percentage
 fans remain separate from RPM readings. No history records are renamed or merged.
 
 A chart remembers hidden lines only while their series remain in its selected
@@ -145,7 +154,7 @@ would add separate state and rules for its lifetime and reset behavior.
 
 `temp_thresholds` sets individual limits in °C for sensors that run hot by design,
 for example `{"I350 NIC": 95}`. Use the sensor's own name or its
-`sensor_labels`/`temp_labels` name; the card's short forms “Pkg”, “NVMe”, and “Cores”
+`sensor_labels`/`temp_labels` name, normalized ID, or hwmon selector; the card's short forms “Pkg”, “NVMe”, and “Cores”
 are not names. The sensor turns orange at this limit instead of its source's limit
 or `thresholds.temp_celsius`.
 
@@ -154,8 +163,9 @@ its own limit, and a GPU row's temperature by `GPU N`'s limit. The history `MaxT
 row still uses `thresholds.temp_celsius`.
 
 GPU fans report a percentage, not RPM. The Fans card draws them as bars against a
-second, 0–100% axis. Their `gpu_fans` history appears as dashed lines against a
-percentage axis inside the plot.
+second, 0–100% axis. Their history appears as dashed lines against a percentage
+axis inside the plot. New records identify units through `sensor_meta.fans`;
+older `gpu_fans` records remain supported.
 
 ### Fan rules
 

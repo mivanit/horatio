@@ -51,7 +51,10 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
         isinstance(d, dict)
         and d.get("field") == "temps"
         and isinstance(d.get("records"), list)
-        and all(set(r.keys()) <= {"timestamp", "temps"} for r in d["records"])
+        and all(
+            set(r.keys()) <= {"timestamp", "temps", "sensor_schema", "sensor_meta"}
+            for r in d["records"]
+        )
     ),
     "/api/history/field/processes": lambda d: (
         isinstance(d, dict)

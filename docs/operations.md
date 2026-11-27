@@ -199,6 +199,18 @@ installer's `.build` stamp; it is `unknown` when no Git build stamp is available
 
 ### History identities across upgrades
 
+New Python sensor records use `sensor_schema: 1` with source-qualified IDs and
+recorded labels, units and thresholds. GPU UUIDs and SMART serials provide hardware
+identity when available. A hwmon path or BMC entity identifies a source channel,
+not proof that hardware at that location was never replaced. Missing stable IDs
+use boot-scoped identities (or a process token if the boot ID is unavailable).
+Ambiguous duplicate IDs are observation-scoped, preserving both readings without
+inventing continuity. RAPL domains are boot-scoped. This schema covers sensor
+readings; GPU utilization history still uses its existing indexes.
+
+Mixed history windows keep older sensor series separate and label them legacy.
+No old record is migrated, deleted, or silently joined to a new identity.
+
 An upgrade that changes sensor keys can split one physical sensor into separate
 history lines. Old records still render, but their labels may differ from new
 records. Horatio deliberately keeps those keys separate: a label that uniquely

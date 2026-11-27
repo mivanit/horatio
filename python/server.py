@@ -77,8 +77,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import hostcheck
 import hwmon
+import measurements
 import storage
 import zfs
+
+_MEASUREMENT_SCOPE = secrets.token_hex(8)
 
 SOURCE_DIR: Final[Path] = Path(__file__).resolve().parent
 ROOT_DIR: Final[Path] = SOURCE_DIR.parent
@@ -674,6 +677,8 @@ GPU_STAT_KEYS: Final[dict[str, str]] = {
     "clocks_event_reasons_counters.hw_thermal_slowdown": "throttle_hw_thermal_us",
     # Percent of the fan's maximum (nvidia-smi gives no RPM); N/A on passive cards.
     "fan.speed": "fan_percent",
+    "uuid": "uuid",
+    "name": "name",
 }
 # The order of the older queries, for a caller that does not say.
 GPU_STAT_FIELDS: Final[tuple[str, ...]] = tuple(GPU_STAT_KEYS)[:9]
@@ -715,8 +720,18 @@ def _parse_gpu_stats(
         name: str
         part: str
         for name, part in zip(fields, parts):
-            gpu[GPU_STAT_KEYS[name]] = _f(part)
+            gpu[GPU_STAT_KEYS[name]] = (
+                part
+                if name == "name" or (name == "uuid" and part.startswith("GPU-"))
+                else None
+                if name == "uuid"
+                else _f(part)
+            )
         gpu["index"] = index
+        if "uuid" not in fields:
+            del gpu["uuid"]
+        if "name" not in fields:
+            del gpu["name"]
         if "fan.speed" not in fields:
             del gpu["fan_percent"]  # not asked for: absent, not unreadable
         gpus.append(gpu)
@@ -764,10 +779,10 @@ def get_gpu_stats() -> list[dict[str, Any]]:
         "clocks_event_reasons_counters.hw_thermal_slowdown",
     )
     basic_fields: str = ",".join(basic)
-    fields: list[str] = [*basic, *counters]
+    fields: list[str] = [*basic, *counters, "uuid", "name"]
     command: list[str] = [
         "nvidia-smi",
-        "--query-gpu=" + basic_fields + "," + ",".join(counters),
+        "--query-gpu=" + basic_fields + "," + ",".join(counters) + ",uuid,name",
         "--format=csv,noheader,nounits",
     ]
     e: Exception
@@ -787,11 +802,11 @@ def get_gpu_stats() -> list[dict[str, Any]]:
         ):
             command = [
                 "nvidia-smi",
-                "--query-gpu=" + basic_fields,
+                "--query-gpu=" + basic_fields + ",uuid,name",
                 "--format=csv,noheader,nounits",
             ]
             result = subprocess.run(command, capture_output=True, text=True, timeout=5)
-            fields = basic
+            fields = [*basic, "uuid", "name"]
         if result.returncode != 0:
             _log_nvidia_failure(result)
             return []
@@ -2110,87 +2125,35 @@ async def collect_history_sample(
     gpus: list[dict[str, Any]] = build_gpu_records(gpu_stats, gpu_data)
     if gpus:
         record["gpus"] = gpus
-    # GPU fans in percent of their maximum (nvidia-smi has no RPM): their own field,
-    # so the RPM series in `fans` stay one unit; the Fans chart draws these on a
-    # second, 0-100 % axis. A passive card (N/A) has no entry.
-    gpu_fans: dict[str, float] = {
-        f"GPU {st['index']} fan": st["fan_percent"]
-        for st in gpu_stats
-        if st.get("fan_percent") is not None
-    }
-    if gpu_fans:
-        record["gpu_fans"] = gpu_fans
-
-    # Temperatures (point-in-time): CPU/board sensors from hwmon (hwmon.py), plus GPU
-    # temps from nvidia-smi (merged into the same chart as the live view).
-    temps: dict[str, float | None] = {}
-    # Power (point-in-time, watts): hwmon's chip readings, the collector's BMC and
-    # RAPL rows, and each GPU's draw from nvidia-smi. power_total names the one
-    # reading that is the whole machine, so the stacked chart never guesses.
-    power: dict[str, float | None] = {}
-    power_total: str | None = None
-    # Every whole-machine reading, so the stacked chart never stacks one as a part.
-    power_totals: list[str] = []
-    hw_fans: dict[str, float] = {}
-    fan_labels: dict[str, str] = {}
-    for sensor in temps_data:
-        value_hw: float | None = _round(sensor.get("value"), 1)
-        if sensor.get("type") == hwmon.FAN and value_hw is not None:
-            fan_key = sensor.get("id") or sensor["label"]
-            hw_fans[fan_key] = value_hw
-            if sensor.get("id"):
-                fan_labels[fan_key] = sensor["label"]
-        elif sensor.get("type") == hwmon.POWER and value_hw is not None:
-            power[sensor["label"]] = value_hw
-            if sensor.get("total"):
-                power_totals.append(sensor["label"])
-                if power_total is None:
-                    power_total = sensor["label"]
-    sensor: dict[str, Any]
-    for sensor in temps_data:
-        # Only include temperature sensors (exclude battery, fan speed, etc.)
-        if sensor.get("type") != "temperature_core":
-            continue
-        label: str = sensor.get("label", "")
-        value: float | None = _round(sensor.get("value"), 1)
-        if label and value is not None:
-            # Use label as key, handling duplicates by keeping max
-            previous: float | None = temps.get(label)
-            temps[label] = max(previous, value) if previous is not None else value
-    temps.update(gpu_temps(gpu_stats, gpu_data))
-    # Chassis sensors from the collector's 60 s sensors snapshot (IPMI and RAPL are
-    # root-only, so the OS cannot see them). Only a fresh snapshot counts: a dead
-    # collector then leaves gaps in the charts instead of a flat line forever.
-    sensors: dict[str, Any] = await asyncio.to_thread(
+    # Normalize once for recording and the source APIs. Labels cannot overwrite
+    # readings from another source, and power components are never summed.
+    sensors = await asyncio.to_thread(
         _get_storage_health, SENSORS_PATH, SENSORS_STALE_SEC
     )
-    if sensors["status"] == "ok":
-        temps.update(
-            {
-                r["label"]: r["value"]
-                for r in sensors.get("temps") or []
-                if r.get("value") is not None
-            }
+    health = await asyncio.to_thread(_get_storage_health)
+    boot = _BOOT_ID or _MEASUREMENT_SCOPE
+    readings = [
+        row for raw in temps_data if (row := measurements.hwmon(raw, boot)) is not None
+    ]
+    readings += measurements.collector(sensors, boot)
+    readings += measurements.drives(health, boot)
+    if gpu_stats:
+        readings += measurements.gpu(gpu_stats, boot, snapshot=sensors)
+    else:
+        readings += measurements.gpu(
+            [
+                {
+                    "index": _parse_gpu_index(g),
+                    "name": g.get("name"),
+                    "temperature": g.get("temperature"),
+                }
+                for g in gpu_data
+            ],
+            boot,
+            "glances",
         )
-        hw_fans.update(
-            {
-                r["label"]: r["value"]
-                for r in sensors.get("fans") or []
-                if r.get("value") is not None
-            }
-        )
-        row: dict[str, Any]
-        bmc_total: bool = False
-        for row in collector_power_rows(sensors):
-            power[row["label"]] = row["value"]
-            # The BMC measures the whole box: it wins over an hwmon meter. The
-            # first BMC total, as the live power card (app.js) picks it.
-            if row["total"]:
-                power_totals.append(row["label"])
-                if not bmc_total:
-                    power_total, bmc_total = row["label"], True
-    # Drive temperatures from the 15-min snapshot (SMART), fresh only, keyed by device.
-    health: dict[str, Any] = await asyncio.to_thread(_get_storage_health)
+    record.update(measurements.record(readings, record["timestamp"]))
+
     inventory = await asyncio.to_thread(_disk_inventory)
     record["physical_drives"] = storage.physical_rows(inventory, DISK_IO_CONFIG, health)
     rates_by_id = {d["id"]: d for d in record["disk_io"]["drives"]}
@@ -2199,32 +2162,6 @@ async def collect_history_sample(
         for direction in ("read_mbps", "write_mbps"):
             physical[direction] = rates.get(direction, compute_stats([]))
     record["zfs"] = _cached_host_checks()[1]
-    if health["status"] == "ok":
-        temps.update(
-            {
-                d["device"]: d["temperature_c"]
-                for d in health.get("drives") or []
-                if isinstance(d, dict)
-                and d.get("device")
-                and d.get("temperature_c") is not None
-            }
-        )
-    if hw_fans:
-        record["fans"] = hw_fans
-    if fan_labels:
-        record["fan_labels"] = fan_labels
-    if temps:
-        record["temps"] = temps
-    st: dict[str, Any]
-    for st in gpu_stats:
-        if st.get("index") is not None and st.get("power_draw") is not None:
-            power[f"GPU {st['index']}"] = _round(st["power_draw"], 1)
-    if power:
-        record["power"] = power
-        if power_total is not None:
-            record["power_total"] = power_total
-            if len(power_totals) > 1:
-                record["power_totals"] = power_totals
 
     # Load (point-in-time)
     if load_data:
@@ -3186,7 +3123,24 @@ async def get_history(hours: float = 24, since: str | None = None) -> Response:
         return json.dumps(
             {
                 "records": [
-                    {key: value for key, value in rec.items() if key not in left_out}
+                    {
+                        **{
+                            key: value
+                            for key, value in rec.items()
+                            if key not in left_out and key != "sensor_meta"
+                        },
+                        **(
+                            {
+                                "sensor_meta": {
+                                    k: v
+                                    for k, v in rec["sensor_meta"].items()
+                                    if k not in left_out
+                                }
+                            }
+                            if "sensor_meta" in rec
+                            else {}
+                        ),
+                    }
                     for rec in records
                 ],
                 "count": len(records),
@@ -3245,6 +3199,14 @@ async def get_history_field(
         {
             "timestamp": rec.get("timestamp"),
             **({name: rec[name]} if name in rec else {}),
+            **(
+                {
+                    "sensor_schema": rec["sensor_schema"],
+                    "sensor_meta": {name: rec.get("sensor_meta", {}).get(name, {})},
+                }
+                if "sensor_schema" in rec and name == "temps"
+                else {}
+            ),
         }
         for rec in records
     ]
@@ -3785,17 +3747,34 @@ def _get_gpu_info() -> list[dict[str, int | float | str | None]]:
     not hide the GPU's usable memory totals from the live charts.
     """
     e: subprocess.TimeoutExpired | OSError
+    fields = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,driver_version,fan.speed,uuid"
     try:
         result: subprocess.CompletedProcess[str] = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,driver_version,fan.speed",
+                "--query-gpu=" + fields + ",temperature.memory",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
             text=True,
             timeout=5,
         )
+        diagnostic = result.stderr + result.stdout
+        if (
+            result.returncode
+            and "temperature.memory" in diagnostic
+            and "not a valid field" in diagnostic
+        ):
+            result = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=" + fields,
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
     except FileNotFoundError:
         logger.debug("nvidia-smi not found")
         return []
@@ -3858,6 +3837,12 @@ def _get_gpu_info() -> list[dict[str, int | float | str | None]]:
                         "cuda_version": cuda_version,
                         # % of the fan's maximum; None on a passive card ([N/A]).
                         "fan_percent": metric(parts[9]) if len(parts) > 9 else None,
+                        "temperature_memory": metric(parts[11])
+                        if len(parts) > 11
+                        else None,
+                        "uuid": parts[10]
+                        if len(parts) > 10 and parts[10].startswith("GPU-")
+                        else None,
                     }
                 )
             except (ValueError, TypeError, IndexError):
@@ -3873,7 +3858,23 @@ async def gpu_info() -> Response:
     result: list[dict[str, float | str | None]] = await _cached(
         "gpu-info", 5.0, lambda: asyncio.to_thread(_get_gpu_info)
     )
-    return Response(content=json.dumps(result), media_type="application/json")
+    snapshot = await asyncio.to_thread(
+        _get_storage_health, SENSORS_PATH, SENSORS_STALE_SEC
+    )
+    return Response(
+        content=json.dumps(
+            [
+                {
+                    **g,
+                    "measurements": measurements.gpu(
+                        [g], _BOOT_ID or _MEASUREMENT_SCOPE, snapshot=snapshot
+                    ),
+                }
+                for g in result
+            ]
+        ),
+        media_type="application/json",
+    )
 
 
 def _get_cpu_info() -> dict[str, Any]:
@@ -4901,6 +4902,7 @@ async def storage_health() -> Response:
     result["sensor_status"] = hw.get("status", "ok")
     # ZFS pools as the server read them: {status ok|error|absent, error?, pools}.
     result["zfs"] = hw["zfs"]
+    result["measurements"] = measurements.drives(result, _BOOT_ID or _MEASUREMENT_SCOPE)
     result["physical_drives"] = await asyncio.to_thread(
         lambda: storage.physical_rows(_disk_inventory(), DISK_IO_CONFIG, result)
     )
@@ -4917,6 +4919,9 @@ async def sensors_snapshot() -> Response:
     )
     result["expected"] = await asyncio.to_thread(_collector_expected, "sensors", result)
     result["power_rows"] = collector_power_rows(result)
+    result["measurements"] = measurements.collector(
+        result, _BOOT_ID or _MEASUREMENT_SCOPE
+    )
     return Response(content=json.dumps(result), media_type="application/json")
 
 
@@ -5036,7 +5041,20 @@ async def hw_sensors() -> Response:
     be Glances' plugin; the Lua backend serves the same shape). Power rows carry
     ``total``: true only for a reading of the whole machine."""
     data: dict[str, Any] = await asyncio.to_thread(get_hw_sensors)
-    return Response(content=json.dumps(data["rows"]), media_type="application/json")
+    return Response(
+        content=json.dumps(
+            [
+                {
+                    **row,
+                    "measurement": measurements.hwmon(
+                        row, _BOOT_ID or _MEASUREMENT_SCOPE
+                    ),
+                }
+                for row in data["rows"]
+            ]
+        ),
+        media_type="application/json",
+    )
 
 
 HOST_CHECK_CACHE_SEC: Final[float] = 30.0  # the tracker's pass; modinfo on a mismatch
@@ -5131,53 +5149,15 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
 
 
 def collector_power_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """The collector snapshot's Watts rows as {label, value, total}.
-
-    A collector from this release writes ``unit`` and ``total``; an older one only
-    ``reading`` ("238 Watts") and ``entity`` ("rapl" for the CPU/DRAM parts), so for
-    one release both are read. The same capture also carries PSU amps."""
-    rows: list[dict[str, Any]] = []
-    psu: list[dict[str, Any]] = []
-    r: Any
-    for r in snapshot.get("power") or []:
-        if not isinstance(r, dict):
-            continue
-        # A missing reading must retain its role, including older snapshots that
-        # only marked PSU inputs when their units could be read.
-        if r.get("psu_input") or re.search(
-            r"^(?:ps|psu|pws)[ _]?\d+.*\binput[ _]+power\b",
-            str(r.get("label", r.get("name", ""))),
-            re.IGNORECASE,
-        ):
-            psu.append(r)
-            continue
-        if not _number(r.get("value")):
-            continue
-        watts: bool = (
-            r["unit"] == "W"
-            if "unit" in r
-            else str(r.get("reading", "")).endswith("Watts")
-        )
-        if not watts:
-            continue
-        total: bool = bool(r["total"]) if "total" in r else r.get("entity") != "rapl"
-        rows.append({"label": r.get("label", ""), "value": r["value"], "total": total})
-    # Per-PSU wall inputs: their sum is the whole box, used only without a total.
-    if (
-        psu
-        and all(_number(r.get("value")) and r.get("unit") == "W" for r in psu)
-        and not any(
-            isinstance(item, dict)
-            and str(item.get("key", "")).split("#", 1)[0]
-            in ("capture/power", "unparsed/power")
-            for item in snapshot.get("alarm_items") or []
-        )
-        and not any(row["total"] for row in rows)
-    ):
-        rows.append(
-            {"label": "PSU input", "value": sum(r["value"] for r in psu), "total": True}
-        )
-    return rows
+    """Compatibility view of individual Watts readings; no inferred sums."""
+    rows = measurements.collector(
+        {**snapshot, "status": "ok"}, _BOOT_ID or _MEASUREMENT_SCOPE
+    )
+    return [
+        {"label": r["label"], "value": r["value"], "total": r["role"] == "total"}
+        for r in rows
+        if r["metric"] == "power" and r["value"] is not None
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -6507,8 +6487,36 @@ async def proxy_api(path: str, request: Request) -> Response:
                 for key, value in resp.headers.items()
                 if key.lower() not in HOP_BY_HOP_HEADERS
             }
+            content = resp.content
+            if path == "4/gpu" and request.method == "GET" and resp.status_code == 200:
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, list) and all(
+                        isinstance(g, dict) for g in payload
+                    ):
+                        for g in payload:
+                            g["measurements"] = measurements.gpu(
+                                [
+                                    {
+                                        "index": _parse_gpu_index(g),
+                                        "name": g.get("name"),
+                                        "temperature": g.get("temperature"),
+                                    }
+                                ],
+                                _BOOT_ID or _MEASUREMENT_SCOPE,
+                                "glances",
+                            )
+                        content = json.dumps(payload).encode()
+                        response_headers = {
+                            k: v
+                            for k, v in response_headers.items()
+                            if k.lower()
+                            not in {"content-length", "content-encoding", "etag"}
+                        }
+                except ValueError:
+                    pass  # preserve the upstream response if it is not valid JSON
             return Response(
-                content=resp.content,
+                content=content,
                 status_code=resp.status_code,
                 headers=response_headers,
                 media_type=resp.headers.get("content-type"),
@@ -6877,17 +6885,25 @@ def _default_temp_limit(value: object) -> float:
     return 60.0 if limit is None else limit
 
 
+def _record_temp_limit(record: dict[str, Any], key: str, default: float) -> float:
+    meta = record.get("sensor_meta", {}).get("temps", {}).get(key, {})
+    for name in (key, meta.get("selector"), meta.get("label")):
+        if not name:
+            continue
+        for candidate in (name, TEMP_LABELS.get(name)):
+            if candidate in TEMP_THRESHOLDS:
+                return float(TEMP_THRESHOLDS[candidate])
+    warning = _num(meta.get("warning"))
+    return default if warning is None else warning
+
+
 def _worst_temp(record: dict[str, Any], threshold: object) -> float | None:
-    """The hottest reading measured against each sensor's own limit, on the
-    global threshold's scale: a sensor 20 °C under its own 95 °C limit counts as
-    20 °C under the global one. None without readings."""
-    base: float = _default_temp_limit(threshold)
-    shifted: list[float] = [
-        v - (_temp_limit(label, base) - base)
-        for label, v in (
-            (label, _num(t)) for label, t in (record.get("temps") or {}).items()
-        )
-        if v is not None
+    """Most severe reading against its own identity/label limit, on global scale."""
+    base = _default_temp_limit(threshold)
+    shifted = [
+        v - (_record_temp_limit(record, key, base) - base)
+        for key, value in (record.get("temps") or {}).items()
+        if (v := _num(value)) is not None
     ]
     return max(shifted) if shifted else None
 
@@ -7005,7 +7021,15 @@ def _render_latest(
     gpu: dict[str, Any]
     for i, gpu in enumerate(gpus):
         idx: Any = gpu.get("index")
-        t: Any = temps.get(f"GPU {idx}")
+        temp_key = next(
+            (
+                key
+                for key, meta in record.get("sensor_meta", {}).get("temps", {}).items()
+                if meta.get("kind") == "gpu_core" and meta.get("gpu_index") == idx
+            ),
+            f"GPU {idx}",
+        )
+        t: Any = temps.get(temp_key)
         temp: str = (
             ""
             if t is None
@@ -7013,8 +7037,8 @@ def _render_latest(
                 f"{_fmt(t, '.0f')}{deg}",
                 _temp_key(
                     t,
-                    _temp_limit(
-                        f"GPU {idx}", _default_temp_limit(th.get("temp_celsius"))
+                    _record_temp_limit(
+                        record, temp_key, _default_temp_limit(th.get("temp_celsius"))
                     ),
                 ),
                 color,
@@ -7036,6 +7060,33 @@ def _render_latest(
             th.get("gpu_memory_percent"),
             f"gmem{i}",
         )
+
+    if record.get("power"):
+        power = record["power"]
+        meta = record.get("sensor_meta", {}).get("power", {})
+        total_key = record.get("power_total")
+        if record.get("sensor_schema") != 1 and not total_key:
+            total_key = next(
+                (k for k in power if measurements.TOTAL_NAME.fullmatch(k)), None
+            )
+        total = _num(power.get(total_key))
+        add(sec("Power"))
+        add(
+            f"{'Measured' if record.get('sensor_schema') == 1 else 'Legacy'} total: {_fmt(total, '.0f') + ' W' if total is not None else 'unavailable'}; readings may overlap"
+        )
+        for identity, watts in power.items():
+            descriptor = meta.get(identity, {})
+            label = descriptor.get("label", identity)
+            display = next(
+                (
+                    TEMP_LABELS[name]
+                    for name in (identity, descriptor.get("selector"), label)
+                    if name in TEMP_LABELS
+                ),
+                label,
+            )
+            source = descriptor.get("source", "legacy")
+            add(f"  {display} ({source}): {_fmt(watts, '.0f')} W")
 
     add(sec("I/O"))
     up: str

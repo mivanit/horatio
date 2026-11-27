@@ -5,6 +5,16 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Normalize Python temperature, fan and power readings with source-qualified IDs,
+  explicit units and recorded descriptors shared by live APIs, history and text.
+  Duplicate names no longer overwrite other sources. GPU UUIDs identify sensor
+  channels when available; uncertain identities explicitly limit continuity.
+  Old history remains untouched and readable as separate legacy series.
+- Show power meters independently. Overlapping CPU/GPU/RAPL readings and PSU
+  inputs are never summed, stacked, or presented as a lower bound. Headline power
+  and PSU warnings require a measured whole-machine total; otherwise the total
+  is unavailable. API clients should support the new `sensor_schema: 1` records.
+
 - Fan history labels use recorded metadata instead of the latest live inventory;
   older IDs honor aliases and have readable fallbacks before the first poll.
   Tooltips distinguish duplicate names. Generated chart summaries and GPU fan

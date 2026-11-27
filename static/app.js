@@ -1281,22 +1281,97 @@ function fansHeader(fans) {
   return parts.join(' · ');
 }
 
-// Power bar segment colours, shared by the CSS classes (style.css .power-seg-*) and the legend text.
-// A power part's colour slot, from what it is: "GPU 0" -> gpu0, "CPU 1" -> cpu1,
-// "CPU (est.)" -> cpu0, "DRAM 0" -> dram0; anything else (an amdgpu or chip reading
-// with no socket number past the second) is "other".
-function powerSegKey(label) {
-  const m = /^(gpu|cpu|dram)\b\D*(\d*)/i.exec(label);
-  const key = m ? m[1].toLowerCase() + (m[2] || '0') : 'other';
-  return ['gpu0', 'gpu1', 'cpu0', 'cpu1', 'dram0', 'dram1'].includes(key) ? key : 'other';
-}
-function segColorVar(label) {
-  return { gpu0: '--color-gpu', gpu1: '--color-gpu-mem', cpu0: '--color-accent', cpu1: '--color-download',
-           dram0: '--color-success', dram1: '--color-warning' }[powerSegKey(label)] || '--text-muted';
+// The Python APIs supply these descriptors from the same normalizer as history.
+// Older servers and Lua keep a conservative, explicitly legacy presentation.
+function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
+  const rows = [];
+  const add = (raw, metric, source, unit) => {
+    const row = { ...raw, metric, source: raw.source || source, unit: raw.unit || unit };
+    if (metric === 'temps') {
+      row.warning ??= thresholds.temp_celsius;
+      row.critical ??= 90;
+    }
+    rows.push(row);
+  };
+  for (const raw of hw || []) {
+    const metric = { temperature_core: 'temps', fan_speed: 'fans', power: 'power' }[raw.type];
+    if (!metric) continue;
+    add(raw.measurement || { ...raw, role: raw.total === true ? 'total' : 'reading' }, metric, 'hwmon', metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
+  }
+  if (snapshot) {
+    if (Array.isArray(snapshot.measurements)) snapshot.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
+    else {
+      for (const metric of ['temps', 'fans', 'power']) {
+        for (const raw of snapshot[metric] || (metric === 'power' ? snapshot.power_rows : []) || []) {
+          if (metric === 'power' && raw.unit !== 'W' && !(raw.unit === undefined && (String(raw.reading).endsWith('Watts') || !snapshot.power))) continue;
+          const psu = raw.psu_input || /^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(raw.label || raw.name || '') || raw.label === 'PSU input';
+          add({ ...raw, role: !psu && raw.total === true ? 'total' : psu ? 'psu_input' : 'reading' },
+            metric, raw.entity === 'rapl' ? 'rapl' : 'bmc', metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
+        }
+      }
+    }
+  }
+  if (health) {
+    if (Array.isArray(health.measurements)) health.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
+    else (health.drives || []).forEach(d => add({ label: d.device, value: d.temperature_c,
+      warning: d.drive_trip_c != null ? d.drive_trip_c - 5 : 50, critical: d.drive_trip_c ?? 60 }, 'temps', 'smart', 'C'));
+  }
+  const knownGpus = new Set();
+  for (const g of gpuInfo || []) {
+    knownGpus.add(g.index);
+    if (Array.isArray(g.measurements)) g.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
+    else {
+      add({ label: `GPU ${g.index}`, value: g.temperature, gpu_index: g.index, kind: 'gpu_core', warning: 80, critical: 90 }, 'temps', 'nvidia', 'C');
+      if (g.power_draw != null) add({ label: `GPU ${g.index}`, value: g.power_draw, role: 'reading' }, 'power', 'nvidia', 'W');
+      if (g.fan_percent != null) add({ label: `GPU ${g.index} fan`, value: g.fan_percent }, 'fans', 'nvidia', '%');
+    }
+  }
+  for (const [i, g] of (glances || []).entries()) {
+    const index = Number(String(g.gpu_id ?? i).replace(/^nvidia/, ''));
+    if (knownGpus.has(index)) continue;
+    if (Array.isArray(g.measurements)) {
+      g.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
+      continue;
+    }
+    const [warning, critical] = String(g.name || '').includes('P40') ? [85, 95] : [80, 90];
+    add({ label: `GPU ${index}`, value: g.temperature, gpu_index: index, kind: 'gpu_core', warning, critical }, 'temps', 'glances', 'C');
+  }
+  for (const g of snapshot?.gpus || []) {
+    const core = rows.find(row => row.kind === 'gpu_core' && row.gpu_index === g.index);
+    if (core) { core.warning = g.limits?.max_op ?? core.warning; core.critical = g.limits?.slowdown ?? core.critical; }
+    if (!Array.isArray(snapshot.measurements) && g.mem_c != null && !rows.some(row => row.kind === 'gpu_memory' && row.gpu_index === g.index)) {
+      add({ label: `GPU ${g.index} mem`, value: g.mem_c, kind: 'gpu_memory', gpu_index: g.index,
+        warning: g.limits?.mem_max_op != null ? g.limits.mem_max_op - 3 : 80, critical: g.limits?.mem_max_op ?? 90 }, 'temps', 'collector-gpu', 'C');
+    }
+  }
+  return rows;
 }
 
-// What to run for an alarm line, keyed by how the collector's alarm strings start.
-// Mirrors the alarm table in collector/README.md; first match wins.
+function renderPowerReadings(rows) {
+  const card = document.getElementById('power-card');
+  card.style.display = rows.length ? '' : 'none';
+  if (!rows.length) return;
+  const totals = rows.filter(row => row.role === 'total' && Number.isFinite(row.value));
+  totals.sort((a, b) => Number(a.source !== 'bmc') - Number(b.source !== 'bmc') || (String(a.id || a.label) < String(b.id || b.label) ? -1 : String(a.id || a.label) > String(b.id || b.label) ? 1 : 0));
+  const total = totals[0];
+  const psu = thresholds.power_psu_watts || null, warning = thresholds.power_warn_fraction ?? 0.8;
+  const max = thresholds.power_max_watts || Math.max(psu || 0, ...rows.map(row => Number.isFinite(row.value) ? row.value : 0), 50) * 1.1;
+  setHtml(document.getElementById('power-bar'), rows.map(row => {
+    const known = Number.isFinite(row.value), label = measurementDisplayLabel(row);
+    const detail = [row.source, row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
+    return `<div class="drive-usage-item" title="${escapeHtml(row.id || row.label)}"><div class="drive-usage-header"><span>${escapeHtml(label)}</span><span>${known ? row.value.toFixed(0) : '--'} W</span></div>`
+      + `<div class="power-bar"><div class="power-seg" style="background:${getCssColor('--color-upload')};width:${known ? Math.max(0, Math.min(100, row.value / max * 100)) : 0}%"></div></div>`
+      + `<div class="mail-muted">${escapeHtml(detail)}</div></div>`;
+  }).join('') + '<div class="power-meta">Readings may overlap and are not summed.</div>');
+  const value = document.getElementById('power-value');
+  value.textContent = total ? `${Math.round(total.value)} W${psu ? ` (${(total.value / psu * 100).toFixed(0)}%)` : ''}` : 'Total unavailable';
+  const over = total && psu && total.value >= psu * warning;
+  value.className = 'value' + (over ? ' text-warning' : '');
+  updateCardWarning('power', over ? 1 : 0, 0);
+  updateCardNoData('power', rows.some(row => Number.isFinite(row.value)));
+}
+
+// Hardware diagnostic hints
 const HW_HINTS = [
   [/^SEL: .*memory/, 'sudo ipmitool sel elist | grep -i ecc'],
   [/^SEL: /, 'sudo ipmitool sel elist'],
@@ -2607,110 +2682,15 @@ async function fetchDataOnce() {
     // card is driven purely by whether its array ended up non-empty -- so a
     // failure of one source (e.g. Glances /sensors returns empty) never hides
     // the IPMI-only fan card when the snapshot is fresh.
-    const temps = [];
-    const fans = [];
-    // {label, value, total, fromCollector}: hwmon chip readings (/api/4/sensors), the
-    // collector's BMC and RAPL rows, and GPU draw from nvidia-smi.
-    const power = [];
-
-    // Every temp row carries its own warning/critical line: a chip's psutil
-    // limits when Glances has them (it emits null otherwise -- hence ??, never ||),
-    // else the chassis threshold from config.json.
-    if (sensors.ok && Array.isArray(sensors.data) && sensors.data.length > 0) {
-      // A null reading is dropped, not drawn as a 0 °C / 0 RPM bar.
-      sensors.data.filter(s => s.type === 'temperature_core' && s.value != null).forEach(s => temps.push({
-        label: s.label, value: s.value,
-        warning: s.warning ?? thresholds.temp_celsius, critical: s.critical ?? 90
-      }));
-      sensors.data.filter(s => s.type === 'fan_speed' && s.value != null).forEach(s => {
-        fans.push(s);
-      });
-      // hwmon power (the server's reader; Glances and the Lua backend have none).
-      // `total` is true only for a reading of the whole machine (an ACPI power meter).
-      sensors.data.filter(s => s.type === 'power' && s.value != null).forEach(s =>
-        power.push({ label: s.label, value: s.value, total: s.total === true }));
-    }
-
-    // Chassis fans, temps and power from the 60 s sensors snapshot (IPMI and
-    // RAPL are root-only, so Glances cannot see them). Only a fresh snapshot is
-    // drawn -- a stale/missing one is skipped so old values are never shown as
-    // live -- and its own age (not the fetch time) goes in the three headers.
-    // Match the server's five-minute limit, including the snapshot's age when
-    // fetched, even if subsequent HTTP refreshes fail.
-    const sen = getFreshSnapshot('sensors', 300000);
-    // The driver's own per-GPU limits (nvidia-smi -q, via the same snapshot), by index.
-    const gpuLimits = new Map(sen?.status === 'ok' ? (sen.gpus ?? []).map(g => [g.index, g.limits ?? {}]) : []);
-
-    // GPU temps come from /api/gpu, so they render whenever gpu.ok -- independent
-    // of whether Glances /sensors succeeded.
-    if (gpu.ok) {
-      const gpuArray = Array.isArray(gpu.data) ? gpu.data : (gpu.data ? [gpu.data] : []);
-      gpuArray.forEach((g, i) => {
-        if (g && g.temperature !== undefined && g.temperature !== null) {
-          // Parse gpu_id (e.g. "nvidia0" -> 0) to match history recording
-          const gpuId = g.gpu_id;
-          let idx = i;
-          if (typeof gpuId === 'string' && gpuId.startsWith('nvidia')) {
-            const parsed = parseInt(gpuId.replace('nvidia', ''), 10);
-            if (!isNaN(parsed)) idx = parsed;
-          } else if (typeof gpuId === 'number') {
-            idx = gpuId;
-          }
-          // Warn at the driver's max operating temp (where its software slowdown
-          // starts), critical at its hardware slowdown temp. Either one missing (no
-          // fresh sensors snapshot, or N/A: the P40 has no max operating temp) falls
-          // back to datasheet limits by model substring; unlisted models get 80 / 90.
-          const GPU_TEMP_LIMITS = { P40: [85, 95] };
-          const [warn, crit] = Object.entries(GPU_TEMP_LIMITS).find(([m]) => (g.name || '').includes(m))?.[1] ?? [80, 90];
-          const lim = gpuLimits.get(idx) ?? {};
-          temps.push({ label: 'GPU ' + idx, value: g.temperature, warning: lim.max_op ?? warn, critical: lim.slowdown ?? crit });
-        }
-      });
-    }
-
-    if (sen?.status === 'ok') {
-      // GPU memory (HBM) temps: nvidia-smi only, so from the snapshot, placed right
-      // after that GPU's core row. The memory has no throttle of its own: warn
-      // 3 C under its max operating temp, critical at it. N/A (the P40) = no row.
-      (sen.gpus ?? []).forEach(g => {
-        if (g.mem_c == null) return;
-        const top = g.limits?.mem_max_op;
-        const at = temps.findIndex(t => t.label === 'GPU ' + g.index);
-        temps.splice(at < 0 ? temps.length : at + 1, 0, {
-          label: `GPU ${g.index} mem`, value: g.mem_c,
-          warning: top != null ? top - 3 : 80, critical: top ?? 90
-        });
-      });
-      (sen.temps ?? []).forEach(t => t.value != null && temps.push({ label: t.label, value: t.value, warning: thresholds.temp_celsius, critical: 90 }));
-      (sen.fans ?? []).forEach(f => f.value != null && fans.push({ label: f.label, value: f.value }));
-      // New servers normalize power once for both history and live charts.
-      // Older snapshots remain readable, but an uncertain PSU sum is never a
-      // whole-machine total or a component alongside CPU/GPU draw.
-      const powerRows = Array.isArray(sen.power_rows) ? sen.power_rows : (sen.power ?? []).filter(p => {
-        const watts = p.unit !== undefined ? p.unit === 'W' : String(p.reading).endsWith('Watts');
-        return watts && !p.psu_input && !/^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(p.label || p.name || '');
-      }).map(p => ({ ...p, total: p.total !== undefined ? p.total === true : p.entity !== 'rapl' }));
-      powerRows.forEach(p => {
-        if (Number.isFinite(p.value)) power.push({ label: p.label, value: p.value, total: p.total === true, fromCollector: true });
-      });
-    }
-    // Drive temperatures from the 15-min SMART snapshot, keyed by device. SAS
-    // drives report a trip point; the others get spinning-rust defaults (50 / 60).
-    // Its own block: fans and power must not depend on this slower snapshot.
-    // Match the server's one-hour snapshot limit even if HTTP refetches fail.
-    const shTemps = getFreshSnapshot('storageHealth', 3600000);
-    if (shTemps) {
-      (shTemps.drives ?? []).forEach(d => d.temperature_c != null && temps.push({
-        label: d.device, value: d.temperature_c,
-        warning: d.drive_trip_c != null ? d.drive_trip_c - 5 : 50, critical: d.drive_trip_c ?? 60
-      }));
-    }
-    // GPU draw from nvidia-smi via /api/gpu-info, polled every 30 s (Glances' gpu plugin has no power).
-    (getFreshCache('gpuInfo', 300000) ?? []).forEach(g => g.power_draw != null && power.push({ label: 'GPU ' + g.index, value: g.power_draw }));
-    // GPU fans: percent of their maximum (nvidia-smi has no RPM), drawn against the
-    // Fans chart's second axis. A passive card reports none.
-    (getFreshCache('gpuInfo', 300000) ?? []).forEach(g => g.fan_percent != null &&
-      fans.push({ label: `GPU ${g.index} fan`, value: g.fan_percent, unit: '%' }));
+    const readings = liveSensorReadings(
+      sensors.ok && Array.isArray(sensors.data) ? sensors.data : [],
+      gpu.ok ? (Array.isArray(gpu.data) ? gpu.data : gpu.data ? [gpu.data] : []) : [],
+      getFreshSnapshot('sensors', 300000), getFreshSnapshot('storageHealth', 3600000),
+      getFreshCache('gpuInfo', 300000) || [],
+    );
+    const temps = readings.filter(row => row.metric === 'temps' && Number.isFinite(row.value));
+    const fans = readings.filter(row => row.metric === 'fans' && Number.isFinite(row.value));
+    const power = readings.filter(row => row.metric === 'power');
     const sensorsAge = sensorsAgeText();
     ['fans-card', 'temps-card', 'power-card'].forEach(id => {
       const el = document.querySelector(`#${id} .cache-time`);
@@ -2721,7 +2701,7 @@ async function fetchDataOnce() {
     // there, whatever its source said, and red 10 °C later unless the source's
     // critical line is higher still.
     temps.forEach(t => {
-      const own = tempLimitFor(t.label);
+      const own = measurementTempLimit(t);
       if (own == null) return;
       t.warning = own;
       if (!(t.critical > own)) t.critical = own + 10;
@@ -2737,6 +2717,7 @@ async function fetchDataOnce() {
     }
     charts.temps._cores = cores;
     charts.temps._coreBandIndex = temps.findIndex(t => t.coreBand);
+    charts.temps._sensorDetails = temps.map(t => [t.source, t.id || t.label].filter(Boolean).join(' · '));
     const hi = t => Array.isArray(t.value) ? t.value[1] : (t.value || 0);   // the reading that colours and warns
 
     // Temperatures chart
@@ -2744,7 +2725,7 @@ async function fetchDataOnce() {
     const tempsCard = document.getElementById('temps-card');
     if (temps.length > 0) {
       tempsCard.style.display = '';
-      charts.temps.data.labels = temps.map(t => abbreviateSensorLabel(t.label));
+      charts.temps.data.labels = temps.map(t => t.id ? measurementDisplayLabel(t) : abbreviateSensorLabel(t.label));
       charts.temps.data.datasets[0].data = temps.map(t => t.value ?? 0);
       charts.temps.data.datasets[0].backgroundColor = temps.map(t => getTempColor(t.colorValue ?? hi(t), t.warning, t.critical));
       charts.temps.data.datasets[1].data = temps.map(t => t.coreBand ? cores.median : null);   // the median tick
@@ -2776,7 +2757,7 @@ async function fetchDataOnce() {
       // dataset holds its own unit's values and null elsewhere, so every bar has
       // exactly one, measured against its own axis.
       const pct = f => f.unit === '%';
-      charts.fans.data.labels = fans.map(f => tempDisplayLabel(f.id || f.label, f.label));
+      charts.fans.data.labels = fans.map(measurementDisplayLabel);
       charts.fans._sensorDetails = fans.map(f => `${f.id || f.label} · ${f.unit === '%' ? '%' : 'RPM'}`);
       charts.fans.data.datasets[0].data = fans.map(f => pct(f) ? null : f.value || 0);
       charts.fans.data.datasets[1].data = fans.map(f => pct(f) ? f.value : null);
@@ -2789,63 +2770,7 @@ async function fetchDataOnce() {
       fansCard.style.display = 'none';
     }
 
-    // Power: one stacked bar of the BMC total. Measured parts (GPUs from
-    // nvidia-smi, CPU/DRAM sockets from RAPL) are coloured segments; what is
-    // left is "other" (drives, fans, board, PSU loss). Without a BMC total the
-    // bar is just the measured parts. Scale edge and PSU line from config.json.
-    const powerCard = document.getElementById('power-card');
-    if (power.length > 0) {
-      powerCard.style.display = '';
-      const rank = l => l.startsWith('GPU') ? 0 : l.startsWith('CPU') ? 1 : l.startsWith('DRAM') ? 2 : 3;
-      const parts = power.filter(p => !p.total).sort((a, b) => rank(a.label) - rank(b.label));
-      const measured = parts.reduce((s, p) => s + p.value, 0);
-      // The BMC measures the whole box from outside it: it wins over an hwmon meter.
-      const totalRow = power.find(p => p.total && p.fromCollector) ?? power.find(p => p.total);
-      // The BMC total is read once a minute, the parts every 30 s; when the parts
-      // briefly exceed it the bar is the parts, so the number is too.
-      const total = totalRow ? Math.max(totalRow.value, measured) : measured;
-      if (totalRow) parts.push({ label: 'other', value: total - measured });
-      // The PSU line and its warning exist only when config.json names the PSU; the
-      // scale is config's power_max_watts, else the PSU plus a margin, else 1.5x the
-      // reading rounded up to 50 W (a desktop drawing 60 W gets a 100 W bar).
-      const psuW = thresholds.power_psu_watts || null;
-      const maxW = thresholds.power_max_watts || (psuW ? psuW * 1.1 : Math.max(50, Math.ceil(total * 1.5 / 50) * 50));
-      const warnFrac = thresholds.power_warn_fraction || 0.8;
-      const segClass = l => 'power-seg-' + powerSegKey(l);
-      const segs = parts.map(p =>
-        `<div class="power-seg ${segClass(p.label)}" style="width:${Math.min(100, p.value / maxW * 100).toFixed(2)}%" title="${escapeHtml(p.label)} ${Math.round(p.value)} W"></div>`).join('');
-      // Legend labels take their segment's colour (dimmed by CSS) so the bar reads without hovering.
-      const legend = parts.map(p =>
-        `<span style="color:${getCssColor(segColorVar(p.label))}"><i class="${segClass(p.label)}"></i>${escapeHtml(tempDisplayLabel(p.label))} <b>${Math.round(p.value)} W</b></span>`).join('');
-      setHtml(document.getElementById('power-bar'),
-        `<div class="power-bar">${psuW ? `<div class="power-psu" style="left:${(psuW / maxW * 100).toFixed(2)}%" title="PSU ${psuW} W"></div>` : ''}${segs}</div>` +
-        `<div class="power-legend">${legend}</div>` +
-        `<div class="power-meta">${psuW ? `PSU ${psuW} W (dashed line) · ` : ''}scale ${Math.round(maxW)} W` +
-        (psuW ? ` · warns at ${Math.round(psuW * warnFrac)} W (${Math.round(warnFrac * 100)}% of PSU)` : '') +
-        (totalRow ? '' : ' · no whole-machine reading: measured parts only') + `</div>`);
-      const valueEl = document.getElementById('power-value');
-      if (totalRow && psuW) {
-        const pct = total / psuW * 100;
-        valueEl.textContent = `${Math.round(total)} W (${pct.toFixed(0)}%)`;
-        valueEl.className = 'value' + (pct >= warnFrac * 100 ? ' text-warning' : '');
-        updateCardWarning('power', total, psuW * warnFrac);
-      } else if (totalRow) {
-        // A whole-machine reading but no PSU configured: nothing to judge it against.
-        valueEl.textContent = `${Math.round(total)} W`;
-        valueEl.className = 'value';
-        updateCardWarning('power', 0, 0);
-      } else {
-        // Parts only (no whole-machine reading): a lower bound. Under the warning line
-        // it says nothing; over it, the machine is over it for certain, so it warns.
-        const over = psuW != null && total >= psuW * warnFrac;
-        valueEl.textContent = `≥ ${Math.round(total)} W`;
-        valueEl.className = 'value' + (over ? ' text-warning' : '');
-        updateCardWarning('power', psuW ? total : 0, psuW ? psuW * warnFrac : 0);
-      }
-      updateCardNoData('power', true);
-    } else {
-      powerCard.style.display = 'none';
-    }
+    renderPowerReadings(power);
   });
 
   guard('load', () => {
@@ -3794,26 +3719,19 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
       }
       return null;
     case 'temps': {
-      // Records keep every core; the chart shows the cores as one band.
-      const t = record.temps;
-      if (!t) return null;
-      const { cores, rest } = aggregateCoreTemps(Object.entries(t).map(([label, value]) => ({ label, value })));
+      if (!record.temps) return null;
+      const entries = sensorRecordEntries(record, metric);
+      const { cores, rest } = aggregateCoreTemps(entries);
       const out = cores ? { 'Cores min': cores.min, 'Cores max': cores.max, 'Cores median': cores.median, 'Cores mean': cores.mean } : {};
-      rest.forEach(e => { out[sensorReadingKey(e.label)] = e.value; });
-      // The hottest reading of the record, whatever sensor it was (cores, board, GPUs).
-      const all = Object.values(t).filter(v => typeof v === 'number' && Number.isFinite(v));
-      out['Max'] = all.length ? Math.max(...all) : null;
+      rest.forEach(row => { out[row.key] = row.value; });
+      const all = entries.map(row => row.value).filter(Number.isFinite);
+      out.Max = all.length ? Math.max(...all) : null;
       return out;
     }
     case 'fans':
-      // RPM fans, then GPU fans in percent (their own record field; drawn on the
-      // chart's second axis).
-      return record.fans || record.gpu_fans ? Object.fromEntries([
-        ...Object.entries(record.fans || {}).map(([key, value]) => [sensorReadingKey(key), value]),
-        ...Object.entries(record.gpu_fans || {}).map(([key, value]) => [sensorReadingKey(key, '%'), value]),
-      ]) : null;
     case 'power':
-      return record.power ? Object.fromEntries(Object.entries(record.power).map(([key, value]) => [sensorReadingKey(key), value])) : null;
+      return record[metric] || (metric === 'fans' && record.gpu_fans)
+        ? Object.fromEntries(sensorRecordEntries(record, metric).map(row => [row.key, row.value])) : null;
     case 'load':
       return record.load ? {
         min1: record.load.min1,
@@ -3882,20 +3800,6 @@ function powerTotalKeys(record) {
 }
 function powerTotalKey(record) {
   return powerTotalKeys(record).find(k => Number.isFinite(record?.power?.[k])) ?? null;
-}
-function powerStack(record) {
-  if (!record?.power) return null;
-  const totals = new Set(powerTotalKeys(record));
-  // Older collectors recorded per-PSU inputs beside components. Keep those
-  // readings in raw history, but never stack them beside CPU/GPU consumption.
-  const parts = Object.fromEntries(Object.entries(record.power).filter(([k]) =>
-    !totals.has(k) && !/^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(k)).map(([key, value]) => [sensorReadingKey(key), value]));
-  const total = powerTotalKey(record);
-  if (total) {
-    const measured = Object.values(parts).reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
-    parts.other = Math.max(0, record.power[total] - measured);
-  }
-  return parts;
 }
 // History charts with more records than this draw no per-point markers (see createHistoryChart).
 const HISTORY_MARKER_MAX = 500;   // about 3.5 days of 10-minute records
@@ -4131,17 +4035,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // the CPU cores into Cores min/max/median/mean, drawn as a band (min and
       // max dashed with a fill between, median solid, mean dotted). Fans in
       // range mode: the same band over all fans (Fans min/max/median/mean).
-      // Power in stacked mode: every source except the BMC total plus the
-      // remainder as "other", filled on top of each other; the stack's top edge
-      // is then the BMC total, or the measured sum on the rare slot where that
-      // exceeds it, so no separate total line.
       // Extract each record once (temps sorts ~40 core readings per call) and
       // index the result per dataset, instead of sensors x records extractions.
-      const stack = metric === 'power' && mode === 'stack';
-      let values = records.map(r => stack ? powerStack(r) : extractHistoryValue(r, metric));
+      // Older saved stack preferences also render independent readings.
+      let values = records.map(r => extractHistoryValue(r, metric));
+      const entries = records.flatMap(r => sensorRecordEntries(r, metric));
+      const descriptors = new Map(entries.map(row => [row.key, row]));
       // GPU fans are percent, not RPM: never in the RPM band, always on the y1 axis.
       const pctSensors = new Set(metric === 'fans'
-        ? records.flatMap(r => r?.gpu_fans && typeof r.gpu_fans === 'object' ? Object.keys(r.gpu_fans).map(k => sensorReadingKey(k, '%')) : []) : []);
+        ? entries.filter(row => row.unit === '%').map(row => row.key) : []);
       const band = metric === 'temps' ? 'Cores' : metric === 'fans' && mode === 'range' ? 'Fans' : null;
       if (band === 'Fans') {
         values = values.map(v => {
@@ -4159,10 +4061,6 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         }
       });
       let sensors = Array.from(sensorNames);
-      if (stack) {
-        const rank = l => l.startsWith('GPU') ? 0 : l.startsWith('CPU') ? 1 : l.startsWith('DRAM') ? 2 : l === 'other' ? 4 : 3;
-        sensors.sort((a, b) => rank(a) - rank(b));
-      }
       // Band traces first, max right after min: its fill targets the previous dataset.
       const BAND_ORDER = band ? ['min', 'max', 'median', 'mean'].map(s => `${band} ${s}`) : [];
       if (band) sensors = BAND_ORDER.filter(s => sensorNames.has(s)).concat(sensors.filter(s => !BAND_ORDER.includes(s)));
@@ -4172,21 +4070,28 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         [`${band} mean`]: { borderDash: [2, 3], borderWidth: 1, pointRadius: 0 },
       } : {};
       const metadata = metric === 'fans' ? Object.fromEntries(records.flatMap(r => Object.entries(r.fan_labels || {}))) : {};
-      const displayLabels = historySensorLabels(sensors, metadata);
+      const legacyLabels = historySensorLabels(sensors, metadata);
+      const hasIdentified = entries.some(row => !row.legacy);
+      const displayLabels = sensors.map((key, i) => {
+        const row = descriptors.get(key);
+        return row && !row.legacy ? measurementDisplayLabel(row)
+          : legacyLabels[i] + (row?.legacy && hasIdentified ? ' (legacy)' : '');
+      });
       datasets = sensors.map((sensor, i) => {
         const data = values.map(v => v?.[sensor] ?? null);
         const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
         return {
           label: displayLabels[i],
           sensorKey: sensor,
+          sensorDetail: descriptors.get(sensor),
           data: data,
           borderColor: color,
-          backgroundColor: stack ? withAlpha(color, '60') : sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',
-          fill: stack ? (i === 0 ? 'origin' : '-1') : false,
+          backgroundColor: sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',
+          fill: false,
           tension: 0,
-          pointRadius: stack ? 0 : 2,
+          pointRadius: 2,
           pointHoverRadius: 6,
-          borderWidth: stack ? 1 : 2,
+          borderWidth: 2,
           spanGaps: false,
           ...(BAND_STYLE[sensor] || {}),
           // A GPU fan: percent against the right-hand axis, dashed so it does not
@@ -4502,9 +4407,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1)}${ctx.dataset.unitSuffix ?? displayUnit}`,
           afterLabel: (ctx) => {
             if (!ctx.dataset.sensorKey || !datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) return '';
-            return sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · ');
+            const row = ctx.dataset.sensorDetail;
+            return row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · ');
           },
-          // Stacked power: the rows are the parts, so add their sum.
+          // Power: name the measured total without adding overlapping meters.
           footer: (items) => {
             if (!items.length) return '';
             if (metric === 'disk' || metric === 'disk-drives') {
@@ -4513,9 +4419,9 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
               const coverage = metric === 'disk' && io.samples ? `; complete readings: read ${io.read_samples}/${io.samples}, write ${io.write_samples}/${io.samples}` : '';
               return 'Whole-device activity; mirror writes count each member' + coverage;
             }
-            if (metric !== 'power' || mode !== 'stack') return '';
-            const prefix = powerTotalKey(records[items[0].dataIndex]) ? 'total' : '≥';
-            return `${prefix} ${items.reduce((s, it) => s + it.parsed.y, 0).toFixed(0)}${displayUnit}`;
+            if (metric !== 'power') return '';
+            const record = records[items[0].dataIndex], key = powerTotalKey(record);
+            return key ? record.sensor_schema === 1 ? `Measured total ${record.power[key].toFixed(0)} W; other readings may overlap` : `Legacy total ${record.power[key].toFixed(0)} W (accounting unverified); readings are not summed` : 'No measured total; readings may overlap';
           }
         }
       }

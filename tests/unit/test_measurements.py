@@ -1,0 +1,213 @@
+"""Synthetic sensor evidence only: no host tools, config or retained logs."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+import pytest
+
+
+def test_sources_units_and_names_cannot_overwrite_each_other() -> None:
+    import measurements as m
+
+    rows = [
+        m.reading(source, metric, "channel", "GPU 0 fan", value, unit)
+        for source, metric, value, unit in (
+            ("hwmon", "temps", 45, "C"),
+            ("bmc", "temps", 55, "C"),
+            ("hwmon", "fans", 1200, "RPM"),
+            ("nvidia", "fans", 25, "%"),
+            ("hwmon", "power", 110, "W"),
+            ("rapl", "power", 120, "W"),
+        )
+    ]
+    record = m.record(rows, "capture")
+    assert sorted(record["temps"].values()) == [45, 55]
+    assert sorted(record["fans"].values()) == [25, 1200]
+    assert sorted(record["power"].values()) == [110, 120]
+    assert {r["unit"] for r in record["sensor_meta"]["fans"].values()} == {"%", "RPM"}
+    assert "power_total" not in record
+
+
+def test_renames_and_gpu_index_changes_preserve_evidenced_identity() -> None:
+    import measurements as m
+
+    raw = {
+        "id": "@pci/device/chip/temp1",
+        "type": "temperature_core",
+        "label": "Old",
+        "value": 40,
+    }
+    before = m.hwmon(raw, "boot-a")
+    after = m.hwmon({**raw, "label": "New"}, "boot-b")
+    assert before and after and before["id"] == after["id"]
+    gpu = {"index": 0, "uuid": "GPU-one", "temperature": 45}
+    assert m.gpu([gpu], "a")[0]["id"] == m.gpu([{**gpu, "index": 2}], "b")[0]["id"]
+    assert (
+        m.gpu([gpu], "a")[0]["id"] != m.gpu([{**gpu, "uuid": "GPU-two"}], "a")[0]["id"]
+    )
+    fallback = {"index": 0, "temperature": 45}
+    assert m.gpu([fallback], "a")[0]["id"] != m.gpu([fallback], "b")[0]["id"]
+    assert m.gpu([fallback], "a")[0]["identity_scope"] == "boot"
+
+
+def test_bmc_label_disambiguation_does_not_change_identity() -> None:
+    import measurements as m
+
+    raw = {"name": "Fan", "label": "Fan", "entity": "7.1", "value": 1000}
+    before = m.collector({"status": "ok", "fans": [raw]}, "a")[0]
+    after = m.collector({"status": "ok", "fans": [{**raw, "label": "Fan (7.1)"}]}, "b")[
+        0
+    ]
+    assert before["id"] == after["id"]
+    assert not m.collector({"status": "stale", "fans": [raw]}, "b")
+
+
+def test_absent_collector_gpu_section_keeps_independent_gpu_readings() -> None:
+    import measurements as m
+
+    rows = m.gpu(
+        [{"index": 0, "temperature": 45}],
+        "boot",
+        snapshot={"status": "ok", "gpus": None},
+    )
+    assert rows[0]["value"] == 45
+    assert rows[0]["warning"] == 80
+
+
+def test_power_total_is_measured_never_sum_max_or_residual() -> None:
+    import measurements as m
+
+    rows = [
+        m.reading("bmc", "power", "meter", "System Power", 200, "W", role="total"),
+        m.reading("hwmon", "power", "meter", "System Power", 210, "W", role="total"),
+        m.reading("rapl", "power", "package", "CPU", 180, "W", role="reading"),
+        m.reading("hwmon", "power", "package", "CPU", 190, "W", role="reading"),
+        m.reading(
+            "bmc", "power", "psu1", "PS1 Input Power", 200, "W", role="psu_input"
+        ),
+    ]
+    record = m.record(rows, "capture")
+    assert len(record["power"]) == 5
+    assert record["power"][record["power_total"]] == 200
+    assert not any(
+        meta["label"] == "other" for meta in record["sensor_meta"]["power"].values()
+    )
+    assert "power_total" not in m.record(rows[2:], "capture")
+
+
+def test_duplicate_unknown_channels_are_observation_scoped_not_overwritten() -> None:
+    import measurements as m
+
+    rows = [m.reading("bmc", "temps", "unknown", "Same", v, "C") for v in (40, 50)]
+    first, second = m.record(rows, "first"), m.record(rows, "second")
+    assert sorted(first["temps"].values()) == [40, 50]
+    assert not set(first["temps"]) & set(second["temps"])
+    assert all(
+        r["identity_scope"] == "observation"
+        for r in first["sensor_meta"]["temps"].values()
+    )
+
+
+def test_invalid_values_remain_gaps_and_zero_is_a_reading() -> None:
+    import measurements as m
+
+    for value in (None, float("nan"), float("inf"), -1, True):
+        assert m.reading("hwmon", "power", "x", "Power", value, "W")["value"] is None
+    assert m.reading("hwmon", "power", "x", "Power", 0, "W")["value"] == 0
+    assert m.reading("hwmon", "temps", "x", "Cold", -10, "C")["value"] == -10
+
+
+def test_history_projection_and_text_preserve_descriptors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import measurements as m
+    import server
+
+    temp = m.reading("bmc", "temps", "probe", "Board", 45, "C", warning=40)
+    power = m.reading("bmc", "power", "meter", "System Power", 200, "W", role="total")
+    record: dict[str, Any] = {
+        "timestamp": "2026-11-27T12:00:00+00:00",
+        **m.record([temp, power], "capture"),
+    }
+    before = json.dumps(record, sort_keys=True)
+
+    async def history(*args: Any) -> Any:
+        return [record], 0, False, 1.0
+
+    monkeypatch.setattr(server, "_history_result", history)
+    main = json.loads(bytes(asyncio.run(server.get_history()).body))["records"][0]
+    side = json.loads(bytes(asyncio.run(server.get_history_field("temps")).body))[
+        "records"
+    ][0]
+    assert "temps" not in main and "temps" not in main["sensor_meta"]
+    assert (
+        side["temps"] == record["temps"]
+        and side["sensor_meta"]["temps"] == record["sensor_meta"]["temps"]
+    )
+    assert side["sensor_schema"] == 1
+    assert json.dumps(record, sort_keys=True) == before
+    assert server._worst_temp(record, 60) == 65
+    monkeypatch.setitem(server.TEMP_THRESHOLDS, temp["id"], 50)
+    assert server._worst_temp(record, 60) == 55
+    lines = server._render_latest(record, False, datetime.now(timezone.utc))
+    text = "\n".join(line for _, line in lines)
+    assert "Measured total: 200 W" in text and "System Power (bmc): 200 W" in text
+
+
+def test_recorder_uses_same_normalization_as_api() -> None:
+    import server
+    from tests.unit.test_sensor_fixes import _record
+
+    hw = [
+        {
+            "id": "@board/chip/temp1",
+            "type": "temperature_core",
+            "label": "Board",
+            "value": 40,
+        }
+    ]
+    root = {
+        "status": "ok",
+        "temps": [{"name": "Board", "label": "Board", "entity": "7.1", "value": 50}],
+    }
+    record = _record(server, hw, root)
+    assert sorted(record["temps"].values()) == [40, 50]
+    assert {r["source"] for r in record["sensor_meta"]["temps"].values()} == {
+        "hwmon",
+        "bmc",
+    }
+
+
+def test_gpu_proxy_descriptors_and_response_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+
+    raw = [{"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45}]
+
+    async def request() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
+        ) as upstream:
+            monkeypatch.setattr(server, "_glances_client_shared", upstream)
+            monkeypatch.setattr(
+                server.APP.state, "glances_url", "http://fixture", raising=False
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=server.APP),
+                base_url="http://dashboard",
+            ) as client:
+                response = await client.get("/api/4/gpu")
+        assert response.status_code == 200
+        assert int(response.headers["content-length"]) == len(response.content)
+        row = response.json()[0]
+        assert row["temperature"] == 45
+        assert row["measurements"][0]["source"] == "glances"
+        assert row["measurements"][0]["warning"] == 85
+
+    asyncio.run(request())

@@ -432,7 +432,8 @@ function tempsChartConfig() {
       const c = ctx.chart._cores;
       if (c && ctx.dataIndex === ctx.chart._coreBandIndex) return `min ${c.min} · median ${c.median} · mean ${c.mean} · max ${c.max} °C (${c.n} cores)`;
       return ctx.parsed.y.toFixed(0) + '°C';
-    } } },
+    }, afterLabel: ctx => ctx.chart.data.labels.filter(label => label === ctx.label).length > 1
+      ? ctx.chart._sensorDetails?.[ctx.dataIndex] || '' : '' } },
     xAxis: CHART_X_AXIS_BAR,
     yAxis: makeYAxis({ max: 100, stepSize: 25, tickFormat: (v) => v + '°C' })
   });
@@ -481,8 +482,8 @@ function getDriveUsageColor(percent) {
 
 // config.json temp_labels / sensor_labels (the newer name, any sensor: temperature,
 // fan, power): a display name, e.g. {"loc1": "I350 NIC", "f71889ed fan1": "CPU fan"};
-// sensor_labels wins where both name a sensor. Display only: history records keep the sensor's own
-// name, so a series does not split in two on the day it is renamed.
+// sensor_labels wins where both name a sensor. Display only: aliases never
+// change the recorded identity or join unrelated series.
 // Labels are derived from the record being plotted, never a live inventory cache.
 // Generated chart rows and percentage fans have their own keys even when a real
 // sensor happens to be named "Max", "Cores min", "other" or "GPU 0 fan".
@@ -499,6 +500,35 @@ function sensorReadingDescriptor(key) {
   }
   return [key, ''];
 }
+// Normalized history keys occupy a separate namespace from every legacy label.
+function sensorRecordEntries(record, metric) {
+  if (record.sensor_schema === 1) return Object.entries(record[metric] || {}).map(([id, value]) => ({
+    kind: 'sensor', ...record.sensor_meta?.[metric]?.[id], id, key: '\0reading:' + JSON.stringify(id), value,
+    label: record.sensor_meta?.[metric]?.[id]?.label || 'Unknown sensor',
+  }));
+  const entries = Object.entries(record[metric] || {}).map(([id, value]) => ({
+    id, key: sensorReadingKey(id), label: id, value, source: 'legacy',
+    unit: metric === 'temps' ? 'C' : metric === 'power' ? 'W' : 'RPM', legacy: true,
+  }));
+  if (metric === 'fans') entries.push(...Object.entries(record.gpu_fans || {}).map(([id, value]) => ({
+    id, key: sensorReadingKey(id, '%'), label: id, value, unit: '%', source: 'legacy', legacy: true,
+  })));
+  return entries;
+}
+function measurementDisplayLabel(row) {
+  const alias = [row.id, row.selector, row.label].filter(Boolean).flatMap(key =>
+    [dashboardConfig.sensor_labels?.[key], dashboardConfig.temp_labels?.[key]]).find(v => typeof v === 'string' && v);
+  return alias || row.label;
+}
+function measurementTempLimit(row) {
+  const limits = dashboardConfig.temp_thresholds;
+  for (const key of [row.id, row.selector, row.label].filter(Boolean)) {
+    const alias = dashboardConfig.sensor_labels?.[key] || dashboardConfig.temp_labels?.[key];
+    for (const name of [key, alias]) if (name && Number.isFinite(limits?.[name])) return limits[name];
+  }
+  return null;
+}
+
 function sensorOriginalLabel(label) {
   const fan = /^@(.+)\/([^/]+)\/(fan\d+)$/.exec(label);
   return fan ? `${fan[2]} ${fan[3]}` : label.replace(/ \[[^\]]+\]$/, '');

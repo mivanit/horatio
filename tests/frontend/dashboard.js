@@ -65,7 +65,7 @@ function liveContext(ids) {
     between(charts, '// config.json temp_labels', 'function abbreviateGpuName') +
     between(config, 'function animateValue', '// GPU colors') +
     between(config, 'function getCache', '// The CPU core temperatures') +
-    between(app, 'function fansHeader', '// Power bar segment colours') +
+    between(app, 'function fansHeader', '// Hardware diagnostic hints') +
     between(app, 'function guard', 'async function fetchDataOnce'));
   return context;
 }
@@ -704,13 +704,11 @@ function testSensorFreshness() {
   context.getTempColor = () => '#123456';
   context.escapeHtml = String;
   context.hwHint = () => '';
-  context.segColorVar = () => '--color-accent';
-  evaluate(context, between(app, 'function powerSegKey', 'function segColorVar'));
   context.updateCardCritical = () => {};
   context.document.querySelector = () => context.elements.get('snapshot-age');
   evaluate(context,
     between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
-    between(app, 'function renderHardware', '// Power bar segment colours') +
+    between(app, 'function renderHardware', '// Hardware diagnostic hints') +
     'function tickTemps() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
   const snapshot = { status: 'ok', age_sec: 299, alarms: [],
     temps: [{ label: 'BMC Board', value: 42 }], fans: [{ label: 'Fan1', value: 1200 }],
@@ -762,7 +760,7 @@ function testHardwareSince() {
   context.updateCardCritical = (id, bad) => { context.statuses.critical = bad; };
   context.updateCardWarning = (id, value) => { context.statuses.warning = value > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours'));
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
   const html = () => context.elements.get('hardware-content').innerHTML;
   const header = () => context.elements.get('hardware-value').textContent;
   const t = Math.floor(now / 1000);
@@ -879,7 +877,7 @@ function testHardwareMemoryRows() {
   context.hwHint = () => '';
   context.updateCardCritical = () => {};
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours'));
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
   const html = data => {
     context.renderHardware({ status: 'ok', age_sec: 30, alarms: [], info: [], ...data });
     return context.elements.get('hardware-content').innerHTML;
@@ -913,33 +911,29 @@ function testPowerFromHwmonAndTotals() {
   context.abbreviateSensorLabel = value => value;
   context.getTempColor = () => '#123456';
   context.escapeHtml = String;
-  context.segColorVar = () => '--color-accent';
   context.setHtml = (el, html) => { el.innerHTML = html; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
   evaluate(context,
     between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
-    between(app, 'function powerSegKey', 'function segColorVar') +
     'function tickTemps() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
-  assert.deepEqual(['GPU 0', 'CPU 1', 'CPU (est.)', 'DRAM 0', 'GPU (amdgpu)', 'acme power3'].map(context.powerSegKey),
-    ['gpu0', 'cpu1', 'cpu0', 'dram0', 'gpu0', 'other']);
   context.sensors = { ok: true, data: [
     { type: 'power', label: 'CPU (est.)', value: 64, total: false },
     { type: 'fan_speed', label: 'f71889ed fan1', value: 1600 },
   ] };
   context.tickTemps();
   const bar = () => context.elements.get('power-bar').innerHTML;
-  assert(bar().includes('power-seg-cpu0') && !bar().includes('power-psu'), 'a part, coloured as a CPU, no PSU line');
-  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W');
-  assert(bar().includes('scale 100 W'), '1.5 x 64 W rounded up to 50 W');
-  // Parts only, with a PSU: the lower bound warns once it alone passes the line.
+  assert(bar().includes('CPU (est.)') && bar().includes('independent reading'), 'component meters remain separate');
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  assert(bar().includes('Readings may overlap and are not summed.'));
+  // Components alone cannot establish that total consumption exceeded the PSU limit.
   context.thresholds.power_psu_watts = 430;
   context.thresholds.power_warn_fraction = 300 / 430;
   context.tickTemps();
-  assert(bar().includes('warns at 300 W (70% of PSU)'));
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
   assert.equal(context.elements.get('power-value').className, 'value');
   context.sensors.data[0].value = 310;
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').className, 'value text-warning');
+  assert.equal(context.elements.get('power-value').className, 'value', 'overlapping components do not trigger a whole-machine warning');
   context.sensors.data[0].value = 64;
   delete context.thresholds.power_psu_watts;
   delete context.thresholds.power_warn_fraction;
@@ -954,7 +948,11 @@ function testPowerFromHwmonAndTotals() {
   context.thresholds.power_psu_watts = 500;
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '200 W (40%)');
-  assert(bar().includes('power-psu') && !bar().includes('System (ACPI)') && !bar().includes('PSU1 Current'));
+  assert(bar().includes('System (ACPI)') && bar().includes('Pwr Consumption') && !bar().includes('PSU1 Current'), 'all independent Watt meters remain visible');
+  context.sensors.data[0].value = 600;
+  context.tickTemps();
+  assert.equal(context.elements.get('power-value').textContent, '200 W (40%)', 'components cannot inflate the measured total');
+  context.sensors.data[0].value = 64;
   assert.deepEqual(context.errors, []);
   // History: each record names its whole-machine reading; old records had only the BMC's.
   evaluate(context, between(app, 'const LEGACY_POWER_TOTAL_KEY', '// History charts with more records'));
@@ -971,18 +969,18 @@ function testPowerFromHwmonAndTotals() {
   ];
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '150 W (30%)', 'the ACPI total wins over incomplete PSU inputs');
-  assert(!bar().includes('PS1 Input Power'));
+  assert(bar().includes('PS1 Input Power'), 'a PSU channel stays visible as its own reading');
   snapshot.power_rows = [{ label: 'PSU input', value: 230, total: true }];
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, '230 W (46%)', 'the server can supply a verified complete PSU sum');
+  assert.equal(context.elements.get('power-value').textContent, '150 W (30%)', 'legacy synthetic PSU sums do not replace a measured total');
   snapshot.power_rows = [];
   context.sensors.data = context.sensors.data.filter(s => s.type !== 'power' || !s.total);
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W', 'no total means a lower bound');
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable', 'without a measured total, total stays unavailable');
   delete snapshot.power_rows;
   snapshot.power = [{ label: 'PS1 Input Power', value: 100, reading: '100 Watts' }];
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W', 'older collectors without role flags are conservative too');
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable', 'older collectors without role flags are conservative too');
   context.sensors.data.find(s => s.type === 'fan_speed').id = '@platform/controller0/acme/fan1';
   context.tickTemps();
   assert.deepEqual(plain(context.charts.fans.data.labels), ['f71889ed fan1']);
@@ -1013,7 +1011,7 @@ function testHardwareShowsServerSensorAlarms() {
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
   context.dataCache.sensors = { lastUpdate: 100000000, data: { status: 'ok', age_sec: 0, alarms: [] } };
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours'));
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'missing', path: '/var/lib/horatio/state.json',
     sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
@@ -1974,7 +1972,7 @@ function testHardwareErrorKeepsServerFindings() {
   const critical = [];
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours'));
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'error', detail: 'ts missing', sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
   const html = context.elements.get('hardware-content').innerHTML;
@@ -1993,7 +1991,7 @@ function testHardwareIndependentSources() {
   context.updateCardCritical = (id, on) => { context.statuses.critical = on; };
   context.updateCardWarning = (id, count) => { context.statuses.warning = count > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours') +
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints') +
     between(app, 'function backupService', '// The sensors snapshot'));
   const item = (key, text) => ({ key, text, since: ts - 3600 });
   const held = (key, text) => ({ ...item(key, text), unchecked_since: ts - 120 });
@@ -2150,30 +2148,51 @@ async function testPowerHistoryPerRecord() {
   const column = (chart, index) => plain(Object.fromEntries(chart.data.datasets
     .filter(d => d.data[index] != null).map(d => [d.label, d.data[index]])));
   const old = { ...record({ 'Pwr Consumption': 200, 'System (ACPI)': 200, 'CPU 0': 50 }), power_total: 'Pwr Consumption' };
-  assert.deepEqual(column(plot([old]), 0), { 'CPU 0': 50, other: 150 }, 'old records do not stack two totals');
+  assert.deepEqual(column(plot([old]), 0), old.power, 'old records retain both meters as independent lines');
   const legacyPsu = { ...old, power: { ...old.power, 'PS1 Input Power': 100, 'PS2 Input Power': 100 } };
-  assert.deepEqual(column(plot([legacyPsu]), 0), { 'CPU 0': 50, other: 150 }, 'legacy PSU inputs are not additional components');
+  assert.deepEqual(column(plot([legacyPsu]), 0), legacyPsu.power, 'legacy PSU inputs remain individual readings');
   const partialPsu = record({ 'PS1 Input Power': 100, 'PS2 Input Power': null, 'CPU 0': 50 });
-  assert.deepEqual(column(plot([partialPsu]), 0), { 'CPU 0': 50 }, 'an unknown PSU never becomes zero or a guessed whole-machine total');
+  assert.deepEqual(column(plot([partialPsu]), 0), { 'PS1 Input Power': 100, 'CPU 0': 50 }, 'an unknown PSU never becomes zero or a guessed whole-machine total');
   const acpi = record({ 'System (ACPI)': 200, 'CPU 0': 50 });
   assert.deepEqual(column(plot([acpi, old]), 1), column(plot([old]), 0), 'a wider range cannot change a record');
-  assert.deepEqual(column(plot([acpi]), 0), { 'CPU 0': 50, other: 150 });
+  assert.deepEqual(column(plot([acpi]), 0), acpi.power);
   const custom = { ...record({ meter: 200, 'CPU 0': 50, auxiliary: 5 }), power_total: 'meter', power_totals: ['meter'] };
   const parts = record({ meter: 20, 'CPU 0': 50, auxiliary: 5 });
   const mixed = plot([custom, parts]);
-  assert.deepEqual(column(mixed, 0), { 'CPU 0': 50, auxiliary: 5, other: 145 });
+  assert.deepEqual(column(mixed, 0), custom.power);
   assert.deepEqual(column(mixed, 1), { 'CPU 0': 50, meter: 20, auxiliary: 5 }, 'a total in another record cannot erase a component');
   assert.deepEqual(column(mixed, 1), column(plot([parts]), 0));
   const items = i => mixed.data.datasets.filter(d => d.data[i] != null)
     .map(d => ({ dataIndex: i, parsed: { y: d.data[i] } }));
-  assert.equal(mixed.options.plugins.tooltip.callbacks.footer(items(0)), 'total 200 W');
-  assert.equal(mixed.options.plugins.tooltip.callbacks.footer(items(1)), '≥ 75 W');
+  assert.equal(mixed.options.plugins.tooltip.callbacks.footer(items(0)), 'Legacy total 200 W (accounting unverified); readings are not summed');
+  assert.equal(mixed.options.plugins.tooltip.callbacks.footer(items(1)), 'No measured total; readings may overlap');
   const named = record({ 'System Power': 200, 'Power Meter': 200, 'CPU 0': 50 });
-  assert.deepEqual(column(plot([named]), 0), { 'CPU 0': 50, other: 150 });
+  assert.deepEqual(column(plot([named]), 0), named.power);
   const noTotal = { ...named, power_totals: [] };
   assert.deepEqual(column(plot([noTotal]), 0), { 'CPU 0': 50, 'System Power': 200, 'Power Meter': 200 }, 'explicit metadata takes precedence over legacy guesses');
   assert.deepEqual(column(plot([{ timestamp: old.timestamp }, old]), 0), {}, 'missing records remain gaps');
 
+  const typed = { timestamp: old.timestamp, sensor_schema: 1,
+    temps: { a: 40, b: 70 }, fans: { rpm: 1200, pct: 25 }, power: { package: 500, board: 600, total: 200 },
+    power_total: 'total', power_totals: ['total'], sensor_meta: {
+      temps: { a: { label: 'Board', source: 'hwmon', unit: 'C', kind: 'sensor' }, b: { label: 'Board', source: 'bmc', unit: 'C', kind: 'sensor' } },
+      fans: { rpm: { label: 'Fan', source: 'bmc', unit: 'RPM' }, pct: { label: 'Fan', source: 'nvidia', unit: '%' } },
+      power: { package: { label: 'CPU', source: 'rapl', unit: 'W', role: 'reading' }, board: { label: 'CPU', source: 'hwmon', unit: 'W', role: 'reading' }, total: { label: 'System', source: 'bmc', unit: 'W', role: 'total' } },
+    } };
+  const typedPower = plot([typed]);
+  assert.deepEqual(plain(typedPower.data.datasets.map(d => d.data[0])), [500, 600, 200]);
+  assert(typedPower.data.datasets.every(d => d.fill === false), 'overlap never becomes an additive area');
+  assert.equal(typedPower.options.plugins.tooltip.callbacks.footer([{ dataIndex: 0 }]), 'Measured total 200 W; other readings may overlap');
+  const typedFans = context.createHistoryChart('canvas', 'fans', [typed], 'percent', 24, 'range');
+  assert.equal(typedFans.data.datasets.find(d => d.label === 'Fans median').data[0], 1200);
+  assert.equal(typedFans.data.datasets.find(d => d.yAxisID === 'y1').data[0], 25);
+  const typedTemps = context.createHistoryChart('canvas', 'temps', [{ timestamp: old.timestamp, temps: { Board: 30 } }, typed]);
+  assert.equal(typedTemps.data.datasets.filter(d => d.label === 'Board').length, 2);
+  assert(typedTemps.data.datasets.some(d => d.label === 'Board (legacy)'));
+  assert.deepEqual(plain(typedTemps.data.datasets.find(d => d.label === 'Board (legacy)').data), [30, null]);
+  const live = context.liveSensorReadings([{ type: 'power', measurement: { id: 'package', label: 'CPU', metric: 'power', source: 'rapl', unit: 'W', role: 'reading', value: 500 } }], [],
+    { measurements: [{ id: 'total', label: 'System', metric: 'power', source: 'bmc', unit: 'W', role: 'total', value: 200 }] }, null, []);
+  assert.deepEqual(plain(live.map(r => [r.id, r.value, r.role])), [['package', 500, 'reading'], ['total', 200, 'total']]);
   const fanId = '@pci0000:00/0000:01:00.0/amdgpu/fan1';
   const fans = context.createHistoryChart('canvas', 'fans', [
     { timestamp: old.timestamp, fans: { [fanId]: 1200 }, gpu_fans: { 'GPU 1 fan': 25 } },
@@ -2195,10 +2214,10 @@ async function testPowerHistoryPerRecord() {
   assert.deepEqual(plain(fc.data.datasets.map(d => d.data[0])), [1200, 25]);
   assert.notEqual(fc.data.datasets[0].sensorKey, fc.data.datasets[1].sensorKey);
   assert.equal(fc.data.datasets[1].yAxisID, 'y1');
-  assert.equal(fc.options.plugins.tooltip.callbacks.afterLabel({ dataset: fc.data.datasets[1] }), 'GPU 0 fan · %');
+  assert.equal(fc.options.plugins.tooltip.callbacks.afterLabel({ dataset: fc.data.datasets[1] }), 'legacy · GPU 0 fan · %');
   const pc = plot([record({ 'System Power': 100, other: 15, 'CPU 0': 50 })]);
   assert.equal(pc.data.datasets.find(d => d.label === 'other (sensor)').data[0], 15);
-  assert.equal(pc.data.datasets.find(d => d.label === 'other').data[0], 35);
+  assert(!pc.data.datasets.some(d => d.label === 'other'), 'no synthetic remainder is invented');
   context.dashboardConfig.sensor_labels = { Max: 'Probe max' };
   assert.equal(context.createHistoryChart('canvas', 'temps', [collision]).data.datasets.find(d => d.sensorKey === 'Max').label, 'Max', 'derived labels do not borrow sensor aliases');
   context.dashboardConfig.sensor_labels = {};
@@ -2267,7 +2286,7 @@ async function testHistoryCapabilities() {
 async function testAlarmHistory() {
   const context = liveContext([]);
   context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  evaluate(context, between(app, 'function renderHardware', '// Power bar segment colours'));
+  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
   Object.assign(context, { HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     historyTicks: () => [{ value: 1000000, label: 'start' }, { value: 2000000, label: 'end' }] });
   const stamp = epoch => new Date(epoch * 1000).toISOString();
@@ -2594,7 +2613,7 @@ async function testAlarmRetirement() {
 // The Fans header never compares RPM with a GPU fan's percent.
 function testFansHeader() {
   const context = liveContext([]);
-  evaluate(context, between(app, '// The Fans card\'s header', '// Power bar segment colours'));
+  evaluate(context, between(app, '// The Fans card\'s header', '// Hardware diagnostic hints'));
   assert.equal(context.fansHeader([{ value: 1657 }, { value: 883 }]), '1657 RPM max');
   assert.equal(context.fansHeader([{ value: 1657 }, { value: 28, unit: '%' }]), '1657 RPM max · GPU 28% max');
   assert.equal(context.fansHeader([{ value: 40, unit: '%' }]), 'GPU 40% max');

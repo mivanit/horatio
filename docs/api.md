@@ -43,18 +43,23 @@ Linux hwmon readings served by the dashboard in Glances' sensor shape: `type`
 (`temperature_core`, `fan_speed`, or `power`), `label`, `value`, `unit`, `warning`,
 and `critical`. Power rows also carry `total`, true only for a whole-machine reading.
 
-Temperature labels preserve Glances' names so history continues. Fan labels are
+Temperature labels preserve Glances' names. Fan labels are
 `<chip> fan<N>` or the kernel's label; fan rows also expose stable `id` values used
 by the configured `fans` rules. See [sensor configuration](configuration.md#sensors).
+
+Python rows also include a normalized `measurement` descriptor: `id`, `source`,
+`metric`, `label`, `value`, `unit`, `identity_scope`, and applicable thresholds,
+`kind`, and power `role`. Treat the ID as opaque; a display label is not an ID.
+Temperature and power channels expose raw hwmon `id` selectors too.
 
 ### `GET /api/gpu-info`
 
 NVIDIA GPU details, including `fan_percent`: a percentage of the fan's maximum,
-since nvidia-smi gives no RPM; `null` on a passive card. History records GPU fans
-as `gpu_fans`, for example `{"GPU 0 fan": 28}`. RPM fan records additionally
-carry `fan_labels` when stable hwmon IDs are available: an ID-to-original-label
-map captured with that record. Display aliases never change these IDs, and
-older records need no migration. See
+since nvidia-smi gives no RPM; `null` on a passive card. Each GPU includes its UUID
+when available and a `measurements` list for temperature, fan and power readings.
+The Python `/api/4/gpu` proxy also adds temperature descriptors to Glances rows.
+New history stores GPU fan readings with explicit `%` units in the sensor schema
+described below. Older `gpu_fans` and `fan_labels` records remain readable. See
 [sensor configuration](configuration.md#sensors) for how GPU fans are displayed.
 
 ### `GET /api/disk-io`
@@ -113,6 +118,11 @@ The root collector's 60-second snapshot: `fans`, `temps`, `power`, `gpus`, and
 300 seconds. GPU rows include nvidia-smi temperatures, driver limits, thermal
 slowdown, and ECC. Power rows carry `unit` and `total` (true for the BMC's
 whole-machine reading).
+
+Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
+using the same descriptors as recording (collector sensors and SMART temperatures,
+respectively). Stale snapshots provide no normalized readings. Compatibility
+`power_rows` contains individual meters; it does not synthesize a PSU-input sum.
 
 ### `GET /api/alarms`
 
@@ -263,6 +273,19 @@ History records for `hours` (default 24), without the heavy fields `temps` and
 `processes`, or `ip`. Where cpufreq sysfs exists, records also carry `cpu_freq`:
 min/median/avg/max MHz over every core and burst sample, plus the hardware range.
 
+New Python records carry `sensor_schema: 1`. Their `temps`, `fans`, and `power`
+maps use source-qualified IDs as keys; values are numeric or `null` when unknown.
+`sensor_meta` maps each metric and ID to its recorded descriptor, excluding the
+redundant ID, metric and value. It retains labels, source, unit, identity scope,
+thresholds and roles. Fans include both RPM and percentage readings. `power_totals`
+identifies whole-machine meters; `power_total`, when present, selects one measured
+total, preferring BMC meters. No component sum or residual is recorded.
+
+The main history response omits `sensor_meta.temps` along with `temps`. Records
+without `sensor_schema` retain their older shape. API clients must branch on the
+schema rather than interpreting new keys as labels. Stored records are never
+rewritten, deleted or merged during this transition.
+
 `since=<timestamp>` (URL-encoded) returns only newer records. Responses include
 `cutoff` (the window start, for trimming records a client already holds) and `now`
 (the server's clock, for the next `since`), both epoch seconds. With `since`,
@@ -279,6 +302,8 @@ One heavy field over the range, with `records` shaped as
 `[{timestamp, <name>}]`: `temps` for every sensor, or `processes` for per-process
 rows when process logging is enabled. The corresponding history cards request
 these fields separately. Takes `hours` and `since` like `/api/history`.
+For schema-1 temperatures each row also includes `sensor_schema` and
+`sensor_meta.temps`, so it can be rendered without a live sensor inventory.
 
 ### Recording and settings endpoints
 

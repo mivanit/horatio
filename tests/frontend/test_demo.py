@@ -127,10 +127,11 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   assert(info.every(g => Number.isFinite(g.fan_percent) && g.fan_percent >= 0 && g.fan_percent <= 100));
   const sensors = route('GET', '/api/sensors', new URLSearchParams())[1];
   assert(sensors.fans.length && sensors.fans.every(f => f.value > 100));
-  assert(hist.records.every(r => Object.keys(r.gpu_fans).length === 2 &&
-    Object.values(r.gpu_fans).every(v => v >= 0 && v <= 100) &&
-    Object.values(r.fans).every(v => v > 100)));
-  assert(hist.records.some(r => r.fans.FAN1 === 250), 'the earlier fan incident is visible in sampled history');
+  const sensorValues = (record, metric, unit) => Object.entries(record[metric] || {}).filter(([key]) => !unit || record.sensor_meta[metric][key].unit === unit).map(([, value]) => value);
+  const sensorValue = (record, metric, label) => Object.entries(record[metric] || {}).find(([key]) => record.sensor_meta[metric][key].label === label)?.[1];
+  assert(hist.records.every(r => r.sensor_schema === 1 && sensorValues(r, 'fans', '%').length === 2 &&
+    sensorValues(r, 'fans', '%').every(v => v >= 0 && v <= 100) && sensorValues(r, 'fans', 'RPM').every(v => v > 100)));
+  assert(hist.records.some(r => sensorValue(r, 'fans', 'FAN1') === 250), 'the earlier fan incident is visible in sampled history');
   const since = new Date((hist.now - 1800) * 1000).toISOString();
   const delta = route('GET', '/api/history', new URLSearchParams({ hours: '24', since }))[1];
   assert(delta.count >= 2 && delta.count <= 3, `since= returns only newer records, got ${delta.count}`);
@@ -161,22 +162,22 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   const recentFan = fanRecoveries.at(-1);
   const recentMetrics = get('/api/history', 'hours=1').records;
   assert(recentMetrics.some(r => at(r) >= recentFan.since && at(r) < at(recentFan) &&
-    r.fans.FAN1 === recentFan.value), 'the recent fan incident is also visible in the 1h metric chart');
-  assert(recentMetrics.some(r => at(r) > at(recentFan) && r.fans.FAN1 >= 500),
+    sensorValue(r, 'fans', 'FAN1') === recentFan.value), 'the recent fan incident is also visible in the 1h metric chart');
+  assert(recentMetrics.some(r => at(r) > at(recentFan) && sensorValue(r, 'fans', 'FAN1') >= 500),
     'the metric chart shows the fan turning normally again after recovery');
   assert.equal(get('/config.json').sensor_labels.FAN1, 'CPU fan',
     'the fan chart and alarm timeline use the same display name');
   const gpuEvent = alarmHistory.events.find(e => e.event === 'raised' && e.source === 'sensors');
   const gpuRecovery = alarmHistory.events.find(e => e.event === 'cleared' && e.key === gpuEvent.key);
   const gpuTemps = get('/api/history/field/temps', 'hours=24').records;
-  const hotSamples = gpuTemps.filter(r => r.temps['GPU 0'] === gpuEvent.value);
+  const hotSamples = gpuTemps.filter(r => sensorValue(r, 'temps', 'GPU 0') === gpuEvent.value);
   assert(hotSamples.length > 0, 'the recorded overheat appears on the temperature chart');
   assert(hotSamples.every(r => at(r) >= gpuEvent.since && at(r) < at(gpuRecovery)));
   assert(hotSamples.every(r => {
     const metric = hist.records.find(m => m.timestamp === r.timestamp);
-    return metric.gpus[0].util_percent >= 78 && metric.power['GPU 0'] > 200;
+    return metric.gpus[0].util_percent >= 78 && sensorValue(metric, 'power', 'GPU 0') > 200;
   }), 'GPU heat coincides with workload and power consumption');
-  assert(gpuTemps.some(r => at(r) > at(gpuRecovery) && r.temps['GPU 0'] < 87),
+  assert(gpuTemps.some(r => at(r) > at(gpuRecovery) && sensorValue(r, 'temps', 'GPU 0') < 87),
     'GPU readings fall below the alarm limit after recovery');
   const retired = alarmHistory.events.find(e => e.event === 'retired');
   assert(retired.note.includes('Replaced') && retired.since < alarmHistory.cutoff,

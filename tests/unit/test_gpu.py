@@ -17,7 +17,7 @@ def test_gpu_info_partial_unit() -> None:
     import server
 
     output: str = (
-        "0, NVIDIA H100 80GB HBM3, [N/A], 87, 81559, 30, 141, 700, 580.65.06\n"
+        "0, NVIDIA H100 80GB HBM3, [N/A], 87, 81559, 30, 141, 700, 580.65.06, [N/A], GPU-one, 45\n"
         "1, NVIDIA Virtual GPU, 0, N/A, 8192, [Not Supported], nan, inf, 580.65.06\n"
         "bad, invalid index, 0, 0, 8192, 30, 0, 100, 580.65.06\n"
     )
@@ -55,9 +55,29 @@ def test_gpu_info_partial_unit() -> None:
     assert gpus[1]["power_draw"] is None and gpus[1]["power_limit"] is None, (
         "GPU info: non-finite metrics stay unavailable"
     )
+    assert gpus[0]["uuid"] == "GPU-one" and gpus[0]["temperature_memory"] == 45
     assert json.loads(json.dumps(gpus, allow_nan=False)) == gpus, (
         "GPU info: partial readings serialize as valid JSON"
     )
+
+
+def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
+    import server
+
+    rejected = subprocess.CompletedProcess(
+        [], 2, "", 'Field "temperature.memory" is not a valid field to query.'
+    )
+    fallback = subprocess.CompletedProcess(
+        [], 0, "0, Tesla P40, 0, 0, 24576, 40, 20, 250, 580, N/A, GPU-one", ""
+    )
+    with (
+        patch.object(server, "_cuda_version", "13"),
+        patch.object(server.subprocess, "run", side_effect=[rejected, fallback]) as run,
+    ):
+        rows = server._get_gpu_info()
+    assert rows[0]["uuid"] == "GPU-one"
+    assert rows[0]["temperature_memory"] is None
+    assert "temperature.memory" not in run.call_args.args[0][1]
 
 
 def test_gpu_stats_compatibility_unit() -> None:
@@ -67,7 +87,7 @@ def test_gpu_stats_compatibility_unit() -> None:
 
     basic: str = "0, 0, 4096, 24576, 53, 123, 86, 40"  # ..., mem temp, fan %
     modern: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(
-        [], 0, basic + ", 2500000, 1000000\n", ""
+        [], 0, basic + ", 2500000, 1000000, GPU-one, Tesla P40\n", ""
     )
     run: unittest.mock.MagicMock | unittest.mock.AsyncMock
     with patch.object(server.subprocess, "run", return_value=modern) as run:
@@ -78,6 +98,7 @@ def test_gpu_stats_compatibility_unit() -> None:
         and (gpus[0]["throttle_sw_thermal_us"] == 2500000)
         and (gpus[0]["throttle_hw_thermal_us"] == 1000000)
     ), "GPU stats: modern drivers retain counters with one query"
+    assert gpus[0]["uuid"] == "GPU-one" and gpus[0]["name"] == "Tesla P40"
 
     # Different CLI versions can put the invalid-field diagnostic on either stream.
     counter: str

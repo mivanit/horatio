@@ -102,26 +102,20 @@ def test_partial_psu_inputs_never_become_a_total(marked: bool) -> None:
         {"label": "PS2 Input Power", "value": None, "unit": None, "psu_input": marked},
         {"label": "CPU", "value": 50, "unit": "W", "total": False},
     ]
-    assert server.collector_power_rows({"power": rows}) == [
-        {"label": "CPU", "value": 50, "total": False}
-    ]
+    visible = server.collector_power_rows({"power": rows})
+    assert [r["label"] for r in visible] == ["PS1 Input Power", "CPU"]
+    assert not any(r["total"] for r in visible)
     rows[1].update(value=0, unit="W", psu_input=True)
-    assert server.collector_power_rows({"power": rows})[-1] == {
-        "label": "PSU input",
-        "value": 100,
-        "total": True,
-    }
-    assert server.collector_power_rows(
-        {
-            "power": rows,
-            "alarm_items": [{"key": "capture/power", "text": "timeout"}],
-        }
-    ) == [{"label": "CPU", "value": 50, "total": False}]
+    assert not any(r["total"] for r in server.collector_power_rows({"power": rows}))
+    # Even a complete list has no proven exclusivity or whole-machine boundary.
+    partial = server.collector_power_rows(
+        {"power": rows, "alarm_items": [{"key": "capture/power", "text": "timeout"}]}
+    )
+    assert not any(r["total"] for r in partial)
     rows.append({"label": "System Power", "value": 200, "unit": "W", "total": True})
-    assert [r["label"] for r in server.collector_power_rows({"power": rows})] == [
-        "CPU",
-        "System Power",
-    ]
+    assert [
+        r["label"] for r in server.collector_power_rows({"power": rows}) if r["total"]
+    ] == ["System Power"]
 
 
 def test_apis_serve_pending_and_cached_checks_without_running_tools(
