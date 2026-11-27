@@ -17,11 +17,14 @@ from typing import Any
 
 BASIS = "whole_devices_v1"
 _PROCESS_SCOPE = secrets.token_hex(8)
+UUID_ROOT = Path("/dev/disk/by-uuid")
+BOOT_PATH = Path("/proc/sys/kernel/random/boot_id")
+MOUNTINFO_PATH = Path("/proc/self/mountinfo")
 
 
 @dataclass
 class Inventory:
-    devices: dict[str, dict[str, str]]
+    devices: dict[str, dict[str, Any]]
     known: set[str]
     errors: list[str]
 
@@ -68,7 +71,7 @@ def read_inventory(
     A guest's virtual hardware disk is still a host-visible device. Persistent
     IDs are used only when unique; otherwise identity is explicitly boot-scoped.
     """
-    devices: dict[str, dict[str, str]] = {}
+    devices: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
     try:
         paths = sorted(root.iterdir())
@@ -102,10 +105,14 @@ def read_inventory(
         persistent = (
             f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")
         )
+        size = _read(path / "size")
         devices[name] = {
             "device": name,
             "id": persistent,
             "identity_scope": "hardware",
+            "model": model,
+            "serial": serial,
+            "size_bytes": int(size) * 512 if size.isdigit() else None,
         }
     counts = Counter(d["id"] for d in devices.values() if d["id"])
     for name, device in devices.items():
@@ -239,3 +246,214 @@ def aggregate(
             row[f"{direction}_samples"] = sum(v is not None for v in values)
         result["drives"].append(row)
     return result
+
+
+def filesystem_rows(
+    rows: list[dict[str, Any]],
+    config: dict[str, Any],
+    datasets: list[dict[str, Any]],
+    uuid_root: Path | None = None,
+    boot_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Filesystems have their own identity/space; block rates are never attributed.
+
+    A UUID or dataset GUID survives a mount rename. Fallback identities are
+    explicitly boot-scoped. Mounts sharing one identity are aliases, not extra
+    capacity. Only the source targeted by a UUID symlink receives that UUID;
+    other sources use their boot-scoped identity.
+    """
+    import re
+
+    uuid_root = UUID_ROOT if uuid_root is None else uuid_root
+    boot_path = BOOT_PATH if boot_path is None else boot_path
+    roots = {}
+    try:
+        for line in MOUNTINFO_PATH.read_text().splitlines():
+            fields, rest = (p.split() for p in line.split(" - ", 1))
+            if rest[0] == "btrfs":
+
+                def decode(v: str) -> str:
+                    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), v)
+
+                roots[decode(fields[4])] = decode(fields[3])
+    except (OSError, ValueError, IndexError):
+        pass
+    aliases: dict[str, str] = {}
+    try:
+        for path in uuid_root.iterdir():
+            aliases[str(path.resolve())] = path.name
+    except OSError:
+        pass
+    by_dataset = {d["name"]: d for d in datasets}
+    scope = _read(boot_path) or f"process-{_PROCESS_SCOPE}"
+    groups: dict[str, dict[str, Any]] = {}
+    for original in rows:
+        row = dict(original)
+        source = str(row.get("device_name") or "")
+        kind = str(row.get("fs_type") or "unknown")
+        mount = str(row.get("mnt_point") or "")
+        ds = by_dataset.get(source) if kind == "zfs" else None
+        canonical = (
+            str(Path(source).resolve())
+            if source.startswith("/") and kind != "zfs"
+            else source
+        )
+        uuid = aliases.get(canonical)
+        identity = (
+            ds["id"]
+            if ds
+            else f"fs:uuid:{uuid}"
+            if uuid
+            else f"fs:boot:{scope}:{kind}:{canonical or mount}"
+        )
+        # Btrfs subvolumes can have distinct quotas while sharing the same UUID.
+        if kind == "btrfs":
+            identity += ":subvolume:" + roots.get(mount, mount)
+        row.update(
+            id=identity,
+            identity_scope="hardware" if ds or uuid else "boot",
+            name=config["labels"].get(
+                identity,
+                config["labels"].get(
+                    source, config["labels"].get(mount, mount or source)
+                ),
+            ),
+            mounts=[mount] if mount else [],
+            read_mbps=None,
+            write_mbps=None,
+            io_status="unsupported",
+        )
+        if kind == "zfs":
+            row.update(
+                pool=source.split("/")[0],
+                size=None,
+                percent=None,
+                used=ds["referenced_bytes"] if ds else row.get("used"),
+                free=ds["available_bytes"] if ds else row.get("free"),
+                dataset_used_bytes=ds["used_bytes"] if ds else None,
+                quota_bytes=ds["quota_bytes"] if ds else None,
+                refquota_bytes=ds["refquota_bytes"] if ds else None,
+            )
+
+        def match(pattern: str) -> bool:
+            return any(
+                fnmatch.fnmatchcase(v, pattern) for v in (identity, source, mount)
+            )
+
+        if not any(match(p) for p in config["include"]) or any(
+            match(p) for p in config["exclude"]
+        ):
+            continue
+        if identity in groups:
+            old = groups[identity]
+            mounts = sorted(
+                set(old["mounts"] + row["mounts"]), key=lambda m: (len(m), m)
+            )
+            if mount and (
+                not old.get("mnt_point") or len(mount) < len(old["mnt_point"])
+            ):
+                groups[identity] = row
+            groups[identity]["mounts"] = mounts
+        else:
+            groups[identity] = row
+    return list(groups.values())
+
+
+def physical_rows(
+    inventory: Inventory, config: dict[str, Any], health: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Hardware capacity/health, never sums of the filesystems a disk holds."""
+    selected = sample([], inventory, config, lambda *_: None)["drives"]
+    by_device = {
+        d["device"]: d
+        for d in health.get("drives", [])
+        if isinstance(d, dict) and d.get("device")
+    }
+    fresh = health.get("status") == "ok"
+    result = []
+    for d in selected:
+        report = by_device.get(d["device"], {})
+        # A replaced device must not inherit a prior snapshot's serial/health.
+        if d.get("serial") and report.get("serial") and d["serial"] != report["serial"]:
+            report = {}
+        result.append(
+            {
+                **d,
+                "model": d.get("model") or report.get("model"),
+                "serial": d.get("serial") or report.get("serial"),
+                "size_bytes": d.get("size_bytes") or report.get("size_bytes"),
+                "health_status": health.get("status", "missing")
+                if report
+                else "missing",
+                "passed": report.get("passed") if fresh else None,
+                "temperature_c": report.get("temperature_c") if fresh else None,
+                "standby": report.get("standby", False),
+                "error": report.get("error"),
+                "holds": report.get("holds", []),
+                "zfs_pools": report.get("zfs_pools", []),
+                "self_tests": report.get("self_tests") if fresh else None,
+                "observed_at": health.get("ts"),
+                "kind": report.get("kind"),
+                "grown_defect_list": report.get("grown_defect_list"),
+                "grown_defect_baseline": report.get("grown_defect_baseline"),
+            }
+        )
+    return result
+
+
+class DatasetRates:
+    """Rates from OpenZFS objset byte counters, never from pool/device counters.
+
+    First observations, counter resets and missing kstats are unknown. A short
+    shared cache prevents concurrent live/history readers from manufacturing idle
+    samples from the same counters. No dependency on a dataset's mount path.
+    """
+
+    def __init__(self) -> None:
+        import threading
+
+        self.lock = threading.Lock()
+        self.previous: dict[str, tuple[float, int, int]] = {}
+        self.at = float("-inf")
+        self.cached: dict[str, dict[str, Any]] = {}
+
+    def read(self, root: Path, now: float) -> dict[str, dict[str, Any]]:
+        with self.lock:
+            if 0 <= now - self.at < 2:
+                return self.cached
+            result = {}
+            previous = {}
+            try:
+                paths = sorted(root.glob("*/objset-*"))
+            except OSError:
+                paths = []
+            for path in paths[:4096]:
+                fields = {}
+                try:
+                    for line in path.read_text().splitlines():
+                        parts = line.split(None, 2)
+                        if len(parts) == 3:
+                            fields[parts[0]] = parts[2]
+                    name = fields["dataset_name"]
+                    read, written = int(fields["nread"]), int(fields["nwritten"])
+                    if read < 0 or written < 0:
+                        continue
+                except (OSError, ValueError, KeyError):
+                    continue
+                key = str(path) + ":" + name
+                old = self.previous.get(key)
+                rd = wr = None
+                if old and now > old[0] and read >= old[1] and written >= old[2]:
+                    rd, wr = (
+                        (read - old[1]) / (now - old[0]) / 1e6,
+                        (written - old[2]) / (now - old[0]) / 1e6,
+                    )
+                previous[key] = (now, read, written)
+                result[name] = {
+                    "read_mbps": rd,
+                    "write_mbps": wr,
+                    "io_status": "ok" if rd is not None else "warming",
+                    "io_basis": "zfs_objset_bytes",
+                }
+            self.previous, self.cached, self.at = previous, result, now
+            return result

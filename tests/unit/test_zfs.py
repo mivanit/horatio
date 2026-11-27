@@ -91,7 +91,7 @@ def test_degraded_with_errors_alarms_on_state_and_errors() -> None:
 
 
 @pytest.mark.parametrize(
-    "state", ["FAULTED", "UNAVAIL", "OFFLINE", "DEGRADED", "REMOVED"]
+    "state", ["FAULTED", "UNAVAIL", "OFFLINE", "DEGRADED", "REMOVED", "CANT_OPEN"]
 )
 def test_unhealthy_idle_spare_alarms_without_io_counters(state: str) -> None:
     raw = json.loads(fixture("healthy"))
@@ -406,3 +406,103 @@ def test_malformed_legacy_output_does_not_check_or_remember_partial_inventory(
     assert "zfs/unreadable" in keys(found)
     assert not any(key.startswith("zfs/tank") for key in found.checked)
     assert not seen.exists()
+
+
+def storage_check(
+    percent: int = 80,
+    snapshots: str = "tank/library@auto_old\t1000\n",
+    failure: str = "",
+    now: float = 10000,
+) -> tuple[Any, dict[str, Any]]:
+    import zfs
+
+    def run(args: list[str]) -> tuple[int, str, str]:
+        if "name,guid,size,allocated,free,capacity,health" in args:
+            return (
+                (1, "", "permission denied")
+                if failure == "capacity"
+                else (
+                    0,
+                    f"tank\t42\t1000\t{percent * 10}\t{1000 - percent * 10}\t{percent}\tONLINE\n",
+                    "",
+                )
+            )
+        if "name,guid,used,available,referenced,quota,refquota" in args:
+            return 0, "tank/library\t9\t100\t800\t50\t0\t0\n", ""
+        assert "snapshot" in args
+        return (
+            (1, "", "permission denied")
+            if failure == "snapshots"
+            else (0, snapshots, "")
+        )
+
+    return zfs.storage_details(
+        {"status": "ok", "pools": [{"name": "tank", "state": "ONLINE"}]},
+        zfs.storage_settings({"snapshots": {"tank/library": {"pattern": "auto_*"}}}),
+        now=now,
+        run=run,
+        zpool="zpool",
+        zfs="zfs",
+    )
+
+
+@pytest.mark.parametrize(
+    ("percent", "severity"),
+    [(79, "ok"), (80, "warning"), (89, "warning"), (90, "critical")],
+)
+def test_pool_capacity_thresholds(percent: int, severity: str) -> None:
+    found, summary = storage_check(percent)
+    pool = summary["pools"][0]
+    assert pool["id"] == "zpool:42" and pool["capacity_severity"] == severity
+    alarms = [a for a in found.alarms if a["key"] == "zfs/tank/capacity"]
+    assert (alarms[0]["severity"] if alarms else "ok") == severity
+
+
+def test_snapshots_selection_grace_future_and_failures() -> None:
+    found, summary = storage_check(
+        snapshots="tank/library@auto_old\t1000\ntank/library@manual_new\t9999\ntank/library/child@auto_new\t9999\n"
+    )
+    assert summary["snapshots"][0]["status"] == "overdue"
+    assert "zfs/snapshot/tank/library" in keys(found)
+    assert (
+        storage_check(snapshots="tank/library@auto_one\t1900\n")[1]["snapshots"][0][
+            "status"
+        ]
+        == "ok"
+    )  # exactly 2 h + 15 min
+    assert storage_check(snapshots="")[1]["snapshots"][0]["status"] == "missing"
+    bad, summary = storage_check(snapshots="tank/library@auto_future\t10001\n")
+    assert summary["snapshots"][0]["status"] == "invalid"
+    assert "zfs/snapshot/tank/library" not in bad.checked
+    bad, summary = storage_check(failure="snapshots")
+    assert summary["snapshots"][0]["status"] == "unavailable"
+    assert "zfs/snapshot/tank/library" not in bad.checked
+    assert "zfs/tank/capacity" in bad.checked
+    bad, summary = storage_check(failure="capacity")
+    assert summary["capacity_status"] == "unavailable"
+    assert "zfs/tank/capacity" not in bad.checked
+    assert "zfs/snapshot/tank/library" in bad.checked
+
+
+def test_cached_observations_do_not_advance_recovery() -> None:
+    import server
+
+    known, _ = server.track_alarms(
+        {},
+        [{"key": "zfs/tank/capacity", "text": "full", "severity": "critical"}],
+        [],
+        1,
+        3,
+    )
+    known, _ = server.track_alarms(known, [], ["zfs/tank/capacity"], 2, 3)
+    assert known["zfs/tank/capacity"]["absent"] == 1
+    for tick in range(3, 8):
+        before = known
+        known, events = server.track_alarms(
+            known, [], ["zfs/tank/capacity"], tick, 3, unchanged=("zfs/",)
+        )
+        assert known == before and not events
+    known, _ = server.track_alarms(known, [], ["zfs/tank/capacity"], 8, 3)
+    known, events = server.track_alarms(known, [], ["zfs/tank/capacity"], 9, 3)
+    assert not known and events[0]["event"] == "cleared"
+    assert events[0]["severity"] == "critical"

@@ -1338,7 +1338,7 @@ function renderDriveHealth(data) {
   const collector = 'horatio-collect.timer';
   const ageEl = document.querySelector('#drive-health-card .cache-time');
 
-  if (data?.status === 'missing') {
+  if (data?.status === 'missing' && !data.physical_drives?.length) {
     setHtml(content, `<div class="info-item mail-muted">No health snapshot yet; is ${collector} installed?</div>`);
     ageEl.textContent = '';
     updateCardNoData('drive-health', true);
@@ -1346,7 +1346,7 @@ function renderDriveHealth(data) {
     updateCardCritical('drive-health', false);
     return;
   }
-  if (data?.status === 'error') {
+  if (data?.status === 'error' && !data.physical_drives?.length) {
     setHtml(content, `<div class="info-item text-error">Cannot read the ${collector} snapshot${data.detail ? `: ${escapeHtml(data.detail)}` : ''}</div>`);
     ageEl.textContent = '';
     updateCardNoData('drive-health', false);
@@ -1355,27 +1355,19 @@ function renderDriveHealth(data) {
   }
 
   const info = Array.isArray(data?.info) ? data.info : [];
-  const stale = data.status === 'stale';
+  const stale = data.status !== 'ok';
   ageEl.textContent = snapshotAgeText(data) + (stale ? ' (stale)' : '');
   let bad = 0;
 
-  // Usage of what a drive holds comes from the Glances filesystem rows (Drive
-  // Usage's data), matched by mount point; an md member shows its array's usage.
-  const fsRows = Array.isArray(getCache('drives')) ? getCache('drives') : [];
-  const usageOf = holds => {
-    const mounts = new Set(holds.map(h => h.replace(/^.* -> /, '')));
-    const rows = fsRows.filter(f => mounts.has(f.mnt_point));
-    const size = rows.reduce((s, f) => s + (f.size || 0), 0);
-    const used = rows.reduce((s, f) => s + (f.used || 0), 0);
-    return size > 0 ? Math.round(used / size * 100) : null;
-  };
   const gb = bytes => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;
   const pill = (cls, text) => `<span class="hw-pill ${cls}">${escapeHtml(text)}</span>`;
 
-  const drives = (Array.isArray(data.drives) ? data.drives : []).map(d => {
+  const drives = (Array.isArray(data.physical_drives) ? data.physical_drives : Array.isArray(data.drives) ? data.drives : []).map(d => {
     let verdict;
     if (d.standby) verdict = pill('hw-pill-muted', 'asleep');
     else if (d.error) { verdict = pill('hw-pill-bad', 'error'); bad++; }
+    else if (d.health_status && d.health_status !== 'ok') verdict = pill('hw-pill-muted', 'health ' + d.health_status);
+    else if (d.self_tests?.failed) { verdict = pill('hw-pill-bad', 'test failed'); bad++; }
     else if (d.passed === true) verdict = pill('hw-pill-ok', 'passed');
     else if (d.passed === false) { verdict = pill('hw-pill-bad', 'FAILED'); bad++; }
     else verdict = pill('hw-pill-muted', 'unknown');
@@ -1383,15 +1375,23 @@ function renderDriveHealth(data) {
     const tripWarn = d.drive_trip_c != null ? d.drive_trip_c - 5 : 55;
     const temp = d.temperature_c != null
       ? `<span class="${d.temperature_c >= tripWarn ? 'text-bad' : ''}">${d.temperature_c} °C</span>` : '';
-    const pct = usageOf(holds);
-    const usage = pct != null
-      ? `<div class="drive-usage-mini"><div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${pct}%;background:${getDriveUsageColor(pct)}"></div></div><span>${pct}%</span></div>`
-      : `<span class="mail-muted">${holds.length ? '' : 'no mounts'}</span>`;
+    const io = liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
+    const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
+    const usage = `<span title="Physical device activity">↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s</span>`;
     const model = [d.model, d.size_bytes ? gb(d.size_bytes) : ''].filter(Boolean).join(' · ');
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
     // and the collector's notes about this drive ("no self-test on record").
     const sub = [];
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
+    else sub.push('Membership unavailable');
+    const tests = d.self_tests;
+    if (tests) {
+      const last = tests.last_long;
+      const age = Number.isFinite(tests.age_powered_hours) ? `at least ${(tests.age_powered_hours / 24).toFixed(1)} powered days since successful long test` : 'successful long-test age unknown';
+      sub.push(escapeHtml(`Last long test: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (limit ${tests.max_days}d)`));
+      if (tests.in_progress) sub.push('Self-test in progress');
+      if (tests.overdue) bad++;
+    } else if (!d.standby) sub.push('Self-test evidence unavailable');
     if (d.grown_defect_list != null) {
       // SAS: sectors remapped since the factory, against the baseline recorded in the
       // collector's config; the alarm (and the red) is growth past that baseline.
@@ -1405,7 +1405,7 @@ function renderDriveHealth(data) {
     if (d.error) sub.push(escapeHtml(d.error));
     return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
       `<div class="drive-tile-main">` +
-        `<span class="drive-tile-dev">${escapeHtml(d.device)}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
+        `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
         `<span class="drive-tile-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span>` +
         `<span>${temp}</span><span>${usage}</span><span>${verdict}</span>` +
       `</div>` +
@@ -1466,26 +1466,60 @@ document.addEventListener('click', (e) => {
   });
 });
 
+function renderZfs(data) {
+  const card = document.querySelector('[data-card-id="zfs"]');
+  const content = document.getElementById('zfs-content');
+  if (!card || !content) return;
+  card.style.display = data?.status === 'absent' ? 'none' : '';
+  if (data?.status === 'absent') { updateCardNoData('zfs', true); return; }
+  const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+  const rows = (data?.pools || []).map(p => {
+    const percent = Number.isFinite(p.percent) ? `${p.percent}%` : '--';
+    const severity = p.capacity_severity;
+    const scan = p.scan ? `${p.scan.function || 'scan'} ${p.scan.state || 'unknown'}` : 'scrub evidence unavailable';
+    return `<div class="drive-usage-item"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.state || 'unknown')}</span></div>`
+      + `<div class="${severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : ''}">${bytes(p.used_bytes)} allocated / ${bytes(p.size_bytes)} · ${percent}</div>`
+      + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)}</div></div>`;
+  });
+  const snapshots = (data?.snapshots || []).map(s => {
+    const age = Number.isFinite(s.age_seconds) ? `${(s.age_seconds / 3600).toFixed(1)} h ago` : 'age unknown';
+    return `<div class="hw-row"><strong>${escapeHtml(s.dataset)}</strong>: ${escapeHtml(s.status)} · ${age}`
+      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot observed')} · limit ${s.max_age_hours} h + ${s.grace_minutes} min grace</div></div>`;
+  });
+  const state = data?.status || 'pending';
+  const unknown = state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
+  const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
+  setHtml(content, note + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
+  updateCardNoData('zfs', !!data);
+  updateCardCritical('zfs', (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
+  updateCardWarning('zfs', unknown || (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok') ? 1 : 0, 0);
+}
+
 function renderDrives(data) {
   const driveUsageCard = document.getElementById('drive-usage-card');
   const driveUsageContent = document.getElementById('drive-usage-content');
   if (data && Array.isArray(data) && data.length > 0) {
     driveUsageCard.style.display = '';
     driveUsageContent.innerHTML = data.map(drive => {
-      const usedBytes = drive.used || 0;
-      const totalBytes = drive.size || 1;
-      const percent = drive.percent || 0;
-      const mountPoint = escapeHtml(drive.mnt_point || 'Unknown');
+      const usedBytes = drive.used;
+      const totalBytes = drive.size;
+      const percent = Number.isFinite(drive.percent) ? drive.percent : null;
+      const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+      const zfs = drive.fs_type === 'zfs';
+      const space = zfs ? `${bytes(usedBytes)} referenced · ${bytes(drive.free)} available` : `${bytes(usedBytes)} / ${bytes(totalBytes)} · ${bytes(drive.free)} available`;
+      const mountPoint = escapeHtml(drive.name || drive.mnt_point || 'Unknown');
       const color = getDriveUsageColor(percent);
       return `<div class="drive-usage-item">
         <div class="drive-usage-header">
           <span class="drive-usage-mount">${mountPoint}</span>
-          <span class="drive-usage-stats">${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}</span>
+          <span class="drive-usage-stats">${space}</span>
         </div>
-        <div class="drive-usage-bar-container">
-          <div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div>
-        </div>
-        <div class="drive-usage-percent">${percent.toFixed(1)}%${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</div>
+        ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
+        <div class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</div>
+        <div class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</div>
+        <div class="mail-muted">Filesystem I/O: ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
+          ? `↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s (dataset counters)`
+          : escapeHtml(drive.io_status || 'unsupported') + ' (no current independent reading)'}</div>
       </div>`;
     }).join('');
     updateCardNoData('drive-usage', true);
@@ -2060,7 +2094,10 @@ async function fetchSlowData() {
     }
     guard('hardware', () => renderHardware(storageHealth.data));
     guard('drive-health', () => renderDriveHealth(storageHealth.data));
+    guard('zfs', () => renderZfs(storageHealth.data?.zfs));
   } else if (storageHealth.errorType !== 'unavailable') {
+    updateCache('storageHealth', null);
+    guard('zfs', () => renderZfs({ status: 'error', error: 'Cannot fetch storage observations' }));
     renderHardwareError();
     setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
     updateCardNoData('drive-health', false);
@@ -2169,10 +2206,12 @@ function diskScopeKey(io) {
     (io?.drives || []).map(d => diskSeriesKey(io, d)).sort()]);
 }
 function diskDisplayName(drive) {
-  return drive.device && drive.name !== drive.device ? `${drive.name} (${drive.device})` : drive.name;
+  const name = drive.name || drive.device || 'Unknown';
+  return drive.device && name !== drive.device ? `${name} (${drive.device})` : name;
 }
 function renderDiskActivity(sample) {
   const io = sample?.accounting_basis === 'whole_devices_v1' ? sample : null;
+  liveDiskObservation = io;
   const drives = Array.isArray(io?.drives) ? io.drives : [];
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
   const read = io?.read_complete ? finite(io.read_mbps) : null;
@@ -2243,6 +2282,8 @@ function renderDiskActivity(sample) {
   });
   charts.diskDrives.update();
   updateCardNoData('disk-drives', useful);
+  const health = getFreshCache('storageHealth', 10000);
+  if (health) renderDriveHealth(health);
 }
 async function fetchDataOnce() {
   // Build fetch promises - skip cached endpoints
@@ -3402,7 +3443,10 @@ async function refreshData(cacheKey, btn) {
           updateCache('storageHealth', storageHealth.data);
           renderHardware(storageHealth.data);
           renderDriveHealth(storageHealth.data);
+          renderZfs(storageHealth.data?.zfs);
         } else if (storageHealth.errorType !== 'unavailable') {
+          updateCache('storageHealth', null);
+          renderZfs({ status: 'error', error: 'Cannot fetch storage observations' });
           renderHardwareError();
           setHtml(document.getElementById('drive-health-content'),
             '<div class="info-item text-error">Error loading drive health</div>');
@@ -3751,13 +3795,31 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
     case 'processes':
       return record.processes ?? null;  // array of {pid, name, cpu_percent, rss_mb, ...}, only when logging is on
     case 'drive-usage':
-      // Return both percent and gb for each drive
-      return record.drives?.map(d => ({
-        mount: d.mount,
-        percent: d.percent,
-        gb: d.used_gb,
-        inodes_percent: d.inodes_percent,
-        inodes_used: d.inodes_used
+      return Array.isArray(record.filesystems) ? record.filesystems.map(d => ({
+        id: d.id, name: d.name || d.mnt_point, mount: d.mnt_point, percent: d.percent,
+        gb: Number.isFinite(d.used) ? d.used / 1024**3 : null,
+        free_gb: Number.isFinite(d.free) ? d.free / 1024**3 : null,
+        total_gb: Number.isFinite(d.size) ? d.size / 1024**3 : null,
+        inodes_percent: d.inodes_percent, inodes_used: d.inodes_used,
+        read_mbps: d.read_mbps ?? null, write_mbps: d.write_mbps ?? null,
+      })) : record.drives?.map(d => ({ ...d, id: 'legacy:' + d.mount, name: d.mount + ' (legacy)', gb: d.used_gb })) ?? null;
+    case 'physical-drives':
+      return record.physical_drives?.map(d => ({ ...d,
+        size_gb: Number.isFinite(d.size_bytes) ? d.size_bytes / 1024**3 : null,
+        read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
+        test_age_days: Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
+      })) ?? null;
+    case 'zfs':
+      return record.zfs?.status === 'stale' ? [] : record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
+        percent: record.zfs.capacity_status === 'ok' ? p.percent ?? null : null,
+        used_gb: Number.isFinite(p.used_bytes) && record.zfs.capacity_status === 'ok' ? p.used_bytes / 1024**3 : null,
+        free_gb: Number.isFinite(p.free_bytes) && record.zfs.capacity_status === 'ok' ? p.free_bytes / 1024**3 : null,
+        size_gb: Number.isFinite(p.size_bytes) && record.zfs.capacity_status === 'ok' ? p.size_bytes / 1024**3 : null,
+      })) ?? null;
+    case 'zfs-snapshots':
+      return record.zfs?.status === 'stale' ? [] : record.zfs?.snapshots?.map(s => ({
+        id: JSON.stringify([s.dataset, s.pattern]), name: s.dataset,
+        age_hours: ['ok', 'overdue'].includes(s.status) && Number.isFinite(s.age_seconds) ? s.age_seconds / 3600 : null,
       })) ?? null;
     case 'ping': {
       if (!record.ping) return null;
@@ -3858,13 +3920,13 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Collect all device names across all records
     const deviceNames = new Set();
     const diskLabels = new Map();
-    if (metric === 'disk-drives' || metric === 'drive-usage') {
+    if (['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
       records.forEach(r => {
         const v = extractHistoryValue(r, metric);
         if (v && Array.isArray(v)) {
           v.forEach(d => {
-            const name = metric === 'disk-drives' ? diskSeriesKey(r.disk_io, d) : d.mount;
-            if (metric === 'disk-drives') diskLabels.set(name, diskDisplayName(d) + (r.disk_io?.accounting_basis ? '' : ' (legacy)'));
+            const name = metric === 'disk-drives' ? diskSeriesKey(r.disk_io, d) : d.id || d.mount;
+            diskLabels.set(name, metric === 'disk-drives' ? diskDisplayName(d) + (r.disk_io?.accounting_basis ? '' : ' (legacy)') : d.name || d.mount || name);
             if (name) deviceNames.add(name);
           });
         }
@@ -3918,7 +3980,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           spanGaps: false
         });
       });
-    } else if (metric === 'drive-usage') {
+    } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
       // Drives with no value in range (btrfs/vfat have no inodes; older records
       // predate the field) are dropped so they don't leave empty legend entries.
@@ -3926,11 +3988,11 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         const data = records.map(r => {
           const v = extractHistoryValue(r, metric);
           if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => x.mount === device);
-          return d?.[unitType] ?? null;
+          const d = v.find(x => (x.id || x.mount) === device);
+          return d?.[selectedField?.key || unitType] ?? null;
         });
         return {
-          label: device,
+          label: (diskLabels.get(device) || device) + ([...diskLabels.values()].filter(v => v === diskLabels.get(device)).length > 1 ? ` [${i + 1}]` : ''),
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),

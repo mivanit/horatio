@@ -62,9 +62,10 @@
     { device: 'nvme0n1p2', mnt: '/', fs: 'ext4', size: 1.8e12, used: 0.71e12, inodes: 120e6 },
     { device: 'md0', mnt: '/mnt/storage', fs: 'ext4', size: 7.9e12, used: 5.6e12, inodes: 240e6 },
     { device: 'sdc1', mnt: '/mnt/backup', fs: 'ext4', size: 3.9e12, used: 1.45e12, inodes: 240e6 },
+    { device: 'tank/library', mnt: '/tank/library', fs: 'zfs', size: 7.9e12, used: 3.2e12, inodes: 0 },
   ];
   // Raw diskio includes every layer; /disk-io selects whole devices only.
-  const DISKIO = ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'sda', 'sdb', 'md0', 'sdc', 'sdc1'];
+  const DISKIO = ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'sda', 'sdb', 'md0', 'sdc', 'sdc1', 'sdd'];
   // Historical events are anchored once per page load: refreshing a chart must
   // not move an old incident along the timeline or give it a new occurrence ID.
   const ALARM_ANCHOR = Math.floor(Date.now() / 1000);
@@ -177,9 +178,14 @@
       const used = f.used * (1 + (i === 1 ? 0.002 * noise('grow', t, 86400) : 0.0005 * noise('grow' + i, t, 3600)));
       const inodesUsed = Math.round(f.inodes * (0.03 + 0.01 * i));
       return {
-        device_name: '/dev/' + f.device, fs_type: f.fs, mnt_point: f.mnt,
+        device_name: f.fs === 'zfs' ? f.device : '/dev/' + f.device, fs_type: f.fs, mnt_point: f.mnt,
+        id: 'demo-fs:' + f.device, name: f.mnt, identity_scope: 'hardware', mounts: [f.mnt],
+        read_mbps: f.fs === 'zfs' ? r2(2 + noise('zfs-read', t, 45)) : null,
+        write_mbps: f.fs === 'zfs' ? r2(4 + noise('zfs-write', t, 45)) : null,
+        io_status: f.fs === 'zfs' ? 'ok' : 'unsupported',
         size: f.size, used, free: f.size - used, percent: r1(used / f.size * 100),
-        inodes_used: inodesUsed, inodes_percent: r1(inodesUsed / f.inodes * 100), key: 'mnt_point',
+        inodes_used: f.inodes ? inodesUsed : null, inodes_percent: f.inodes ? r1(inodesUsed / f.inodes * 100) : null, key: 'mnt_point',
+        ...(f.fs === 'zfs' ? { size: null, percent: null, free: 4.1e12, pool: 'tank', io_basis: 'zfs_objset_bytes' } : {}),
       };
     });
   }
@@ -190,6 +196,7 @@
       if (s.disk[name]) return s.disk[name];
       if (name === 'nvme0n1') return s.disk['nvme0n1p2'];
       if (name === 'sdc') return s.disk['sdc1'];
+      if (name === 'sdd') return [2 + s.netIn / 10, 4 + s.netOut / 10];
       if (name === 'sda' || name === 'sdb') return [s.disk.md0[0] / 2, s.disk.md0[1]];   // RAID1: reads split, writes mirrored
       return [0, 0];
     };
@@ -200,7 +207,7 @@
   }
 
   function deviceDiskIO(s) {
-    const leaves = new Set(['nvme0n1', 'sda', 'sdb', 'sdc']);
+    const leaves = new Set(['nvme0n1', 'sda', 'sdb', 'sdc', 'sdd']);
     const drives = diskioRows(s).filter(d => leaves.has(d.disk_name)).map(d => ({
       id: 'demo:' + d.disk_name, identity_scope: 'hardware', device: d.disk_name, name: d.disk_name,
       read_mbps: d.read_bytes_rate_per_sec / 1e6, write_mbps: d.write_bytes_rate_per_sec / 1e6,
@@ -212,17 +219,30 @@
       read_complete: true, write_complete: true };
   }
 
+  function poolSummary(t) {
+    const created = Math.floor(t / 3600) * 3600;
+    return { status: 'ok', observed_at: t, capacity_status: 'ok', datasets_status: 'ok',
+      pools: [{ name: 'tank', id: 'zpool:demo-tank', state: 'ONLINE', size_bytes: 7.9e12,
+        used_bytes: 3.8e12, free_bytes: 4.1e12, percent: 48, capacity_severity: 'ok',
+        scan: { function: 'SCRUB', state: 'FINISHED', end_time: t - 86400 } }],
+      snapshots: [{ dataset: 'tank/library', pattern: 'autosnap_*', status: 'ok',
+        latest: 'tank/library@autosnap_' + iso(created), created_at: created, age_seconds: t - created,
+        max_age_hours: 2, grace_minutes: 15 }], datasets: [],
+    };
+  }
+
   function storageHealth(t) {
     const s = state(t);
     const alarms = demoAlarmState();
-    return {
+    const health = {
       status: 'ok', age_sec: Math.round(t % 900), detail: null,
       alarms: alarms.active.map(a => a.text), alarm_items: alarms.active,
       alarm_reviewed: alarms.reviewed,
       sensor_alarms: [], sensor_alarm_items: [], sensor_alarm_held: alarms.held,
       sensor_status: 'ok',
-      info: ['sdc: last extended self-test 9 days ago'],
+      info: [], zfs: poolSummary(t),
       drives: [
+        { device: 'sdd', kind: 'HDD', model: 'Demo ZFS disk', size_bytes: 8e12, serial: 'ZFS-DEMO', passed: true, temperature_c: 35, holds: ['ZFS pool tank'], zfs_pools: ['tank'] },
         { device: 'nvme0n1', kind: 'SSD', model: 'Samsung SSD 980 PRO 2TB', size_bytes: 2.0e12, serial: 'S6B0NX0T000000', passed: true,
           temperature_c: Math.round(38 + 0.1 * s.cpu + 2 * noise('nvt', t, 600)), holds: ['nvme0n1p1 -> /boot/efi', 'nvme0n1p2 -> /'] },
         { device: 'sda', kind: 'HDD', model: 'WDC WD80EFZZ-68BTXN0', size_bytes: 8.0e12, serial: 'WD-CA0000AA', passed: true,
@@ -238,6 +258,12 @@
       edac: { uptime_seconds: Math.round(t - BOOT), ce_total: 0, ue_total: 0 },
       backup: { timer: 'restic-backup.timer', age_hours: (t - lastBackupEnd(t)) / 3600 },
     };
+    health.physical_drives = health.drives.map(d => ({ ...d, id: 'demo:' + d.device, name: d.device,
+      identity_scope: 'hardware', health_status: 'ok',
+      self_tests: { status: 'ok', last_long: { result: 'passed' }, last_successful_long: { result: 'passed' },
+        age_powered_hours: 72, age_basis: 'power_on_hours_lower_bound', completed_at: null, max_days: 7, overdue: false },
+    }));
+    return health;
   }
 
   function sensorsSnapshot(t) {
@@ -361,8 +387,14 @@
           read_samples: burst.length, write_samples: burst.length,
         })),
       },
+      physical_drives: storageHealth(t).physical_drives.map(d => ({ ...d,
+        read_mbps: stats(io.map(b => b.drives.find(x => x.id === d.id).read_mbps)),
+        write_mbps: stats(io.map(b => b.drives.find(x => x.id === d.id).write_mbps)),
+      })),
+      filesystems: fs,
+      zfs: poolSummary(t),
       rate_caps: { network_mbps: 1250, disk_io_mbps: 15000 },
-      drives: fs.map(f => ({ mount: f.mnt_point, used_gb: r2(f.used / GiB), total_gb: r2(f.size / GiB), percent: f.percent, inodes_percent: f.inodes_percent, inodes_used: f.inodes_used })),
+      drives: fs.map(f => ({ mount: f.mnt_point, used_gb: r2(f.used / GiB), total_gb: f.size == null ? null : r2(f.size / GiB), percent: f.percent, inodes_percent: f.inodes_percent, inodes_used: f.inodes_used })),
       gpus: s.gpus.map((g, i) => ({ index: i, util_percent: g.util, mem_used_gb: r2(g.memMiB / 1024), mem_total_gb: r2(GPUS[i].memMiB / 1024), mem_percent: g.memPct, throttle_sw_thermal_s: 0, throttle_hw_thermal_s: 0 })),
       fans: s.fans,
       gpu_fans: Object.fromEntries(s.gpus.map((g, i) => [`GPU ${i} fan`, g.fanPercent])),

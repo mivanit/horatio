@@ -527,7 +527,11 @@ def test_a_drive_keeps_its_key_when_its_letter_moves(tmp_path: Path) -> None:
 
 
 def test_only_what_was_really_evaluated_is_checked(tmp_path: Path) -> None:
-    ok: dict[str, Any] = {"serial_number": "S1", "smart_status": {"passed": True}}
+    ok: dict[str, Any] = {
+        "serial_number": "S1",
+        "smart_status": {"passed": True},
+        "ata_smart_self_test_log": {"standard": {"count": 0}},
+    }
     quiet: dict[str, Any] = collect(
         tmp_path / "quiet", {**smart(tmp_path, "sda", 0, ok)}
     )[0]
@@ -935,3 +939,133 @@ def test_a_baseline_of_the_wrong_type_accepts_nothing_and_crashes_nothing(
             },
         )
         assert (rc, state["alarms"]) == (0, ["sde: reallocated=8"]), bad
+
+
+def test_selftest_age_preserves_last_successful_long(tmp_path: Path) -> None:
+    report = {
+        "serial_number": "S1",
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 1000},
+        "ata_smart_self_test_log": {
+            "standard": {
+                "count": 3,
+                "table": [
+                    {
+                        "type": {"value": 2},
+                        "status": {"value": 16},
+                        "lifetime_hours": 990,
+                    },
+                    {
+                        "type": {"value": 1},
+                        "status": {"value": 0},
+                        "lifetime_hours": 980,
+                    },
+                    {
+                        "type": {"value": 2},
+                        "status": {"value": 0},
+                        "lifetime_hours": 700,
+                    },
+                ],
+            }
+        },
+    }
+    state = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})[0]
+    test = state["drives"][0]["self_tests"]
+    assert test["last_long"]["result"] == "aborted"
+    assert test["last_successful_long"]["lifetime_hours"] == 700
+    assert test["age_powered_hours"] == 300 and test["overdue"]
+    assert test["completed_at"] is None
+    assert "smart/S1/long-test-overdue" in keys(state)
+    override = collect(
+        tmp_path / "override",
+        {
+            **smart(tmp_path, "sda", 0, report),
+            "config.json": '{"smart_selftests":{"drives":{"S1":14}}}',
+        },
+    )[0]
+    assert not override["drives"][0]["self_tests"]["overdue"]
+    report["power_on_time"]["hours"] = 70000
+    wrapped = collect(tmp_path / "wrapped", {**smart(tmp_path, "sda", 0, report)})[0]
+    assert wrapped["drives"][0]["self_tests"]["age_powered_hours"] is None
+    assert not covered(wrapped, "smart/S1/long-test-overdue")
+
+
+def test_nvme_failure_without_exit_bit_and_unreadable_scsi(tmp_path: Path) -> None:
+    report = {
+        "serial_number": "N1",
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 300},
+        "nvme_self_test_log": {
+            "current_self_test_operation": {"value": 0},
+            "table": [
+                {
+                    "self_test_code": {"value": 2},
+                    "self_test_result": {"value": 7},
+                    "power_on_hours": 290,
+                },
+                {
+                    "self_test_code": {"value": 2},
+                    "self_test_result": {"value": 0},
+                    "power_on_hours": 280,
+                },
+            ],
+        },
+    }
+    state = collect(tmp_path / "nvme", {**smart(tmp_path, "nvme0n1", 0, report)})[0]
+    assert "smart/N1/selftest" in keys(state)
+    assert state["drives"][0]["self_tests"]["age_powered_hours"] == 20
+    report["nvme_self_test_log"]["table"][0]["self_test_result"] = {}
+    state = collect(
+        tmp_path / "nvme-partial", {**smart(tmp_path, "nvme0n1", 0, report)}
+    )[0]
+    assert not covered(state, "smart/N1/selftest")
+    assert not covered(state, "smart/N1/long-test-overdue")
+    assert state["drives"][0]["self_tests"]["status"] == "unavailable"
+    scsi = {
+        "serial_number": "S1",
+        "smart_status": {"passed": True},
+        "scsi_grown_defect_list": 0,
+    }
+    state = collect(tmp_path / "scsi", {**smart(tmp_path, "sda", 0, scsi)})[0]
+    assert not covered(state, "smart/S1/selftest")
+    assert not state["drives"][0]["self_tests"]["empty"]
+    scsi.update(
+        power_on_time={"hours": 100},
+        scsi_self_test_0={
+            "code": {"value": 2},
+            "result": {"value": 0},
+            "power_on_time": {"hours": 80},
+        },
+    )
+    state = collect(tmp_path / "scsi-valid", {**smart(tmp_path, "sda", 0, scsi)})[0]
+    assert state["drives"][0]["self_tests"]["age_powered_hours"] == 20
+
+
+def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:
+    tree = {
+        "blockdevices": [
+            {
+                "name": "sdc",
+                "type": "disk",
+                "children": [
+                    {
+                        "name": "sdc1",
+                        "type": "part",
+                        "fstype": "zfs_member",
+                        "label": "tank",
+                    },
+                    {
+                        "name": "sdc2",
+                        "type": "part",
+                        "fstype": "zfs_member",
+                        "label": "tank",
+                    },
+                ],
+            }
+        ]
+    }
+    state = collect(
+        tmp_path, {**smart(tmp_path, "sdc", 3, {}), "tmp/lsblk.json": json.dumps(tree)}
+    )[0]
+    assert state["drives"][0]["holds"] == ["ZFS pool tank"]
+    assert state["drives"][0]["zfs_pools"] == ["tank"]

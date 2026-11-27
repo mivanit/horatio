@@ -242,7 +242,14 @@ def pool_findings(
         key: str = f"zfs/{name}/spare/{guid}/state"
         if spare_state in ("AVAIL", "INUSE"):
             found.checked.append(key)
-        elif spare_state in ("DEGRADED", "FAULTED", "OFFLINE", "UNAVAIL", "REMOVED"):
+        elif spare_state in (
+            "DEGRADED",
+            "FAULTED",
+            "OFFLINE",
+            "UNAVAIL",
+            "REMOVED",
+            "CANT_OPEN",
+        ):
             found.checked.append(key)
             found.alarms.append(
                 {
@@ -471,3 +478,331 @@ def _health_only(
         "status": "ok",
         "pools": [{"name": name, "state": health} for name, health in rows],
     }
+
+
+def storage_settings(value: Any) -> dict[str, Any]:
+    """Machine-specific capacity and snapshot policies; no implicit datasets."""
+    if not isinstance(value, dict) or set(value) - {"capacity", "snapshots"}:
+        raise ValueError("zfs_storage accepts capacity and snapshots objects")
+    capacity = value.get("capacity", {})
+    snapshots = value.get("snapshots", {})
+    if not isinstance(capacity, dict) or set(capacity) - {
+        "warning_percent",
+        "critical_percent",
+    }:
+        raise ValueError(
+            "zfs_storage.capacity accepts warning_percent and critical_percent"
+        )
+
+    def number(v: Any, name: str, minimum: float, maximum: float) -> float:
+        if (
+            isinstance(v, bool)
+            or not isinstance(v, (int, float))
+            or not minimum <= v <= maximum
+        ):
+            raise ValueError(f"{name} must be between {minimum} and {maximum}")
+        return float(v)
+
+    warning = number(capacity.get("warning_percent", 80), "warning_percent", 0, 100)
+    critical = number(
+        capacity.get("critical_percent", 90), "critical_percent", warning, 100
+    )
+    if not isinstance(snapshots, dict):
+        raise ValueError("zfs_storage.snapshots must map dataset names to policies")
+    policies = {}
+    for dataset, policy in snapshots.items():
+        if (
+            not isinstance(dataset, str)
+            or not dataset
+            or dataset.startswith("-")
+            or any(c in dataset for c in "\t\r\n@#")
+        ):
+            raise ValueError("invalid snapshot dataset name")
+        if not isinstance(policy, dict) or set(policy) - {
+            "max_age_hours",
+            "grace_minutes",
+            "pattern",
+        }:
+            raise ValueError(f"invalid snapshot policy for {dataset}")
+        pattern = policy.get("pattern", "*")
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("snapshot pattern must be a nonempty shell pattern")
+        policies[dataset] = {
+            "max_age_hours": number(
+                policy.get("max_age_hours", 2), "max_age_hours", 0.01, 876000
+            ),
+            "grace_minutes": number(
+                policy.get("grace_minutes", 15), "grace_minutes", 0, 525600
+            ),
+            "pattern": pattern,
+        }
+    return {
+        "capacity": {"warning_percent": warning, "critical_percent": critical},
+        "snapshots": policies,
+    }
+
+
+def storage_details(
+    summary: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    now: float | None = None,
+    run: Any = run_zpool,
+    zpool: str | None = None,
+    zfs: str | None = None,
+) -> tuple[Findings, dict[str, Any]]:
+    """Read-only pool capacity, dataset identities/space, and selected snapshots.
+
+    Separate commands have separate availability. A failed snapshot listing cannot
+    clear a freshness alarm or masquerade as an empty list. Reuse the bounded,
+    single-flight command runner used by pool health; never sudo or mutate ZFS.
+    """
+    import fnmatch
+
+    now = time.time() if now is None else now
+    found = Findings()
+    result = {
+        **summary,
+        "observed_at": now,
+        "pools": [dict(p) for p in summary.get("pools", [])],
+        "datasets": [],
+        "snapshots": [],
+        "capacity_status": "unavailable",
+        "datasets_status": "unavailable",
+    }
+    zpool = zpool if zpool is not None else shutil.which("zpool")
+    zfs = zfs if zfs is not None else shutil.which("zfs")
+    expected = bool(
+        result["pools"] or config["snapshots"] or summary.get("status") == "error"
+    )
+    if not expected and summary.get("status") == "absent":
+        result.update(capacity_status="absent", datasets_status="absent")
+        return found, result
+
+    def listing(command: str | None, args: list[str], columns: int) -> list[list[str]]:
+        if not command:
+            raise ValueError(f"{args[0]} command unavailable")
+        rc, stdout, stderr = run([command, *args])
+        if rc:
+            raise ValueError((stderr.strip() or f"exit {rc}")[:300])
+        rows = [line.split("\t") for line in stdout.splitlines() if line]
+        if any(len(row) != columns for row in rows):
+            raise ValueError("malformed tabular output")
+        return rows
+
+    try:
+        pools = listing(
+            zpool,
+            ["list", "-H", "-p", "-o", "name,guid,size,allocated,free,capacity,health"],
+            7,
+        )
+        by_name = {p["name"]: p for p in result["pools"]}
+        parsed = []
+        for name, guid, size, used, free, percent, health in pools:
+            numbers = [_counter(v) for v in (guid, size, used, free, percent)]
+            if (
+                any(v is None for v in numbers)
+                or not numbers[0]
+                or not numbers[1]
+                or int(percent) > 100
+            ):
+                raise ValueError("invalid pool capacity")
+            parsed.append(
+                {
+                    **by_name.get(name, {"name": name, "state": health}),
+                    "id": f"zpool:{guid}",
+                    "size_bytes": int(size),
+                    "used_bytes": int(used),
+                    "free_bytes": int(free),
+                    "percent": int(percent),
+                }
+            )
+        for pool in parsed:
+            name, percent = pool["name"], pool["percent"]
+            key = f"zfs/{name}/capacity"
+            found.checked.append(key)
+            severity = (
+                "critical"
+                if percent >= config["capacity"]["critical_percent"]
+                else "warning"
+                if percent >= config["capacity"]["warning_percent"]
+                else "ok"
+            )
+            pool["capacity_severity"] = severity
+            if severity != "ok":
+                found.alarms.append(
+                    {
+                        "key": key,
+                        "text": f"zfs {name}: capacity {percent}% ({severity})",
+                        "severity": severity,
+                        "value": severity,
+                    }
+                )
+        result.update(
+            pools=[
+                *parsed,
+                *(
+                    p
+                    for n, p in by_name.items()
+                    if n not in {x["name"] for x in parsed}
+                ),
+            ],
+            capacity_status="ok",
+        )
+        found.checked.append("zfs/capacity-unreadable")
+    except (ValueError, OSError, Hung) as error:
+        result["capacity_error"] = str(error)
+        if expected:
+            found.alarms.append(
+                {
+                    "key": "zfs/capacity-unreadable",
+                    "text": f"zfs: capacity unavailable ({error})",
+                    "severity": "warning",
+                }
+            )
+
+    try:
+        rows = listing(
+            zfs,
+            [
+                "list",
+                "-H",
+                "-p",
+                "-t",
+                "filesystem",
+                "-o",
+                "name,guid,used,available,referenced,quota,refquota",
+            ],
+            7,
+        )
+        datasets = []
+        for name, guid, used, available, referenced, quota, refquota in rows:
+            quota = "0" if quota == "none" else quota
+            refquota = "0" if refquota == "none" else refquota
+            values = [
+                _counter(v)
+                for v in (guid, used, available, referenced, quota, refquota)
+            ]
+            if any(v is None for v in values) or not values[0]:
+                raise ValueError("invalid dataset space or identity")
+            datasets.append(
+                {
+                    "name": name,
+                    "id": f"zfs:{guid}",
+                    "pool": name.split("/")[0],
+                    "used_bytes": int(used),
+                    "available_bytes": int(available),
+                    "referenced_bytes": int(referenced),
+                    "quota_bytes": int(quota),
+                    "refquota_bytes": int(refquota),
+                }
+            )
+        result.update(datasets=datasets, datasets_status="ok")
+    except (ValueError, OSError, Hung) as error:
+        result["datasets_error"] = str(error)
+        found.notes.append(f"zfs: dataset space unavailable ({error})")
+
+    policies = config["snapshots"]
+    if not policies:
+        return found, result
+    snapshot_error = None
+    newest: dict[str, tuple[str, int]] = {}
+    invalid: set[str] = set()
+    try:
+        # Roots avoid listing the same descendant twice when policies overlap.
+        available_policies = [
+            n
+            for n in policies
+            if result["datasets_status"] != "ok"
+            or n in {d["name"] for d in result["datasets"]}
+        ]
+        roots = [
+            n
+            for n in available_policies
+            if not any(n.startswith(p + "/") for p in available_policies if p != n)
+        ]
+        rows = (
+            listing(
+                zfs,
+                [
+                    "list",
+                    "-H",
+                    "-p",
+                    "-r",
+                    "-t",
+                    "snapshot",
+                    "-o",
+                    "name,creation",
+                    *roots,
+                ],
+                2,
+            )
+            if roots
+            else []
+        )
+        for name, created in rows:
+            dataset, sep, short = name.partition("@")
+            if not sep:
+                raise ValueError("invalid snapshot name")
+            if dataset not in policies or not fnmatch.fnmatchcase(
+                short, policies[dataset]["pattern"]
+            ):
+                continue
+            timestamp = _counter(created)
+            if timestamp is None or timestamp > now:
+                invalid.add(dataset)
+            elif dataset not in newest or timestamp > newest[dataset][1]:
+                newest[dataset] = (name, timestamp)
+    except (ValueError, OSError, Hung) as error:
+        snapshot_error = str(error)
+    known = {d["name"] for d in result["datasets"]}
+    for dataset, policy in policies.items():
+        name, created = newest.get(dataset, (None, None))
+        age = now - created if created is not None else None
+        status = (
+            "unavailable"
+            if snapshot_error
+            else "invalid"
+            if dataset in invalid
+            else "missing"
+            if created is None
+            else "overdue"
+            if age > policy["max_age_hours"] * 3600 + policy["grace_minutes"] * 60
+            else "ok"
+        )
+        # An independently successful dataset list establishes a missing dataset,
+        # even if zfs list of its snapshots failed as a consequence.
+        if result["datasets_status"] == "ok" and dataset not in known:
+            status = "dataset-missing"
+        key = f"zfs/snapshot/{dataset}"
+        observation = {
+            "dataset": dataset,
+            "status": status,
+            "latest": name,
+            "created_at": created,
+            "age_seconds": age,
+            **policy,
+        }
+        if snapshot_error:
+            observation["error"] = snapshot_error
+        result["snapshots"].append(observation)
+        if status in ("ok", "overdue", "missing", "dataset-missing"):
+            found.checked.extend([key, key + "/unreadable"])
+            if status != "ok":
+                found.alarms.append(
+                    {
+                        "key": key,
+                        "text": f"zfs {dataset}: snapshot {status}",
+                        "severity": "warning",
+                        "value": status,
+                    }
+                )
+        else:
+            found.alarms.append(
+                {
+                    "key": key + "/unreadable",
+                    "text": f"zfs {dataset}: snapshot evidence {status}",
+                    "severity": "warning",
+                }
+            )
+    return found, result

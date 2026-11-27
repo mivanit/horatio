@@ -79,6 +79,7 @@ function testDeviceDiskActivity() {
   const second = drive('wwid:B', 'sdb', 'System', 3, 2);
   const snapshot = (drives, extra = {}) => ({ accounting_basis: 'whole_devices_v1', status: 'ok', issues: [],
     read_complete: true, write_complete: true, read_mbps: 4, write_mbps: 4, drives, ...extra });
+  assert.equal(context.diskDisplayName({ device: 'sda' }), 'sda', 'legacy health rows need no normalized name');
   const tick = (drives, extra) => context.renderDiskActivity(snapshot(drives, extra));
   tick([first, second]);
   assert.equal(context.elements.get('disk-read-value').textContent, '4.00');
@@ -104,6 +105,46 @@ function testDeviceDiskActivity() {
   assert.notEqual(evaluate(context, 'history.diskDriveReads[0]'), old, 'same device name does not join replacement hardware');
   tick([{ ...first, read_mbps: 0, write_mbps: 0 }], { read_mbps: 0, write_mbps: 0 });
   assert.equal(context.elements.get('disk-read-value').textContent, '0.00', 'measured idle is zero');
+}
+
+function testStorageCards() {
+  const context = liveContext(['drive-health-content', 'drive-usage-card', 'drive-usage-content', 'zfs-content', 'zfs-card']);
+  const critical = {}, warnings = {};
+  Object.assign(context, {
+    escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
+    formatBytes: n => String(n) + ' bytes', getDriveUsageColor: () => 'green',
+    setHtml: (el, html) => { el.innerHTML = html; }, hwSection: (title, rows) => rows.join(''),
+    snapshotAgeText: () => 'observed recently', updateCacheDisplay() {},
+    updateCardCritical: (id, value) => { critical[id] = value; },
+    updateCardWarning: (id, value) => { warnings[id] = value; },
+  });
+  context.document.querySelector = selector => selector.includes('cache-time') ? { textContent: '' } : context.elements.get('zfs-card');
+  evaluate(context, between(app, 'function renderDriveHealth', '// Click-to-copy handler') +
+    between(app, 'function renderZfs', '// Helper to enrich'));
+  const physical = { id: 'wwid:A', device: 'sda', name: 'Pool disk', size_bytes: 8000000000000,
+    passed: true, health_status: 'ok', holds: ['ZFS pool tank'], self_tests: { last_long: { result: 'aborted' },
+      age_powered_hours: 200, max_days: 7, overdue: true } };
+  evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 2, write_mbps: 3 }] };`);
+  context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
+  const physicalHtml = context.elements.get('drive-health-content').innerHTML;
+  assert(physicalHtml.includes('ZFS pool tank') && physicalHtml.includes('↑2.00 ↓3.00 MB/s'));
+  assert(physicalHtml.includes('OVERDUE') && physicalHtml.includes('aborted'));
+  assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
+  context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, health_status: 'missing', self_tests: null }] });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('health missing'), 'hardware remains visible without the root collector');
+  context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
+    used: 20, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
+  const fsHtml = context.elements.get('drive-usage-content').innerHTML;
+  assert(fsHtml.includes('20 bytes referenced · 80 bytes available'));
+  assert(fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
+  context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
+    pools: [{ name: '<tank>', state: 'ONLINE', size_bytes: 100, used_bytes: 90, free_bytes: 10, percent: 90, capacity_severity: 'critical' }],
+    snapshots: [{ dataset: 'tank/library', status: 'unavailable', age_seconds: null, max_age_hours: 2, grace_minutes: 15 }] });
+  assert(critical.zfs && warnings.zfs);
+  assert(context.elements.get('zfs-content').innerHTML.includes('&lt;tank>'));
+  assert(context.elements.get('zfs-content').innerHTML.includes('age unknown'));
+  context.renderZfs({ status: 'absent', pools: [] });
+  assert.equal(context.elements.get('zfs-card').style.display, 'none');
 }
 
 function testDiskAccountingHistory() {
@@ -141,6 +182,16 @@ function testDiskAccountingHistory() {
   assert.equal(reads.length, 3, 'legacy, original device, replacement are distinct');
   assert(reads[0].label.includes('legacy'));
   assert.deepEqual(plain(reads.map(d => d.data)), [[1, null, null, null], [null, 4, 4, null], [null, null, null, 4]]);
+  const fs = { id: 'zfs:1', name: '/a', mnt_point: '/a', used: 1024**3, free: 2 * 1024**3, size: null, percent: null, read_mbps: 2 };
+  const extracted = context.extractHistoryValue({ filesystems: [fs] }, 'drive-usage');
+  assert.equal(extracted[0].gb, 1);
+  assert.equal(extracted[0].total_gb, null);
+  assert.equal(extracted[0].read_mbps, 2);
+  const legacy = context.extractHistoryValue({ drives: [{ mount: '/a', used_gb: 4 }] }, 'drive-usage');
+  assert.notEqual(legacy[0].id, extracted[0].id);
+  assert.equal(context.extractHistoryValue({ filesystems: [] }, 'drive-usage').length, 0);
+  assert.equal(context.extractHistoryValue({ zfs: { status: 'stale', pools: [{ percent: 90 }] } }, 'zfs').length, 0);
+
 }
 
 async function testFetchBodyTimeout() {
@@ -303,7 +354,7 @@ async function testIpInfoTimeout() {
       clearTimeout(timer) { timers.delete(timer); clearTimeout(timer); },
       updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCacheDisplay() {}, escapeHtml: String,
       renderGpuInfo() {}, renderDrives() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; },
-      renderDriveHealth() {}, renderSystemInfo() {},
+      renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
       diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
     });
     evaluate(context,
@@ -1194,7 +1245,7 @@ async function testStaticInfoRecovery() {
     renderCpuInfo(data) { rendered.cpu.push(data); statuses['cpu-info'] = true; },
     renderSystemInfo(data, uptime) { rendered.system.push({ data, uptime }); statuses['system-info'] = true; },
     updateCardNoData(id, ok) { statuses[id] = ok; },
-    renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {},
+    renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {},
     diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
   });
   evaluate(context,
@@ -1256,7 +1307,7 @@ async function testSlowPollRenderIsolation() {
     renderGpuInfo() { throw new TypeError('bad GPU info'); },
     renderHardware(data) { return data.status; }, servicesConfigured() { return false; },
     renderCpuInfo: record('cpu'), renderSystemInfo: record('system'), renderDrives: record('drives'),
-    renderIpInfo: record('ip'), renderMail: record('mail'), renderDriveHealth: record('drive-health'),
+    renderIpInfo: record('ip'), renderMail: record('mail'), renderDriveHealth: record('drive-health'), renderZfs() {},
     diskCapture: { handleResponse: record('disk') }, networkCapture: { handleResponse: record('network') },
   });
   evaluate(context,
@@ -1282,7 +1333,7 @@ async function testCapturePendingAndHiddenTab() {
     nethogsDuration: 3, diskDuration: 1, API_BASE: '/api/4', cardStatus: { processes: { ok: true } },
     getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     renderUnifiedProcesses() {}, renderGpuInfo() {}, renderCpuInfo() {}, renderDrives() {}, renderIpInfo() {},
-    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderSystemInfo() {},
+    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
     safeFetch(url) {
       calls[url] = (calls[url] || 0) + 1;
       if (url.includes('-processes')) return new Promise(resolve => { release[url] = resolve; });
@@ -1333,7 +1384,7 @@ async function testCaptureCacheAge() {
     nethogsDuration: 3, diskDuration: 1, API_BASE: '/api/4', cardStatus: { processes: { ok: true } },
     getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     renderUnifiedProcesses() {}, renderGpuInfo() {}, renderCpuInfo() {}, renderDrives() {}, renderIpInfo() {},
-    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderSystemInfo() {},
+    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
     async safeFetch(url) {
       calls[url] = (calls[url] || 0) + 1;
       if (url.includes('network-processes')) now += captureDelay;  // the tick's captures take time
@@ -2506,7 +2557,7 @@ function testFansHeader() {
 }
 
 (async () => {
-  for (const test of [testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

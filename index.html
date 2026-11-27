@@ -303,20 +303,10 @@
       </div>
     </div>
 
-    <div class="card" data-card-id="disk-drives">
-      <div class="drag-handle"></div>
-      <div class="card-header">
-        <h2>Disk I/O (Per-Drive)</h2>
-        <button class="history-btn" data-history-metric="disk-drives">H</button>
-      </div>
-      <div class="chart-container"><canvas id="disk-drives-chart"></canvas></div>
-      <div id="disk-drives-legend" class="legend"></div>
-    </div>
-
     <div class="card" id="drive-usage-card" data-card-id="drive-usage">
       <div class="drag-handle"></div>
       <div class="card-header">
-        <h2>Drive Usage</h2>
+        <h2>Filesystems</h2>
         <button class="history-btn" data-history-metric="drive-usage">H</button>
         <div class="cache-info">
           <span class="cache-time"></span>
@@ -333,7 +323,8 @@
     <div class="card" id="drive-health-card" data-card-id="drive-health">
       <div class="drag-handle"></div>
       <div class="card-header">
-        <h2>Drive Health</h2>
+        <h2>Physical Drives</h2>
+        <button class="history-btn" data-history-metric="physical-drives">H</button>
         <div class="cache-info">
           <span class="cache-time"></span>
           <button class="refresh-btn" data-refresh="storageHealth">↻</button>
@@ -342,6 +333,17 @@
       <div class="info-content" id="drive-health-content">
         Loading...
       </div>
+      <div id="physical-drive-activity">
+      <div class="card-header"><span>Device activity</span><button class="history-btn" data-history-metric="disk-drives">I/O history</button></div>
+      <div class="chart-container"><canvas id="disk-drives-chart"></canvas></div>
+      <div id="disk-drives-legend" class="legend"></div>
+      </div>
+    </div>
+
+    <div class="card" data-card-id="zfs">
+      <div class="drag-handle"></div>
+      <div class="card-header"><h2>ZFS Pools</h2><button class="history-btn" data-history-metric="zfs">H</button><button class="history-btn" data-history-metric="zfs-snapshots">Snapshot history</button></div>
+      <div class="info-content" id="zfs-content">Waiting for pool observations…</div>
     </div>
 
     <div class="card" id="ip-info-card" data-card-id="ip-info">

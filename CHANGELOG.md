@@ -5,6 +5,22 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Separate Physical Drives, Filesystems and ZFS Pools views and resource histories.
+  Physical capacity is no longer shown as the usage of attached filesystems;
+  ZFS dataset space no longer masquerades as pool capacity. Bind aliases use
+  resource identity; same-type overmounts are checked against their sources.
+- ZFS dataset speeds come from independent objset counters where available;
+  other filesystems explicitly report unsupported speeds. Add configurable
+  filesystem selection/labels, pool-capacity warning/critical thresholds (80/90%),
+  and opt-in snapshot selection, freshness limits and grace periods.
+- Read-only SMART self-test evidence distinguishes attempts from successful long
+  tests and reports powered-hour age, with a configurable seven-day overdue limit
+  and serial overrides. Missing/ambiguous dates remain unknown; NVMe failure
+  results are checked independently of the smartctl exit bit. ZFS members name
+  their pool in drive membership. Reinstall the root collector for these changes.
+- Preserve severity in alarm history, count cached ZFS observations once toward
+  recovery, and recognize CANT_OPEN spare failures.
+
 - Python disk I/O now counts host-visible whole devices, including ZFS members
   and unmounted disks, without also adding partition, md, or device-mapper rows.
   Live charts, history, and text snapshots share the same accounting path.

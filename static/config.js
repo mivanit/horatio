@@ -173,6 +173,7 @@ const cardStatus = {
   'mail': { ok: true, lastSuccess: Date.now() },
   'hardware': { ok: true, lastSuccess: Date.now() },
   'drive-health': { ok: true, lastSuccess: Date.now() },
+  'zfs': { ok: true, lastSuccess: Date.now() },
   'services': { ok: true, lastSuccess: Date.now() },
 };
 
@@ -515,22 +516,49 @@ const HISTORY_METRICS = {
   },
   swap: { name: 'Swap', color: getCssColor('--color-swap'), unit: '%', hasUnitToggle: true, altUnit: ' GB' },
   'disk-drives': {
-    name: 'Disk I/O (Per-Drive)',
+    name: 'Physical Drive I/O',
     color: getCssColor('--color-read'),
     unit: 'MB/s',
     perDevice: true
   },
   'drive-usage': {
-    name: 'Drive Usage',
+    name: 'Filesystems',
     color: getCssColor('--color-download'),
     unit: '%',
     perDevice: true,
     fieldSelect: [
       { key: 'percent', label: 'Space %', unit: '%' },
-      { key: 'gb', label: 'Space (GB)', unit: ' GB' },
+      { key: 'gb', label: 'Used / referenced (GiB)', unit: ' GiB' },
+      { key: 'free_gb', label: 'Available (GiB)', unit: ' GiB' },
+      { key: 'total_gb', label: 'Size (GiB)', unit: ' GiB' },
+      { key: 'read_mbps', label: 'Filesystem read (MB/s)', unit: ' MB/s' },
+      { key: 'write_mbps', label: 'Filesystem write (MB/s)', unit: ' MB/s' },
       { key: 'inodes_percent', label: 'Inodes %', unit: '%' },
       { key: 'inodes_used', label: 'Inodes used', unit: '', decimals: 0 },
     ],
+  },
+  'physical-drives': {
+    name: 'Physical Drives', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
+    fieldSelect: [
+      { key: 'size_gb', label: 'Hardware size (GiB)', unit: ' GiB' },
+      { key: 'temperature_c', label: 'Temperature', unit: '°C' },
+      { key: 'read_mbps', label: 'Read (MB/s)', unit: ' MB/s' },
+      { key: 'write_mbps', label: 'Write (MB/s)', unit: ' MB/s' },
+      { key: 'test_age_days', label: 'Successful long-test age (powered days)', unit: ' d' },
+    ],
+  },
+  zfs: {
+    name: 'ZFS Pools', color: getCssColor('--color-download'), unit: '%', perDevice: true,
+    fieldSelect: [
+      { key: 'percent', label: 'Capacity %', unit: '%' },
+      { key: 'used_gb', label: 'Allocated (GiB)', unit: ' GiB' },
+      { key: 'free_gb', label: 'Free (GiB)', unit: ' GiB' },
+      { key: 'size_gb', label: 'Pool size (GiB)', unit: ' GiB' },
+    ],
+  },
+  'zfs-snapshots': {
+    name: 'ZFS Snapshot Freshness', color: getCssColor('--color-warning'), unit: ' h', perDevice: true,
+    fieldSelect: [{ key: 'age_hours', label: 'Newest qualifying snapshot age', unit: ' h' }],
   },
   ping: { name: 'Ping', color: getCssColor('--color-ping-0'), unit: ' ms', multiLine: true, hasMinMax: true },
   // grid: not a chart. The card draws passed / failed checks per time bucket from this
@@ -568,6 +596,7 @@ const CARD_ENDPOINT_DEPS = {
   'gpu-info':     ['/gpu-info'],
   'disk':         ['/disk-io'],
   'disk-drives':  ['/disk-io'],
+  'zfs':          ['/storage-health'],
   'processes':    ['/processlist'],
   'mail':         ['/mail'],
   'hardware':     ['/storage-health'],
@@ -597,6 +626,8 @@ function hideUnavailableCards() {
   if (services) services.style.display = servicesConfigured() ? '' : 'none';
   if (!servicesConfigured()) delete cardStatus.services;
   if (availableEndpoints === null) return;
+  const deviceActivity = document.getElementById('physical-drive-activity');
+  if (deviceActivity) deviceActivity.style.display = availableEndpoints.has('/disk-io') ? '' : 'none';
 
   for (const [cardId, deps] of Object.entries(CARD_ENDPOINT_DEPS)) {
     const allAvailable = deps.every(ep => availableEndpoints.has(ep));

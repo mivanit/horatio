@@ -211,6 +211,12 @@ def _cfg_num(
 _CONFIG: Final[dict[str, Any]] = _load_config()
 try:
     DISK_IO_CONFIG: Final[dict[str, Any]] = storage.settings(_CONFIG.get("disk_io", {}))
+    FILESYSTEM_CONFIG: Final[dict[str, Any]] = storage.settings(
+        _CONFIG.get("filesystems", {})
+    )
+    ZFS_STORAGE_CONFIG: Final[dict[str, Any]] = zfs.storage_settings(
+        _CONFIG.get("zfs_storage", {})
+    )
 except ValueError as error:
     sys.exit(f"{CONFIG_FILE}: {error}")
 
@@ -1177,65 +1183,7 @@ def _filesystem_source(entry: dict[str, Any]) -> str:
     )
 
 
-def _dedupe_fs_by_device(fs_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collapse filesystem entries that are duplicate views of one backing device.
-
-    A bind mount (e.g. systemd PrivateTmp's /tmp and /var/tmp, which sit on the
-    root fs) appears as its own mount entry, but statvfs reports the underlying
-    filesystem: same device_name (psutil reads /proc/mounts, which shows the
-    source device with no subpath) and identical size/used as the parent mount.
-    Two entries are the same physical filesystem only when resolved device AND
-    size match and used agrees to within 0.1% of size; among those we keep the
-    shortest real mount path ('/' over '/tmp', non-empty preferred, lexicographic
-    tie-break). The tolerance is for a busy fs whose `used` moves by a few blocks
-    between Glances' statvfs of the two mounts; an exact match let '/' and '/tmp'
-    both through now and then. The size/used check keeps genuinely distinct
-    same-device mounts separate. Entries lacking a device_name are kept as-is.
-    Order is preserved.
-    """
-
-    def _key(fs: dict[str, Any]) -> tuple[str, Any, Any]:
-        size: Any
-        used: Any
-        size, used = fs.get("size"), fs.get("used")
-        if (
-            isinstance(size, (int, float))
-            and isinstance(used, (int, float))
-            and size > 0
-        ):
-            used = round(used / (size * 0.001))  # bucket: 0.1% of the fs
-        return (_filesystem_source(fs), size, used)
-
-    def _rank(mnt: str) -> tuple[bool, int, str]:
-        return (mnt == "", len(mnt), mnt)  # non-empty first, then shortest
-
-    # One key per row, computed once: realpath walks the filesystem.
-    keys: list[tuple[str, Any, Any] | None] = [
-        _key(fs) if fs.get("device_name") else None for fs in fs_entries
-    ]
-    winner: dict[tuple[str, Any, Any], str] = {}
-    fs: dict[str, Any]
-    key: tuple[str, Any, Any] | None
-    for fs, key in zip(fs_entries, keys):
-        if key is None:
-            continue
-        mnt: Any = fs.get("mnt_point") or ""
-        if key not in winner or _rank(mnt) < _rank(winner[key]):
-            winner[key] = mnt
-
-    kept: list[dict[str, Any]] = []
-    used: set[tuple[str, Any, Any]] = set()
-    for fs, key in zip(fs_entries, keys):
-        if key is None:
-            kept.append(fs)  # nothing to dedupe against
-            continue
-        if key not in used and (fs.get("mnt_point") or "") == winner[key]:
-            used.add(key)
-            kept.append(fs)
-    return kept
-
-
-def _visible_mounts(mountinfo: str) -> dict[str, str]:
+def _visible_mounts(mountinfo: str, sources: bool = False) -> dict[str, Any]:
     """Mount point -> fs type of the mounts a path lookup can reach, from
     /proc/self/mountinfo text.
 
@@ -1247,13 +1195,12 @@ def _visible_mounts(mountinfo: str) -> dict[str, str]:
     can't be used: mounts made in the initramfs (/sys, /proc, a separate /usr) are
     listed before / after the switch to the real root.
 
-    TODO: keyed by mount point and fs type only, so a disk covered by another of
-    the same type at the same path (ext4 over ext4 at /mnt) keeps its row and
-    shows the covering disk's numbers; matching the source device too would fix it.
+    With sources=True, retain source identity to reject same-type overmounts.
     """
     mounts: dict[
         str, tuple[str, str, str]
     ] = {}  # id -> (parent id, mount point, fs type)
+    source_by_id: dict[str, str] = {}
     line: str
     for line in mountinfo.splitlines():
         fields: list[str]
@@ -1262,6 +1209,10 @@ def _visible_mounts(mountinfo: str) -> dict[str, str]:
         # Mount points escape space, tab, newline and backslash as \ooo.
         mnt: str = re.sub(r"\\([0-7]{3})", lambda o: chr(int(o.group(1), 8)), fields[4])
         mounts[fields[0]] = (fields[1], mnt, rest[0])
+        source = re.sub(r"\\([0-7]{3})", lambda o: chr(int(o.group(1), 8)), rest[1])
+        source_by_id[fields[0]] = _filesystem_source(
+            {"device_name": source, "fs_type": rest[0]}
+        )
 
     def ancestors(mount_id: str) -> set[str]:
         seen: set[str] = set()
@@ -1277,7 +1228,7 @@ def _visible_mounts(mountinfo: str) -> dict[str, str]:
     for mount_id, (_, mnt, _) in mounts.items():
         at_path.setdefault(mnt.rstrip("/"), []).append(mount_id)
 
-    visible: dict[str, str] = {}
+    visible: dict[str, Any] = {}
     fstype: str
     for mount_id, (_, mnt, fstype) in mounts.items():
         below: set[str] = ancestors(mount_id)
@@ -1291,7 +1242,7 @@ def _visible_mounts(mountinfo: str) -> dict[str, str]:
                 break
             path = path.rpartition("/")[0]
         if not hidden:
-            visible[mnt] = fstype
+            visible[mnt] = (fstype, source_by_id[mount_id]) if sources else fstype
     return visible
 
 
@@ -1299,11 +1250,12 @@ def _drop_hidden_mounts(fs_entries: list[dict[str, Any]]) -> list[dict[str, Any]
     """Drop fs rows whose mount is covered by another mount (see _visible_mounts):
     their size and usage would be the covering fs's, not the disk's."""
     with open("/proc/self/mountinfo") as f:
-        visible: dict[str, str] = _visible_mounts(f.read())
+        visible = _visible_mounts(f.read(), sources=True)
     return [
         fs
         for fs in fs_entries
-        if visible.get(fs.get("mnt_point", "")) == fs.get("fs_type")
+        if visible.get(fs.get("mnt_point", ""))
+        == (fs.get("fs_type"), _filesystem_source(fs))
     ]
 
 
@@ -1328,6 +1280,10 @@ def _add_inode_usage(fs_entries: list[dict[str, Any]]) -> None:
         )
 
 
+ZFS_KSTAT_ROOT: Final[Path] = Path("/proc/spl/kstat/zfs")
+_dataset_rates = storage.DatasetRates()
+
+
 def _shape_fs(
     fs_entries: list[dict[str, Any]], resolve_devices: bool
 ) -> list[dict[str, Any]]:
@@ -1341,9 +1297,30 @@ def _shape_fs(
             device_name: str = entry.get("device_name", "")
             if device_name:
                 entry["device_name"] = _filesystem_source(entry)
-    fs_entries = _drop_hidden_mounts(_dedupe_fs_by_device(fs_entries))
+    fs_entries = _drop_hidden_mounts(fs_entries)
     _add_inode_usage(fs_entries)
-    return fs_entries
+    cached = _zfs_cache.get("data")
+    datasets = (
+        cached[1].get("datasets", [])
+        if cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC
+        else []
+    )
+    rows = storage.filesystem_rows(fs_entries, FILESYSTEM_CONFIG, datasets)
+    rates = _dataset_rates.read(ZFS_KSTAT_ROOT, time.monotonic())
+    for row in rows:
+        if row.get("fs_type") == "zfs":
+            row.update(
+                rates.get(
+                    row.get("device_name"),
+                    {
+                        "read_mbps": None,
+                        "write_mbps": None,
+                        "io_status": "unavailable",
+                        "io_basis": "zfs_objset_bytes",
+                    },
+                )
+            )
+    return rows
 
 
 def _sum_known(values: list[float | None]) -> float | None:
@@ -2123,6 +2100,8 @@ async def collect_history_sample(
         if drives:
             record["drives"] = drives
 
+    record["filesystems"] = fs_data
+
     # GPUs (point-in-time). Sourced from nvidia-smi (Glances reports some datacenter
     # GPUs as all-null); Glances utilization is a fallback. Unreadable fields stay None.
     # Offloaded: get_gpu_stats() shells out to nvidia-smi (up to ~5s), which would
@@ -2208,6 +2187,14 @@ async def collect_history_sample(
                     power_total, bmc_total = row["label"], True
     # Drive temperatures from the 15-min snapshot (SMART), fresh only, keyed by device.
     health: dict[str, Any] = await asyncio.to_thread(_get_storage_health)
+    inventory = await asyncio.to_thread(_disk_inventory)
+    record["physical_drives"] = storage.physical_rows(inventory, DISK_IO_CONFIG, health)
+    rates_by_id = {d["id"]: d for d in record["disk_io"]["drives"]}
+    for physical in record["physical_drives"]:
+        rates = rates_by_id.get(physical["id"], {})
+        for direction in ("read_mbps", "write_mbps"):
+            physical[direction] = rates.get(direction, compute_stats([]))
+    record["zfs"] = _cached_host_checks()[1]
     if health["status"] == "ok":
         temps.update(
             {
@@ -4908,6 +4895,9 @@ async def storage_health() -> Response:
     result["sensor_status"] = hw.get("status", "ok")
     # ZFS pools as the server read them: {status ok|error|absent, error?, pools}.
     result["zfs"] = hw["zfs"]
+    result["physical_drives"] = await asyncio.to_thread(
+        lambda: storage.physical_rows(_disk_inventory(), DISK_IO_CONFIG, result)
+    )
     return Response(content=json.dumps(result), media_type="application/json")
 
 
@@ -5078,7 +5068,9 @@ def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
             _CONFIG.get("zfs_scrub_max_days"),
             ZFS_SEEN_FILE,
         )
-        _zfs_cache.update(at=now, data=data)
+        details, summary = zfs.storage_details(data[1], ZFS_STORAGE_CONFIG)
+        data = (data[0].merge(details), summary)
+        _zfs_cache.update(at=time.monotonic(), data=data)
         return data
 
 
@@ -5226,7 +5218,14 @@ ALARM_HISTORY_MAX_BYTES: Final[int] = 4 * 1024 * 1024
 ALARM_ACTIONS_DIR: Final[Path] = LOGS_DIR / "alarm-actions"
 ALARM_NOTE_LIMIT: Final[int] = 2000
 ALARM_ACTION_MAX_BYTES: Final[int] = 64 * 1024
-_ALARM_FIELDS: Final[tuple[str, ...]] = ("key", "text", "value", "since", "initial")
+_ALARM_FIELDS: Final[tuple[str, ...]] = (
+    "key",
+    "text",
+    "value",
+    "since",
+    "initial",
+    "severity",
+)
 
 # Source -> {"ts": its newest snapshot seen, "boot_id", "alarms": {key: entry}}.
 # An entry is {key, text, value?, since, initial?, boot?}; one that is absent but
@@ -5317,6 +5316,7 @@ def track_alarms(
     clear_after: int,
     boot_id: str | None = None,
     hidden: Collection[str] = (),
+    unchanged: Collection[str] = (),
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """One source's alarms as of ``now`` against what was known of them: the new
     knowledge and the events between the two. Pure; ``known`` is not changed.
@@ -5331,7 +5331,17 @@ def track_alarms(
     seen on, so a clear that follows a reboot says so: counters that reset at
     boot (ECC, failed units) take their alarms with them."""
     before: dict[str, dict[str, Any]] = dict(known or {})
-    after: dict[str, dict[str, Any]] = {}
+    after: dict[str, dict[str, Any]] = {
+        k: before.pop(k)
+        for k in list(before)
+        if any(k.startswith(p) for p in unchanged)
+    }
+    items = [
+        item
+        for item in items
+        if not isinstance(item, dict)
+        or not any(str(item.get("key", "")).startswith(p) for p in unchanged)
+    ]
     events: list[dict[str, Any]] = []
 
     def event(kind: str, entry: dict[str, Any], **more: Any) -> None:
@@ -5353,6 +5363,8 @@ def track_alarms(
         ):
             continue
         entry: dict[str, Any] = {"key": item["key"], "text": str(item.get("text", ""))}
+        if item.get("severity") in ("warning", "critical"):
+            entry["severity"] = item["severity"]
         # A value is a count or a short word; anything else (NaN, a list) is dropped.
         if _number(item.get("value")) or isinstance(item.get("value"), str):
             entry["value"] = item["value"]
@@ -5459,6 +5471,7 @@ def observe_alarms(
     boot: Any = None,
     hidden: Collection[str] = (),
     log_gap: bool = True,
+    unchanged: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """Take in one new snapshot of one source (``ts`` is when it was taken):
     update ``memory[source]`` and return the log lines for what changed.
@@ -5489,6 +5502,7 @@ def observe_alarms(
         clear_after,
         boot_id,
         hidden,
+        unchanged,
     )
     memory[source] = {"ts": ts, "boot_id": boot_id, "alarms": alarms}
     stamp: str = _iso(ts)
@@ -5690,9 +5704,20 @@ async def _track_alarms_once() -> None:
     # them (nothing of theirs is cleared), so they never cost the collectors' events.
     if hw is not None:
         try:
+            capture = hw.get("zfs", {}).get("observed_at")
+            previous = memory.get("dashboard", {}).get("zfs_observed_at")
             events += observe_alarms(
-                memory, "dashboard", hw["alarm_items"], hw["checked"], now, _BOOT_ID
+                memory,
+                "dashboard",
+                hw["alarm_items"],
+                hw["checked"],
+                now,
+                _BOOT_ID,
+                unchanged=("zfs/",)
+                if capture is not None and capture == previous
+                else (),
             )
+            memory["dashboard"]["zfs_observed_at"] = capture
         except Exception:
             logger.exception("alarm history: cannot follow the server's own findings")
     await asyncio.to_thread(_append_events, events)
@@ -5875,6 +5900,11 @@ def alarm_rows(
                 "source": source,
                 "key": key,
                 "text": item["text"],
+                **(
+                    {"severity": item["severity"]}
+                    if item.get("severity") in ("warning", "critical")
+                    else {}
+                ),
                 "value": value if _number(value) or isinstance(value, str) else None,
                 "since": entry.get("since"),
                 "initial": entry.get("initial"),

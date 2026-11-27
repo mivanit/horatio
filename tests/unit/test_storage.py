@@ -310,3 +310,143 @@ def test_filesystem_sources_preserve_zfs_names(
         "tank",
         "tank/library",
     ]
+
+
+def test_filesystem_identity_aliases_and_separate_space(tmp_path: Path) -> None:
+    import storage
+
+    root = tmp_path / "uuid"
+    root.mkdir()
+    disk = tmp_path / "disk"
+    disk.touch()
+    (root / "stable-uuid").symlink_to(disk)
+    rows = [
+        {
+            "device_name": str(disk),
+            "mnt_point": "/alias",
+            "fs_type": "ext4",
+            "size": 100,
+            "used": 30,
+        },
+        {
+            "device_name": str(disk),
+            "mnt_point": "/",
+            "fs_type": "ext4",
+            "size": 100,
+            "used": 31,
+        },
+        {
+            "device_name": "tank/library",
+            "mnt_point": "/library",
+            "fs_type": "zfs",
+            "size": 900,
+            "used": 1,
+            "percent": 0,
+        },
+    ]
+    ds = {
+        "name": "tank/library",
+        "id": "zfs:12",
+        "referenced_bytes": 20,
+        "available_bytes": 80,
+        "used_bytes": 40,
+        "quota_bytes": 0,
+        "refquota_bytes": 0,
+    }
+    shaped = storage.filesystem_rows(
+        rows, storage.settings({}), [ds], root, tmp_path / "boot"
+    )
+    assert len(shaped) == 2
+    assert shaped[0]["mounts"] == ["/", "/alias"]
+    assert shaped[0]["id"] == "fs:uuid:stable-uuid" and shaped[0]["used"] == 31
+    assert shaped[1]["id"] == "zfs:12"
+    assert shaped[1]["size"] is None and shaped[1]["percent"] is None
+    assert shaped[1]["used"] == 20 and shaped[1]["free"] == 80
+    assert all(r["read_mbps"] is None for r in shaped)
+    renamed = storage.filesystem_rows(
+        [{**rows[1], "mnt_point": "/renamed"}],
+        storage.settings({}),
+        [],
+        root,
+        tmp_path / "boot",
+    )
+    assert renamed[0]["id"] == shaped[0]["id"]
+    selected = storage.filesystem_rows(
+        rows, storage.settings({"exclude": ["tank/*"]}), [ds], root, tmp_path / "boot"
+    )
+    assert len(selected) == 1
+
+
+def test_btrfs_subvolumes_remain_distinct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import storage
+
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(
+        "1 0 8:1 /a /a rw - btrfs /dev/test rw\n2 0 8:1 /b /b rw - btrfs /dev/test rw\n3 0 8:1 /a /alias rw - btrfs /dev/test rw\n"
+    )
+    monkeypatch.setattr(storage, "MOUNTINFO_PATH", mountinfo)
+    rows = [
+        {
+            "device_name": "/dev/test",
+            "mnt_point": m,
+            "fs_type": "btrfs",
+            "size": 10,
+            "used": 1,
+        }
+        for m in ("/a", "/b", "/alias")
+    ]
+    result = storage.filesystem_rows(rows, storage.settings({}), [])
+    assert len(result) == 2
+    assert result[0]["mounts"] == ["/a", "/alias"]
+
+
+def test_dataset_rates_warm_reset_missing_and_cache(tmp_path: Path) -> None:
+    import storage
+
+    path = tmp_path / "tank/objset-0x1"
+    path.parent.mkdir()
+
+    def write(read: int, written: int) -> None:
+        path.write_text(
+            f"name type data\ndataset_name 7 tank/library\nnread 4 {read}\nnwritten 4 {written}\n"
+        )
+
+    rates = storage.DatasetRates()
+    write(0, 0)
+    assert rates.read(tmp_path, 10)["tank/library"]["read_mbps"] is None
+    write(10_000_000, 20_000_000)
+    measured = rates.read(tmp_path, 20)["tank/library"]
+    assert (measured["read_mbps"], measured["write_mbps"]) == (1, 2)
+    assert rates.read(tmp_path, 21)["tank/library"] == measured
+    write(1, 1)
+    assert rates.read(tmp_path, 30)["tank/library"]["io_status"] == "warming"
+    path.unlink()
+    assert rates.read(tmp_path, 40) == {}
+    write(1_000_000, 1_000_000)
+    assert rates.read(tmp_path, 50)["tank/library"]["read_mbps"] is None
+
+
+def test_physical_capacity_is_never_filesystem_usage() -> None:
+    import storage
+
+    inv = inventory()
+    inv.devices["sda"].update(serial="new", size_bytes=8000, model="drive")
+    health = {
+        "status": "ok",
+        "drives": [
+            {"device": "sda", "serial": "old", "passed": True, "size_bytes": 99}
+        ],
+    }
+    result = storage.physical_rows(inv, storage.settings({}), health)
+    assert result[0]["size_bytes"] == 8000
+    assert result[0]["passed"] is None and result[0]["health_status"] == "missing"
+    assert "percent" not in result[0]
+
+
+def test_same_type_overmount_uses_source_identity() -> None:
+    import server
+
+    mounts = "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:2 / /mnt rw - ext4 /dev/sdb rw\n3 2 8:3 / /mnt rw - ext4 /dev/sdc rw\n"
+    assert server._visible_mounts(mounts, sources=True)["/mnt"] == ("ext4", "/dev/sdc")

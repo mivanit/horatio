@@ -72,7 +72,7 @@ fi
 # What each drive holds (partitions, md members, LVM) for the dashboard's drive
 # card. The TREE output (no --list) repeats a multi-parent device such as md0
 # under each of its members; --list prints it only once.
-timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
+timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS,FSTYPE,LABEL > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
 # --plain drops the bullet column, --no-legend the header/footer: one unit per line.
 timeout 60  systemctl --failed --plain --no-legend > "$tmp/failed.txt" 2> "$tmp/failed.err" || echo "exit $?" >> "$tmp/failed.err"
 # error-and-worse from every unit and the kernel in the last day.
@@ -163,7 +163,7 @@ if command -v smartctl > /dev/null; then
         name=$(basename "$dev")
         # Whole disks only, however many there are (sdaa, nvme10n1): not sda1, nvme0n1p1.
         [[ $name =~ ^(sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || continue
-        timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
+        timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
         echo $? > "$tmp/smart_$name.rc"
     done
 else
@@ -325,8 +325,9 @@ SEL_FAULT_PATTERNS_DEFAULT = [
 # fall back to "nothing accepted, nothing ignored" instead of crashing the
 # drives and journal sections with it.
 smart_baseline, journal_ignore = {}, []
+selftest_policy = {"max_days": 7, "drives": {}}
 def load_config():
-    global sel_fault_patterns, grown_defect_baseline, smart_baseline, journal_ignore
+    global sel_fault_patterns, grown_defect_baseline, smart_baseline, journal_ignore, selftest_policy
     try:
         with open(os.environ.get("HEALTH_CONFIG", "/etc/horatio/config.json")) as f:
             config = json.load(f)
@@ -341,6 +342,12 @@ def load_config():
     # what a drive already has, and the alarm returns when the count grows past it.
     smart_baseline = config.get("smart_baseline", {})
     journal_ignore = config.get("journal_ignore", [])
+    policy = config.get("smart_selftests", {"max_days": 7, "drives": {}})
+    if not isinstance(policy, dict) or set(policy) - {"max_days", "drives"} or not isinstance(policy.get("drives", {}), dict):
+        raise ValueError("smart_selftests accepts max_days and serial-keyed drives")
+    if any(not number(v) or v <= 0 for v in [policy.get("max_days", 7), *policy.get("drives", {}).values()]):
+        raise ValueError("smart_selftests ages must be positive days")
+    selftest_policy = policy
 part(load_config)
 
 # ---- SEL, memory events ------------------------------------------------------
@@ -483,6 +490,107 @@ def edac():
 part(edac)
 
 # ---- drives ------------------------------------------------------------------
+def self_tests(s, rc, name, did):
+    """Report existing logs only. SMART clocks are powered hours, not wall dates.
+
+    JSON shapes: smartmontools SVN r5716 ataprint/nvmeprint/scsiprint (7.5).
+    SCSI's missing indexed entries cannot prove an empty/readable log. ATA/SCSI
+    16-bit clocks may wrap: age is unknown once the current clock exceeds 65535.
+    """
+    rows, complete, empty = [], False, False
+    def add(kind, code, hours, description):
+        nonlocal complete
+        if not isinstance(code, int) or isinstance(code, bool):
+            complete = False
+            return
+        result = "passed" if code == 0 else "failed" if code in (3, 4, 5, 6, 7, 8) else "in-progress" if code == 15 else "aborted" if code in (1, 2) else "unknown"
+        rows.append({"kind": kind, "result": result, "lifetime_hours": hours, "description": description})
+    ata = s.get("ata_smart_self_test_log")
+    nvme = s.get("nvme_self_test_log")
+    if isinstance(ata, dict):
+        log = ata.get("extended") or ata.get("standard") or {}
+        table = log.get("table", [])
+        complete = isinstance(table, list) and (log.get("count") == 0 or "table" in log) and not rc & 4
+        empty = complete and log.get("count") == 0 and not table
+        for r in table if isinstance(table, list) else []:
+            if not isinstance(r, dict):
+                complete = False
+                continue
+            code = (r.get("type") or {}).get("value")
+            status = (r.get("status") or {}).get("value")
+            add("long" if code in (2, 130) else "short" if code in (1, 129) else "other",
+                status >> 4 if isinstance(status, int) else None, r.get("lifetime_hours"), (r.get("status") or {}).get("string"))
+    elif isinstance(nvme, dict):
+        table = nvme.get("table", [])
+        complete = isinstance(table, list) and "current_self_test_operation" in nvme and not rc & 4
+        empty = complete and not table
+        for r in table if isinstance(table, list) else []:
+            if not isinstance(r, dict):
+                complete = False
+                continue
+            code = (r.get("self_test_code") or {}).get("value")
+            status = (r.get("self_test_result") or {}).get("value")
+            if status == 15:
+                continue  # unused slot, not an in-progress test
+            # NVMe results 1-4,8,9 are aborts, 5-7 indicate failure.
+            mapped = 0 if status == 0 else 5 if status in (5, 6, 7) else 1 if status in (1, 2, 3, 4, 8, 9) else None
+            add("long" if code == 2 else "short" if code == 1 else "other", mapped,
+                r.get("power_on_hours"), (r.get("self_test_result") or {}).get("string"))
+    else:
+        entries = [s[k] for k in sorted(s, key=lambda k: int(k.rsplit("_", 1)[-1]) if k.startswith("scsi_self_test_") and k.rsplit("_", 1)[-1].isdigit() else -1)
+                   if k.startswith("scsi_self_test_") and k.rsplit("_", 1)[-1].isdigit()]
+        complete = bool(entries) and not rc & 4
+        for r in entries:
+            if not isinstance(r, dict):
+                complete = False
+                continue
+            code = (r.get("code") or {}).get("value")
+            status = (r.get("result") or {}).get("value")
+            add("long" if code in (2, 6) else "short" if code in (1, 5) else "other", status,
+                (r.get("power_on_time") or {}).get("hours"), (r.get("result") or {}).get("string"))
+    if any(r["result"] == "unknown" for r in rows):
+        complete = False
+    if isinstance(ata, dict) and isinstance(table, list) and len(rows) != len(table):
+        complete = False
+    if not isinstance(ata, dict) and not isinstance(nvme, dict) and len(rows) != len(entries):
+        complete = False
+    last_long = next((r for r in rows if r["kind"] == "long"), None)
+    success = next((r for r in rows if r["kind"] == "long" and r["result"] == "passed"), None)
+    # ATA's exit bit suppresses failures superseded by a successful long test.
+    # NVMe lacks that guarantee: examine results explicitly until a successful long.
+    failure = bool(rc & 128)
+    if isinstance(nvme, dict):
+        for r in rows:
+            if r["kind"] == "long" and r["result"] == "passed":
+                break
+            failure |= r["result"] == "failed"
+    elif not isinstance(ata, dict):
+        failure |= any(r["result"] == "failed" for r in rows)
+    if failure:
+        alarm(f"{did}/selftest", f"{name}: self-test log has errors")
+    if failure or complete:
+        check(f"{did}/selftest")
+    poh = (s.get("power_on_time") or {}).get("hours")
+    then = success.get("lifetime_hours") if success else None
+    age = poh - then if number(poh) and number(then) and 0 <= then <= poh and (isinstance(nvme, dict) or poh < 65536) else None
+    max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 7))
+    if not number(max_days) or max_days <= 0:
+        raise ValueError("smart_selftests max_days and serial overrides must be positive numbers")
+    overdue = age > max_days * 24 if age is not None else None
+    if overdue:
+        alarm(f"{did}/long-test-overdue", f"{name}: successful long test at least {age / 24:.1f} powered days ago (limit {max_days:g}d)")
+    # A new successful long test is positive evidence for recovery. A missing or
+    # unreadable log cannot clear an overdue finding.
+    if complete and success and age is not None:
+        check(f"{did}/long-test-overdue")
+    if empty:
+        info.append(f"{name}: no self-test on record")
+    return {"status": "ok" if complete else "unavailable", "observed_at": state["ts"],
+            "latest": rows[0] if rows else None, "last_long": last_long, "last_successful_long": success,
+            "age_powered_hours": age, "age_basis": "power_on_hours_lower_bound", "completed_at": None,
+            "overdue": overdue, "max_days": max_days, "empty": empty, "failed": failure,
+            "in_progress": bool((nvme.get("current_self_test_operation") or {}).get("value")) if isinstance(nvme, dict) else any(r["result"] == "in-progress" for r in rows)}
+
 def smart():
     drives = state["drives"] = []
 
@@ -548,26 +656,7 @@ def smart():
                 alarm(f"{did}/media_errors", f"{name}: media_errors={nvme['media_errors']}", nvme["media_errors"])
             if number(nvme.get("percentage_used")) and nvme["percentage_used"] >= 100:
                 alarm(f"{did}/percentage_used", f"{name}: percentage_used={nvme['percentage_used']} (endurance spent)")
-        if rc & 128:    # bit 7: the self-test log has errors. ATA drops entries outdated by
-                        # a later successful extended test; SCSI alarms while any failed
-                        # entry is in its 20-entry log.
-            alarm(f"{did}/selftest", f"{name}: self-test log has errors")
-        # A failed optional command may be the self-test log read: no error bit
-        # then means unknown, not healthy. A positive finding is still evidence.
-        if rc & 128 or not rc & 4:
-            check(f"{did}/selftest")
-        # smartd's `-n standby` skips scheduled tests on a sleeping drive, so one that
-        # is never awake at test time is never tested. Info, not alarm: nothing is
-        # wrong with the drive, it is just unexercised. ATA keeps a count in the
-        # self-test log; SCSI has a scsi_self_test_0 entry once any test has run.
-        if "ata_smart_self_test_log" in s:
-            tests = (s["ata_smart_self_test_log"].get("standard") or {}).get("count", 0)
-        elif "scsi_grown_defect_list" in s:
-            tests = 1 if "scsi_self_test_0" in s else 0
-        else:
-            tests = None
-        if tests == 0:
-            info.append(f"{name}: no self-test on record")
+        entry["self_tests"] = self_tests(s, rc, name, did)
 
         # Drives that report a trip point (SAS drives, typically 68 C) get a 5 C margin.
         trip = (s.get("temperature") or {}).get("drive_trip")
@@ -643,6 +732,8 @@ def drive_holds():
         # A partition mounted directly needs no "via"; md / LVM / crypt show the path.
         here = via if dev["type"] in ("disk", "part") else f"{dev['name']} -> "
         out = {f"{here}{mp}" for mp in dev.get("mountpoints") or [] if mp}
+        if dev.get("fstype") == "zfs_member" and dev.get("label"):
+            out.add(f"ZFS pool {dev['label']}")
         for child in dev.get("children") or []:
             out |= mounts_under(child, here)
         return out
@@ -650,6 +741,7 @@ def drive_holds():
     holds = {b["name"]: mounts_under(b, "") for b in blockdevs}
     for d in state.get("drives", []):     # none when the smart section crashed
         d["holds"] = sorted(holds.get(d["device"], ()))
+        d["zfs_pools"] = [h.removeprefix("ZFS pool ") for h in d["holds"] if h.startswith("ZFS pool ")]
 part(drive_holds)
 
 # ---- md arrays (sysfs, no privileges) ----------------------------------------

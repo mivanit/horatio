@@ -24,7 +24,7 @@ not protect the other endpoints; see the [security model](operations.md#access-a
 | Endpoint | Response |
 |---|---|
 | `GET /api/4/<plugin>` | Glances REST API for `cpu`, `percpu`, `mem`, `memswap`, `gpu`, `network`, `diskio`, `load`, `uptime`, `system`, and `fs`; other plugins return 404. The sensor and filesystem exceptions are below. |
-| `GET /api/4/fs` | Glances filesystems, deduplicated by device so bind mounts collapse. ZFS dataset names remain dataset names; only absolute device paths are resolved. |
+| `GET /api/4/fs` | Filesystem rows with `id`, `identity_scope`, `name`, `mounts`, space and independent `read_mbps`/`write_mbps` plus `io_status`; bind aliases collapse by resource identity. ZFS dataset names remain dataset names; only absolute device paths are resolved. |
 | `GET /api/disk-io` | Python whole-device activity, independent of mounts; see the contract below. |
 | `GET /api/processlist` | The process list used by the UI, with arguments stripped. |
 | `GET /api/list-endpoints` | Implemented API routes (relative to `/api`) and `backend: "python"`; a listed route does not imply its collector or data is available. |
@@ -340,3 +340,22 @@ for installation, configuration paths, and service behavior.
   when due; it returns `{status: "ok"}`.
 - The static dashboard, config, and theme index are served from `www/`.
   `/text`, `/tui.py`, and `/help` are Python-only. Lua HTTP has no authentication.
+
+### Storage resource history
+
+New Python records add `physical_drives`, `filesystems`, and `zfs` alongside the
+compatibility `drives` and `disk_io` fields. Physical rows include identity, hardware
+size, collector health availability, self-test evidence, and device read/write stats.
+Filesystem rows have their own identity, space and independent rate values (null
+when unavailable/unsupported). ZFS pool rows carry GUID-based `id`, size, allocated,
+free, utilization and `capacity_severity`; snapshot policy results include dataset,
+pattern, creation time, observed age and explicit status. A stale pool observation
+must not be plotted as current capacity or snapshot evidence.
+
+`GET /api/storage-health` adds `physical_drives` even when the root collector is
+missing, and expands `zfs` with this pool/dataset/snapshot information. `observed_at`
+is the capture time; health, capacity, datasets and snapshots have independent
+availability. Alarm rows/events can carry `severity: "warning" | "critical"`.
+`GET /api/4/fs` keeps Glances-compatible keys but ZFS `size` and `percent` are null:
+dataset available space is not the pool's hardware capacity. New clients should use
+the resource ID rather than a mount path as a series key.

@@ -258,8 +258,90 @@ Old history is kept unchanged forever. Records without the accounting marker ret
 the legacy mount-selected meaning (or its old count-all fallback); missing past ZFS I/O
 cannot be reconstructed. History charts separate legacy/device series and leave a
 break when the total's accounting basis or device selection changes. Tooltips name
-that basis and show coverage. Independently measured filesystem speeds and the
-separate Physical Drives/Filesystems card redesign are still planned.
+that basis and show coverage. Physical Drives and Filesystems have separate cards and histories. ZFS dataset
+speeds use independent objset counters where available; other filesystems
+report unsupported speeds. Pool capacity is shown separately in ZFS Pools.
+
+## Filesystems, pools, and self-test evidence
+
+The **Physical Drives** card shows hardware size, health, membership and physical
+activity. It never assigns filesystem utilization percentages to a physical disk.
+The **Filesystems** card shows space reachable at each mount, with bind aliases
+collapsed by resource identity, not by equal usage measurements. `filesystems`
+accepts `include`, `exclude`, and `labels` like `disk_io`; selectors match filesystem
+IDs, source names (including ZFS dataset names), or mount paths. Defaults discover
+all visible filesystems. Changes require a server restart. The two selections are
+independent. UUIDs and ZFS GUIDs preserve identity across mount renames; unknown
+identities are explicitly boot-scoped. Btrfs subvolumes remain separate.
+
+ZFS filesystem rows show **referenced bytes and available bytes**, not a fabricated
+pool-size denominator. Available space is shared and must not be summed across
+datasets. Pool allocated/free/size and utilization belong to **ZFS Pools**. These
+read-only queries work with tabular `zpool list` / `zfs list`, including versions
+without JSON pool health. They use the service's existing privileges; unreadable
+capacity and snapshot evidence are visible, not interpreted as healthy or empty.
+
+ZFS dataset I/O uses `/proc/spl/kstat/zfs/*/objset-*` byte counters, when exposed.
+It measures the dataset operations counted by OpenZFS, not physical pool traffic;
+caching, compression, redundancy and maintenance traffic can make the two differ.
+The first sample, counter reset, absent kstat or stale observation leaves a gap.
+Other filesystem types have no independent rate provider here and say unsupported.
+Filesystem rates follow the filesystem polling interval, not the fast disk poll.
+
+Pool capacity defaults to a warning at **80%** and critical at **90%**:
+
+```json
+"zfs_storage": {
+  "capacity": { "warning_percent": 80, "critical_percent": 90 },
+  "snapshots": {
+    "tank/library": {
+      "max_age_hours": 2,
+      "grace_minutes": 15,
+      "pattern": "autosnap_*"
+    }
+  }
+}
+```
+
+Snapshot rules are opt-in and machine-specific. The pattern matches the snapshot
+name after `@`; only snapshots of the exact configured dataset count, not its
+children. The newest matching creation time is compared with age plus grace.
+Missing datasets/snapshots, overdue snapshots, future/invalid timestamps and command
+failures are distinct. Unreadable evidence does not clear a previous freshness
+alarm. A snapshot's existence does not establish successful backup or restoreability.
+Choose a pattern after checking the snapshot names your scheduler actually uses;
+no bodel/serverus paths or Sanoid naming rules are hardcoded.
+
+The root collector **only reads SMART self-test logs**; Horatio never starts a test.
+It reports the latest test, latest long-test attempt and latest successful long test
+separately for ATA, NVMe and SCSI. Aborted, failed and short tests do not reset the
+successful-long-test age. Upgrade the installed collector to get these fields.
+
+```json
+"smart_selftests": { "max_days": 7, "drives": { "DRIVE_SERIAL": 14 } }
+```
+
+This setting belongs in the collector's `/etc/horatio/config.json` (as with SMART
+baselines). The default is seven days; overrides use serial numbers. SMART logs
+usually provide powered hours, **not calendar completion dates**. Horatio records
+those hours and the observation time, reports age as a lower bound in powered days,
+and flags overdue when that lower bound exceeds the configured age. A smaller
+powered age does not prove a recent calendar date. `completed_at` remains null;
+no dates are invented. Missing logs and ambiguous/wrapped clocks keep age unknown.
+SCSI's absent entries do not establish that no tests ever ran. NVMe failures are
+parsed even when smartctl does not set the ATA self-test error exit bit.
+
+Physical metadata/test evidence, filesystem space/rates, pool capacity and selected
+snapshot ages are recorded in separate history fields. Existing history is retained
+forever and remains readable; legacy mount-keyed filesystem series are labeled
+legacy and do not join new resource IDs. Cached pool checks count once toward alarm
+recovery, not once per dashboard refresh.
+
+Protocol references: [OpenZFS list output](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-list.8.html),
+[OpenZFS dataset counters](https://github.com/openzfs/zfs/blob/master/module/zfs/dataset_kstats.c),
+and smartmontools' [ATA](https://www.smartmontools.org/static/doxygen/ataprint_8cpp_source.html),
+[NVMe](https://www.smartmontools.org/static/doxygen/nvmeprint_8cpp_source.html) and
+[SCSI](https://www.smartmontools.org/static/doxygen/scsiprint_8cpp_source.html) JSON producers (SVN r5716).
 
 ## Rate caps
 

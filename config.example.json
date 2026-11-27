@@ -21,6 +21,15 @@
     "max_hours": 8760,
     "max_gap_seconds": 3600
   },
+  "filesystems": {
+    "include": ["*"],
+    "exclude": [],
+    "labels": {}
+  },
+  "zfs_storage": {
+    "capacity": { "warning_percent": 80, "critical_percent": 90 },
+    "snapshots": {}
+  },
   "disk_io": {
     "include": ["*"],
     "exclude": [],

@@ -43,3 +43,8 @@ def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "_disk_inventory",
         lambda: storage.Inventory({}, set(), []),
     )
+
+    monkeypatch.setattr(storage, "UUID_ROOT", app_dir / "uuid")
+    monkeypatch.setattr(storage, "BOOT_PATH", app_dir / "boot-id")
+    monkeypatch.setattr(storage, "MOUNTINFO_PATH", app_dir / "mountinfo")
+    monkeypatch.setattr(sys.modules["server"], "ZFS_KSTAT_ROOT", app_dir / "kstats")
