@@ -21,6 +21,11 @@
     "max_hours": 8760,
     "max_gap_seconds": 3600
   },
+  "disk_io": {
+    "include": ["*"],
+    "exclude": [],
+    "labels": {}
+  },
   "limits": {
     "network_mbps": 1250,
     "disk_io_mbps": 15000

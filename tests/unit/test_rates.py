@@ -240,6 +240,7 @@ def _collect_sample_cap_checks() -> None:
     and the record lists what hit a cap; the log line is for recorded samples
     only. Caps are lowered so the numbers are easy to read."""
     import server
+    import storage
 
     server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = 100.0, 200.0
 
@@ -259,9 +260,9 @@ def _collect_sample_cap_checks() -> None:
     eth0_in, eth0_out = [1, 5e6, 2], [1, 1, 3e6]
     docker_in: list[int] = [80, 80, 80]
     wlan0_in: list[float | str] = [float("inf"), "x", 1]
-    sda1_read: list[float]
-    sda1_write: list[float]
-    sda1_read, sda1_write = [1, 9e8, 1], [0, 0, 7e8]
+    sda_read: list[float]
+    sda_write: list[float]
+    sda_read, sda_write = [1, 9e8, 1], [0, 0, 7e8]
     sdb_read: list[int] = [150, 150, 150]  # mounted: total read in sample 2 = 200 + 150
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -304,9 +305,9 @@ def _collect_sample_cap_checks() -> None:
             calls["diskio"] += 1
             rows: list[dict[str, str | float]] = [
                 {
-                    "disk_name": "sda1",
-                    "read_bytes_rate_per_sec": sda1_read[i] * M,
-                    "write_bytes_rate_per_sec": sda1_write[i] * M,
+                    "disk_name": "sda",
+                    "read_bytes_rate_per_sec": sda_read[i] * M,
+                    "write_bytes_rate_per_sec": sda_write[i] * M,
                 },
                 {
                     "disk_name": "sdb",
@@ -322,7 +323,7 @@ def _collect_sample_cap_checks() -> None:
             if i == 1:  # appears for one sample only
                 rows.append(
                     {
-                        "disk_name": "sdc",
+                        "disk_name": "sdc1",
                         "read_bytes_rate_per_sec": 5e14,
                         "write_bytes_rate_per_sec": 0,
                     }
@@ -333,7 +334,7 @@ def _collect_sample_cap_checks() -> None:
                 200,
                 json=[
                     {
-                        "device_name": "/dev/sda1",
+                        "device_name": "/dev/sda",
                         "mnt_point": "/",
                         "size": 100,
                         "used": 50,
@@ -381,6 +382,23 @@ def _collect_sample_cap_checks() -> None:
     with (
         patch.object(server.httpx, "AsyncClient", FakeClient),
         patch.object(server, "get_gpu_stats", return_value=[]),
+        patch.object(
+            server,
+            "_disk_inventory",
+            return_value=storage.Inventory(
+                {
+                    name: {"device": name, "id": name, "identity_scope": "hardware"}
+                    for name in ("sda", "sdb")
+                },
+                {"sda", "sdb", "sdc1", "md0"},
+                [],
+            ),
+        ),
+        patch.object(
+            server,
+            "DISK_IO_CONFIG",
+            storage.settings({"labels": {"sda": "/", "sdb": "/data"}}),
+        ),
         patch.object(server, "_get_ip_info", return_value={}),
     ):
         try:
@@ -435,15 +453,7 @@ def _collect_sample_cap_checks() -> None:
     expected: list[dict[str, str | float]] = [
         {
             "metric": "disk_io.read_mbps",
-            "device": "md0",
-            "samples": 3,
-            "of": 3,
-            "raw_max": 9e9,
-            "cap": 200.0,
-        },
-        {
-            "metric": "disk_io.read_mbps",
-            "device": "sda1",
+            "device": "sda",
             "drive": "/",
             "samples": 1,
             "of": 3,
@@ -451,16 +461,8 @@ def _collect_sample_cap_checks() -> None:
             "cap": 200.0,
         },
         {
-            "metric": "disk_io.read_mbps",
-            "device": "sdc",
-            "samples": 1,
-            "of": 1,
-            "raw_max": 5e8,
-            "cap": 200.0,
-        },
-        {
             "metric": "disk_io.write_mbps",
-            "device": "sda1",
+            "device": "sda",
             "drive": "/",
             "samples": 1,
             "of": 3,

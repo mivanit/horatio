@@ -5,6 +5,17 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Python disk I/O now counts host-visible whole devices, including ZFS members
+  and unmounted disks, without also adding partition, md, or device-mapper rows.
+  Live charts, history, and text snapshots share the same accounting path.
+  Mirror writes count each member; this is physical activity, not filesystem speed.
+- Disk I/O has configurable selection/labels, device identities, and explicit
+  missing/partial data. New history identifies its accounting basis and sample
+  coverage; old history stays unchanged and readable, with chart breaks between
+  accounting methods or device selections.
+- ZFS dataset names in filesystem responses are no longer turned into bogus
+  absolute paths under the service's working directory.
+
 ## [0.3.0] - 2026-11-25
 
 ### Upgrade requirements

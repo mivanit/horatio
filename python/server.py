@@ -77,6 +77,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import hostcheck
 import hwmon
+import storage
 import zfs
 
 SOURCE_DIR: Final[Path] = Path(__file__).resolve().parent
@@ -208,6 +209,10 @@ def _cfg_num(
 
 
 _CONFIG: Final[dict[str, Any]] = _load_config()
+try:
+    DISK_IO_CONFIG: Final[dict[str, Any]] = storage.settings(_CONFIG.get("disk_io", {}))
+except ValueError as error:
+    sys.exit(f"{CONFIG_FILE}: {error}")
 
 # History recording settings (defaults, runtime values stored on APP.state).
 # Bounds mirror the validation in the settings API so both paths agree.
@@ -1162,6 +1167,16 @@ def _round(value: object, ndigits: int) -> float | None:
     return round(value, ndigits) if value is not None else None
 
 
+def _filesystem_source(entry: dict[str, Any]) -> str:
+    """Resolve device paths, never dataset names or other non-path sources."""
+    source: str = entry.get("device_name", "")
+    return (
+        os.path.realpath(source)
+        if source.startswith("/") and entry.get("fs_type") != "zfs"
+        else source
+    )
+
+
 def _dedupe_fs_by_device(fs_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Collapse filesystem entries that are duplicate views of one backing device.
 
@@ -1189,7 +1204,7 @@ def _dedupe_fs_by_device(fs_entries: list[dict[str, Any]]) -> list[dict[str, Any
             and size > 0
         ):
             used = round(used / (size * 0.001))  # bucket: 0.1% of the fs
-        return (os.path.realpath(fs["device_name"]), size, used)
+        return (_filesystem_source(fs), size, used)
 
     def _rank(mnt: str) -> tuple[bool, int, str]:
         return (mnt == "", len(mnt), mnt)  # non-empty first, then shortest
@@ -1318,14 +1333,14 @@ def _shape_fs(
 ) -> list[dict[str, Any]]:
     """Glances' fs rows as served and recorded: duplicate views of one device
     collapsed, hidden mounts dropped, inode usage added; with ``resolve_devices``
-    each device_name symlink is resolved first (the UI matches it to diskio).
+    each device-path symlink is resolved first; dataset names are preserved.
     Sync, for a thread: every step reads the filesystem."""
     if resolve_devices:
         entry: dict[str, Any]
         for entry in fs_entries:
             device_name: str = entry.get("device_name", "")
             if device_name:
-                entry["device_name"] = os.path.realpath(device_name)
+                entry["device_name"] = _filesystem_source(entry)
     fs_entries = _drop_hidden_mounts(_dedupe_fs_by_device(fs_entries))
     _add_inode_usage(fs_entries)
     return fs_entries
@@ -1776,10 +1791,8 @@ async def collect_history_sample(
     # Caps each interface / drive rate sample and remembers which went over
     # (see _RateCaps); summarised into the record's `rate_capped` note.
     caps: _RateCaps = _RateCaps()
-    # Disk I/O, one dict per sample iteration: {disk_name: (read_mbps, write_mbps)}.
-    # Keyed per iteration (not per disk) so a device that appears or vanishes
-    # mid-window cannot shift another device's samples out of alignment.
-    disk_iter_samples: list[dict[str, tuple[float | None, float | None]]] = []
+    # Normalized device observations, one per iteration (including failures).
+    disk_iter_samples: list[dict[str, Any]] = []
     # Per-core clocks, pooled over the burst (see aggregate_cpu_freq).
     freq_samples: list[float] = []
     processes_enabled: bool = APP.state.history_processes_enabled and not live
@@ -1889,41 +1902,27 @@ async def collect_history_sample(
                         "Network API returned status %d", net_resp.status_code
                     )
 
-                # Fetch disk I/O
+            except Exception as e:
+                # TODO: track which metrics failed and include in record for frontend to indicate partial data
+                logger.warning("Sample %d collection error: %s", i, e)
+
+            # A CPU/network exception must not suppress independent disk data.
+            disk_data: Any = None
+            try:
                 disk_resp: httpx.Response = await client.get(
                     f"{glances_url}/api/4/diskio", timeout=5.0
                 )
                 if disk_resp.status_code == 200:
-                    disk_data: list[dict[str, Any]] = disk_resp.json()
-                    # Per-drive disk I/O; the whole-box totals are summed from
-                    # these after the loop, once the mounted devices are known.
-                    this_iter: dict[str, tuple[float | None, float | None]] = {}
-                    disk: dict[str, Any]
-                    for disk in disk_data:
-                        disk_name: str | None = disk.get("disk_name")
-                        if disk_name:
-                            # Capped per device, like the network interfaces.
-                            this_iter[disk_name] = (
-                                caps.sample(
-                                    disk.get("read_bytes_rate_per_sec"),
-                                    MAX_DISK_IO_MBPS,
-                                    ("disk_io.read_mbps", disk_name),
-                                ),
-                                caps.sample(
-                                    disk.get("write_bytes_rate_per_sec"),
-                                    MAX_DISK_IO_MBPS,
-                                    ("disk_io.write_mbps", disk_name),
-                                ),
-                            )
-                    disk_iter_samples.append(this_iter)
+                    disk_data = disk_resp.json()
                 else:
                     logger.warning(
                         "Disk IO API returned status %d", disk_resp.status_code
                     )
-
             except Exception as e:
-                # TODO: track which metrics failed and include in record for frontend to indicate partial data
-                logger.warning("Sample %d collection error: %s", i, e)
+                logger.warning("Disk IO sample %d failed: %s", i, e)
+            disk_iter_samples.append(
+                await asyncio.to_thread(_disk_sample, disk_data, caps)
+            )
 
             # Ping (thread pool) concurrently with the wait for the next sample.
             # The wait is paced against the burst's start, so neither the
@@ -2007,8 +2006,8 @@ async def collect_history_sample(
             )
             if fs_resp.status_code == 200:
                 # De-dupe duplicate-device entries (e.g. PrivateTmp /tmp, /var/tmp
-                # bind mounts mirroring /) so history drives + per-drive I/O labels
-                # match the live view. This fetch bypasses the proxy, so dedupe here.
+                # bind mounts mirroring /) so filesystem space usage
+                # matches the live view. This fetch bypasses the proxy, so dedupe here.
                 fs_data = await asyncio.to_thread(_shape_fs, fs_resp.json(), False)
         except Exception as e:
             logger.warning("History: failed to fetch fs: %s", e)
@@ -2079,64 +2078,11 @@ async def collect_history_sample(
             "out_mbps": compute_stats(net_out_samples),
         }
 
-    # Disk I/O (with stats). Mapping from disk name to mount point, same logic
-    # as app.js: resolve symlinks (e.g. /dev/mapper/xxx -> /dev/dm-0).
-    # One name per device: the shortest mount point ('/' over '/tmp'). Under the
-    # systemd unit the root fs is also visible as PrivateTmp's /tmp and /var/tmp
-    # and the ReadWritePaths bind mount; when the dedupe below did not merge
-    # them (their `used` differed by a block between two statvfs calls) a
-    # last-writer-wins dict labelled the root drive '/tmp' in some records.
-    disk_to_mount: dict[str, str] = {}
-    fs: dict[str, Any]
-    for fs in fs_data:
-        device_name: str = fs.get("device_name", "")
-        mnt_point: str = fs.get("mnt_point", "")
-        if device_name and mnt_point:
-            resolved: str = os.path.realpath(device_name)
-            if resolved.startswith("/dev/"):
-                mounted_disk: str = resolved[5:]
-                if mounted_disk not in disk_to_mount or len(mnt_point) < len(
-                    disk_to_mount[mounted_disk]
-                ):
-                    disk_to_mount[mounted_disk] = mnt_point
-    # The whole-box totals count the MOUNTED devices only: Glances' diskio rows are
-    # one per block device including partitions and md/dm layers, so summing every
-    # row counts a write on an md mirror three times (member, member, md). Without
-    # fs data (Glances could not read the mounts) every row is counted, as before.
-    seen_disks: set[str] = {d for it in disk_iter_samples for d in it}
-    counted: set[str] = {d for d in seen_disks if d in disk_to_mount} or seen_disks
-    # Each device is capped already; the total is their plain sum (a busy pool
-    # legitimately exceeds one drive's ceiling).
-    disk_read_samples: list[float | None] = [
-        _sum_known([v[0] for d, v in it.items() if d in counted])
-        for it in disk_iter_samples
-    ]
-    disk_write_samples: list[float | None] = [
-        _sum_known([v[1] for d, v in it.items() if d in counted])
-        for it in disk_iter_samples
-    ]
-    if disk_read_samples or disk_write_samples:
-        disk_io: dict[str, Any] = {
-            "read_mbps": compute_stats(disk_read_samples),
-            "write_mbps": compute_stats(disk_write_samples),
-        }
-        record["disk_io"] = disk_io
-
-        # Per-drive disk I/O (only for mounted filesystems, like live chart)
-        drives_io: list[dict[str, Any]] = []
-        for disk_name in sorted(seen_disks & disk_to_mount.keys()):
-            samples: list[tuple[float | None, float | None]] = [
-                it[disk_name] for it in disk_iter_samples if disk_name in it
-            ]
-            drives_io.append(
-                {
-                    "name": disk_to_mount[disk_name],  # Use mount point as name
-                    "read_mbps": compute_stats([s[0] for s in samples]),
-                    "write_mbps": compute_stats([s[1] for s in samples]),
-                }
-            )
-        if drives_io:
-            disk_io["drives"] = drives_io
+    # Same normalization/accounting as /api/disk-io, independent of mounts.
+    record["disk_io"] = storage.aggregate(disk_iter_samples, compute_stats)
+    disk_labels = {
+        d["device"]: d["name"] for sample in disk_iter_samples for d in sample["drives"]
+    }
 
     # The caps this record was collected under, per interface / per drive. Its
     # presence tells clamp_record_rates the totals are already sane sums (older
@@ -2145,7 +2091,7 @@ async def collect_history_sample(
         "network_mbps": MAX_NETWORK_MBPS,
         "disk_io_mbps": MAX_DISK_IO_MBPS,
     }
-    capped: list[dict[str, Any]] = caps.note(disk_to_mount)
+    capped: list[dict[str, Any]] = caps.note(disk_labels)
     if capped:
         record["rate_capped"] = capped
         if not live:
@@ -2839,8 +2785,8 @@ class _RateCaps:
     bytes/s and returns MB/s. A sample over the cap counts as the cap; it is
     never dropped, since that would hide real traffic if the cap is set too low.
     A missing (None), non-finite or non-numeric rate is not a measurement: it
-    is returned as 0 for the sums and not counted, so it can neither crash the
-    record nor become a cap-height spike.
+    remains None, so it can neither invent an idle measurement nor become a
+    cap-height spike.
     """
 
     def __init__(self: _RateCaps) -> None:
@@ -2859,11 +2805,11 @@ class _RateCaps:
             self.hits.setdefault(series, []).append(n)
         return _clamp_rate(n, cap)
 
-    def note(self: _RateCaps, disk_to_mount: dict[str, str]) -> list[dict[str, Any]]:
+    def note(self: _RateCaps, disk_labels: dict[str, str]) -> list[dict[str, Any]]:
         """``[{metric, interface | device [+ drive], samples, of, raw_max, cap}]``,
         one entry per series that went over its cap. ``samples`` of ``of`` counts
         that interface's or device's own samples in the burst; ``drive`` is the
-        mount point when the device is mounted (as in disk_io.drives)."""
+        display label for a selected device (as in disk_io.drives)."""
         note: list[dict[str, Any]] = []
         metric: str
         name: str
@@ -2875,8 +2821,8 @@ class _RateCaps:
                 cap: float = MAX_NETWORK_MBPS
             else:
                 entry["device"] = name
-                if name in disk_to_mount:
-                    entry["drive"] = disk_to_mount[name]
+                if name in disk_labels:
+                    entry["drive"] = disk_labels[name]
                 cap = MAX_DISK_IO_MBPS
             entry.update(
                 samples=len(raw),
@@ -2886,6 +2832,25 @@ class _RateCaps:
             )
             note.append(entry)
         return note
+
+
+def _disk_inventory() -> storage.Inventory:
+    return storage.read_inventory()
+
+
+def _disk_sample(rows: Any, caps: _RateCaps) -> dict[str, Any]:
+    """Shared live/recorded device observation; run off the event loop."""
+    inventory = _disk_inventory()
+    sample = storage.sample(
+        rows,
+        inventory,
+        DISK_IO_CONFIG,
+        lambda value, device, field: caps.sample(
+            value, MAX_DISK_IO_MBPS, (f"disk_io.{field}", device)
+        ),
+    )
+    sample["observed_at"] = time.time()
+    return sample
 
 
 def _clamp_stats(stats: Any, cap: float) -> None:
@@ -4619,9 +4584,30 @@ async def processlist() -> Response:
             )
 
 
+@APP.get("/api/disk-io")
+async def disk_io_snapshot() -> Response:
+    """Whole-device activity with explicit completeness; raw /4/diskio stays raw."""
+    rows: Any = None
+    async with _glances_client() as client:
+        try:
+            response = await client.get(
+                f"{APP.state.glances_url}/api/4/diskio", timeout=5.0
+            )
+            if response.status_code == 200:
+                rows = response.json()
+        except (httpx.HTTPError, ValueError):
+            pass
+    caps = _RateCaps()
+    sample = await asyncio.to_thread(_disk_sample, rows, caps)
+    sample["rate_capped"] = caps.note(
+        {d["device"]: d["name"] for d in sample["drives"]}
+    )
+    return Response(content=json.dumps(sample), media_type="application/json")
+
+
 @APP.get("/api/4/fs")
 async def proxy_fs(request: Request) -> Response:
-    """Proxy /api/4/fs with device symlinks resolved for diskio matching, and
+    """Proxy /api/4/fs with device symlinks resolved (dataset names intact), and
     duplicate-device entries de-duped (e.g. PrivateTmp's /tmp, /var/tmp bind
     mounts that mirror /) so each physical filesystem shows once."""
     glances_url: str = request.app.state.glances_url
@@ -6426,6 +6412,7 @@ async def list_endpoints() -> Response:
         "/ping",
         "/gpu-processes",
         "/disk-processes",
+        "/disk-io",
         "/network-processes",
         "/processlist",
         "/history",

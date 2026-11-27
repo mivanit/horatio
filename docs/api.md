@@ -24,7 +24,8 @@ not protect the other endpoints; see the [security model](operations.md#access-a
 | Endpoint | Response |
 |---|---|
 | `GET /api/4/<plugin>` | Glances REST API for `cpu`, `percpu`, `mem`, `memswap`, `gpu`, `network`, `diskio`, `load`, `uptime`, `system`, and `fs`; other plugins return 404. The sensor and filesystem exceptions are below. |
-| `GET /api/4/fs` | Glances filesystems, deduplicated by device so bind mounts collapse. |
+| `GET /api/4/fs` | Glances filesystems, deduplicated by device so bind mounts collapse. ZFS dataset names remain dataset names; only absolute device paths are resolved. |
+| `GET /api/disk-io` | Python whole-device activity, independent of mounts; see the contract below. |
 | `GET /api/processlist` | The process list used by the UI, with arguments stripped. |
 | `GET /api/list-endpoints` | Implemented API routes (relative to `/api`) and `backend: "python"`; a listed route does not imply its collector or data is available. |
 | `GET /api/version` | `{version, build}`: the running release and the commit `install.sh` installed on a git checkout (`null` otherwise). |
@@ -52,6 +53,28 @@ NVIDIA GPU details, including `fan_percent`: a percentage of the fan's maximum,
 since nvidia-smi gives no RPM; `null` on a passive card. History records GPU fans
 as `gpu_fans`, for example `{"GPU 0 fan": 28}`. See
 [sensor configuration](configuration.md#sensors) for how GPU fans are displayed.
+
+### `GET /api/disk-io`
+
+Returns `accounting_basis: "whole_devices_v1"`, `observed_at` (epoch seconds),
+`status` (`ok`, `partial`, `unavailable`, or `empty`), `issues`, `rate_capped`, and
+`drives`. Each drive has `id`, `identity_scope` (`hardware` or `boot`), `device`,
+`name` (display label), `read_mbps`, and `write_mbps` in decimal MB/s.
+
+Each direction has a `*_complete` flag, a `*_mbps` total, and a `known_*_mbps`
+subtotal. An incomplete total is `null`; known per-device measurements remain
+available. Errors in the source or topology are represented in this response
+with HTTP 200 and explicit availability, rather than an idle-looking zero.
+`observed_at` is the normalization time, not a guarantee of the upstream counter's
+age. Raw `/api/4/diskio` remains the unmodified Glances response.
+
+Python history's `disk_io` uses the same accounting basis and device IDs, with
+`{avg,min,max}` statistics. `samples`, `read_samples`, `write_samples`, the
+completeness flags, and `topology_changed` describe the sampling burst; per-device
+rows also count valid observations in each direction. Read/write statistics use
+only complete observations; known subtotals are stored separately. See
+[disk accounting configuration](configuration.md#disk-io-accounting) for selection,
+identity fallback, physical-vs-logical semantics, and legacy history compatibility.
 
 ## Hardware and alarms
 

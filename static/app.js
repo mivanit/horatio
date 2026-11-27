@@ -2160,6 +2160,90 @@ function guard(cardId, fn) {
     updateCardNoData(cardId, false);
   }
 }
+// Labels are presentation only. Legacy mount series never inherit device IDs.
+function diskSeriesKey(io, drive) {
+  return JSON.stringify([io?.accounting_basis || 'legacy', drive.id || drive.name]);
+}
+function diskScopeKey(io) {
+  return JSON.stringify([io?.accounting_basis || 'legacy',
+    (io?.drives || []).map(d => diskSeriesKey(io, d)).sort()]);
+}
+function diskDisplayName(drive) {
+  return drive.device && drive.name !== drive.device ? `${drive.name} (${drive.device})` : drive.name;
+}
+function renderDiskActivity(sample) {
+  const io = sample?.accounting_basis === 'whole_devices_v1' ? sample : null;
+  const drives = Array.isArray(io?.drives) ? io.drives : [];
+  const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const read = io?.read_complete ? finite(io.read_mbps) : null;
+  const write = io?.write_complete ? finite(io.write_mbps) : null;
+  const scope = io ? diskScopeKey(io) : null;
+  if (scope && diskAccountingKey && scope !== diskAccountingKey) {
+    // A selection change starts a new total, even when all readings are valid.
+    pushHistory(history.diskRead, null, Date.now() - 1);
+    pushHistory(history.diskWrite, null, Date.now() - 1);
+  }
+  if (scope) diskAccountingKey = scope;
+  pushHistory(history.diskRead, read);
+  pushHistory(history.diskWrite, write);
+  [['disk-read-value', read], ['disk-write-value', write]].forEach(([id, value]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (value !== null) animateValue(el, value, '', 2);
+    else {
+      if (el.valueAnimation != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(el.valueAnimation);
+      el.valueAnimation = null;
+      el.textContent = '--';
+      delete el.dataset.value;
+    }
+  });
+  const useful = drives.some(d => finite(d.read_mbps) !== null || finite(d.write_mbps) !== null);
+  updateCardNoData('disk', useful);
+  updateCardWarning('disk', Math.max(read ?? 0, write ?? 0), thresholds.disk_io_mbps);
+  const note = document.getElementById('disk-accounting-note');
+  if (note) {
+    const state = !io || io.status === 'unavailable' ? 'Readings unavailable. '
+      : io.status === 'empty' ? 'No selected devices. '
+      : io.status === 'partial' ? 'Partial readings; incomplete totals are unavailable. ' : '';
+    note.textContent = state + 'Whole-device activity; mirror writes count each member.'
+      + (io?.rate_capped?.length ? ' Rate cap applied.' : '');
+    note.title = (io?.issues || []).join('\n');
+  }
+  charts.disk.update();
+
+  // Keep surviving devices' history through additions, removals and label edits.
+  // A failed fetch adds gaps to the existing series without throwing them away.
+  if (io) {
+    const ids = drives.map(d => diskSeriesKey(io, d));
+    const names = drives.map(diskDisplayName);
+    if (JSON.stringify(ids) !== JSON.stringify(diskDriveIds) || JSON.stringify(names) !== JSON.stringify(diskDriveNames)) {
+      const old = new Map(diskDriveIds.map((id, i) => [id, [history.diskDriveReads[i], history.diskDriveWrites[i]]]));
+      history.diskDriveReads = ids.map(id => old.get(id)?.[0] || Array(historyLength).fill(null));
+      history.diskDriveWrites = ids.map(id => old.get(id)?.[1] || Array(historyLength).fill(null));
+      diskDriveIds = ids;
+      diskDriveNames = names;
+      diskDriveCount = drives.length;
+      charts.diskDrives.data.datasets = drives.flatMap((d, i) => {
+        const color = GPU_COLORS[i % GPU_COLORS.length];
+        return ['Read', 'Write'].map((direction, j) => ({
+          label: names[i] + ' ' + direction,
+          data: j ? history.diskDriveWrites[i] : history.diskDriveReads[i],
+          borderColor: color, backgroundColor: withAlpha(color, '20'),
+          fill: false, tension: 0, pointRadius: 0, pointHoverRadius: 4,
+          borderWidth: 2, borderDash: j ? [5, 5] : [], spanGaps: false,
+        }));
+      });
+      updateDiskDrivesLegend('disk-drives-legend', names);
+    }
+  }
+  diskDriveIds.forEach((id, i) => {
+    const drive = drives.find(d => diskSeriesKey(io, d) === id);
+    pushHistory(history.diskDriveReads[i], finite(drive?.read_mbps));
+    pushHistory(history.diskDriveWrites[i], finite(drive?.write_mbps));
+  });
+  charts.diskDrives.update();
+  updateCardNoData('disk-drives', useful);
+}
 async function fetchDataOnce() {
   // Build fetch promises - skip cached endpoints
   const fetchPromises = [
@@ -2169,7 +2253,7 @@ async function fetchDataOnce() {
     safeFetch(API_BASE + '/memswap', {}),
     safeFetch(API_BASE + '/gpu', []),
     safeFetch(API_BASE + '/network', []),
-    safeFetch(API_BASE + '/diskio', []),
+    safeFetch('/api/disk-io', {}),
     safeFetch(API_BASE + '/sensors', []),
     safeFetch(API_BASE + '/load', {}),
     isCacheValid('processes') ? Promise.resolve({ data: getCache('processes'), ok: true, cached: true }) : safeFetch('/api/processlist', []),
@@ -2454,130 +2538,7 @@ async function fetchDataOnce() {
     }
   });
 
-  guard('disk', () => {
-    // Disk I/O (sum all disks, use rate)
-    const diskReadEl = document.getElementById('disk-read-value');
-    const diskWriteEl = document.getElementById('disk-write-value');
-    if (diskio.ok) {
-      // Until the drives cache has loaded at least once we can't tell mounted
-      // devices from md/dm members, and counting every diskio row would count an
-      // md-mirror write ~3x. Skip this tick rather than push a spurious spike into
-      // the sparkline. A real empty fs response is cached as [] (still an Array),
-      // which falls through to the count-all fallback below. Trade-off: if /fs is
-      // persistently unreadable while diskio works, the card stays blank rather
-      // than show an unattributable count-all total -- a blank beats a wrong number.
-      const cachedDrives = getCache('drives');
-      if (Array.isArray(cachedDrives)) {
-        let diskReadRate = 0, diskWriteRate = 0;
-        const drives = [];
-
-        // Allowed disks from the cached fs data (same set the Drive Usage card uses)
-        const deviceToMount = {};
-        cachedDrives.forEach(fs => {
-          if (fs.device_name) {
-            // Extract disk name: "/dev/sda1" -> "sda1"
-            const match = fs.device_name.match(/\/dev\/(.+)/);
-            // Shortest mount names the device ('/' over a bind mount of it), as in server.py.
-            if (match && (!deviceToMount[match[1]] || fs.mnt_point.length < deviceToMount[match[1]].length)) {
-              deviceToMount[match[1]] = fs.mnt_point;
-            }
-          }
-        });
-        const allowedDisks = new Set(Object.keys(deviceToMount));
-
-        if (Array.isArray(diskio.data)) {
-          diskio.data.forEach(disk => {
-            // The total counts the MOUNTED devices only: diskio rows are per block
-            // device including partitions and md/dm layers, so every row would count
-            // a write on an md mirror three times. No fs data: count every row.
-            // Each device capped on its own, the total is their sum (as in history).
-            if (allowedDisks.size === 0 || allowedDisks.has(disk.disk_name)) {
-              diskReadRate += clampRate((disk.read_bytes_rate_per_sec || 0) / 1e6, limits.disk_io_mbps);
-              diskWriteRate += clampRate((disk.write_bytes_rate_per_sec || 0) / 1e6, limits.disk_io_mbps);
-            }
-            // Collect per-drive data (only for drives shown in Drive Usage)
-            if (disk.disk_name && allowedDisks.has(disk.disk_name)) {
-              drives.push({
-                name: deviceToMount[disk.disk_name] || disk.disk_name,
-                readMBps: clampRate((disk.read_bytes_rate_per_sec || 0) / 1e6, limits.disk_io_mbps),
-                writeMBps: clampRate((disk.write_bytes_rate_per_sec || 0) / 1e6, limits.disk_io_mbps)
-              });
-            }
-          });
-        }
-        const readMBps = diskReadRate;    // MB/s, summed from capped devices
-        const writeMBps = diskWriteRate;
-        pushHistory(history.diskRead, readMBps);
-        pushHistory(history.diskWrite, writeMBps);
-        animateValue(diskReadEl, readMBps, '', 2);
-        animateValue(diskWriteEl, writeMBps, '', 2);
-        charts.disk.update();
-        // no-data first: updateCardWarning bails while .no-data is set.
-        updateCardNoData('disk', true);
-        updateCardWarning('disk', Math.max(readMBps, writeMBps), thresholds.disk_io_mbps);
-
-        // Per-drive disk I/O
-        if (drives.length > 0) {
-          // Initialize history arrays if drive set changed
-          const newDriveNames = drives.map(d => d.name);
-          if (drives.length !== diskDriveCount || newDriveNames.join(',') !== diskDriveNames.join(',')) {
-            diskDriveCount = drives.length;
-            diskDriveNames = newDriveNames;
-            history.diskDriveReads = drives.map(() => Array(historyLength).fill(null));
-            history.diskDriveWrites = drives.map(() => Array(historyLength).fill(null));
-
-            // Recreate chart datasets: read (solid) and write (dashed) for each drive
-            charts.diskDrives.data.datasets = [];
-            drives.forEach((drive, i) => {
-              const color = GPU_COLORS[i % GPU_COLORS.length];
-              // Read dataset (solid line)
-              charts.diskDrives.data.datasets.push({
-                label: drive.name + ' Read',
-                data: history.diskDriveReads[i],
-                borderColor: color,
-                backgroundColor: withAlpha(color, '20'),
-                fill: false,
-                tension: 0.4,
-                pointRadius: 0,
-                pointHoverRadius: 4,
-                borderWidth: 2
-              });
-              // Write dataset (dashed line)
-              charts.diskDrives.data.datasets.push({
-                label: drive.name + ' Write',
-                data: history.diskDriveWrites[i],
-                borderColor: color,
-                backgroundColor: withAlpha(color, '10'),
-                fill: false,
-                tension: 0.4,
-                pointRadius: 0,
-                pointHoverRadius: 4,
-                borderWidth: 2,
-                borderDash: [5, 5]
-              });
-            });
-
-            // Update legend
-            updateDiskDrivesLegend('disk-drives-legend', diskDriveNames);
-          }
-
-          // Push data for each drive
-          drives.forEach((drive, i) => {
-            pushHistory(history.diskDriveReads[i], drive.readMBps);
-            pushHistory(history.diskDriveWrites[i], drive.writeMBps);
-          });
-
-          charts.diskDrives.update();
-          updateCardNoData('disk-drives', true);
-        } else {
-          updateCardNoData('disk-drives', false);
-        }
-      }
-    } else {
-      updateCardNoData('disk', false);
-      updateCardNoData('disk-drives', false);
-    }
-  });
+  guard('disk', () => renderDiskActivity(diskio.ok ? diskio.data : null));
 
   // Temps, fans and power share the collected arrays, so they are one unit.
   guard('temps', () => {
@@ -3896,12 +3857,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Per-device charts (disk-drives, drive-usage)
     // Collect all device names across all records
     const deviceNames = new Set();
+    const diskLabels = new Map();
     if (metric === 'disk-drives' || metric === 'drive-usage') {
       records.forEach(r => {
         const v = extractHistoryValue(r, metric);
         if (v && Array.isArray(v)) {
           v.forEach(d => {
-            const name = metric === 'disk-drives' ? d.name : d.mount;
+            const name = metric === 'disk-drives' ? diskSeriesKey(r.disk_io, d) : d.mount;
+            if (metric === 'disk-drives') diskLabels.set(name, diskDisplayName(d) + (r.disk_io?.accounting_basis ? '' : ' (legacy)'));
             if (name) deviceNames.add(name);
           });
         }
@@ -3915,20 +3878,22 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // Two lines per drive (read/write)
       datasets = [];
       devices.forEach((device, i) => {
+        let label = diskLabels.get(device);
+        if ([...diskLabels.values()].filter(v => v === label).length > 1) label += ` [${i + 1}]`;
         const readData = records.map(r => {
           const v = extractHistoryValue(r, metric);
           if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => x.name === device);
+          const d = v.find(x => diskSeriesKey(r.disk_io, x) === device);
           return d?.read_mbps?.avg ?? null;
         });
         const writeData = records.map(r => {
           const v = extractHistoryValue(r, metric);
           if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => x.name === device);
+          const d = v.find(x => diskSeriesKey(r.disk_io, x) === device);
           return d?.write_mbps?.avg ?? null;
         });
         datasets.push({
-          label: `${device} Read`,
+          label: `${label} Read`,
           data: readData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
@@ -3940,7 +3905,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           spanGaps: false
         });
         datasets.push({
-          label: `${device} Write`,
+          label: `${label} Write`,
           data: writeData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
@@ -4413,11 +4378,12 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   // would not show it. A neighbour across a gap (below) is no neighbour: the
   // segment to it is not drawn.
   const gapMs = historyGapMs(dashboardConfig.history?.max_gap_seconds);
+  const diskScopes = metric === 'disk' ? records.map(r => diskScopeKey(r.disk_io)) : null;
   if (records.length > HISTORY_MARKER_MAX) {
     for (const ds of datasets) {
       const radius = ds.pointRadius, values = ds.data;
       if (ds.type === 'bar' || typeof radius !== 'number' || !radius || !Array.isArray(values)) continue;
-      ds.pointRadius = point => (historyPointAlone(values, labels, point.dataIndex, gapMs) ? radius : 0);
+      ds.pointRadius = point => (historyPointAlone(values, labels, point.dataIndex, gapMs, diskScopes) ? radius : 0);
     }
   }
 
@@ -4438,7 +4404,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1)}${ctx.dataset.unitSuffix ?? displayUnit}`,
           // Stacked power: the rows are the parts, so add their sum.
           footer: (items) => {
-            if (metric !== 'power' || mode !== 'stack' || !items.length) return '';
+            if (!items.length) return '';
+            if (metric === 'disk' || metric === 'disk-drives') {
+              const io = records[items[0].dataIndex].disk_io;
+              if (!io?.accounting_basis) return 'Legacy disk accounting (mount-selected or fallback)';
+              const coverage = metric === 'disk' && io.samples ? `; complete readings: read ${io.read_samples}/${io.samples}, write ${io.write_samples}/${io.samples}` : '';
+              return 'Whole-device activity; mirror writes count each member' + coverage;
+            }
+            if (metric !== 'power' || mode !== 'stack') return '';
             const prefix = powerTotalKey(records[items[0].dataIndex]) ? 'total' : '≥';
             return `${prefix} ${items.reduce((s, it) => s + it.parsed.y, 0).toFixed(0)}${displayUnit}`;
           }
@@ -4510,7 +4483,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   // No records for longer than the gap limit means nothing was measured (the
   // box or the recorder was off): leave the stretch empty instead of joining
   // its two ends. The points and their indexes are untouched.
-  const skipGap = ctx => (ctx.p1.parsed.x - ctx.p0.parsed.x > gapMs ? 'transparent' : undefined);
+  const skipGap = ctx => {
+    const changed = diskScopes && diskScopes[ctx.p0DataIndex] !== diskScopes[ctx.p1DataIndex];
+    return changed || ctx.p1.parsed.x - ctx.p0.parsed.x > gapMs ? 'transparent' : undefined;
+  };
   datasets.forEach(ds => {
     if (ds.type !== 'bar') ds.segment = { borderColor: skipGap, backgroundColor: skipGap };
   });
@@ -4528,8 +4504,8 @@ function historyGapMs(maxGapSeconds) {
 // Whether point i of a history line has no line to either side: each neighbour
 // is absent, null, or more than gapMs away. `times` are
 // the chart's labels (Dates).
-function historyPointAlone(values, times, i, gapMs) {
-  const missing = j => values[j] == null || Math.abs(times[j] - times[i]) > gapMs;
+function historyPointAlone(values, times, i, gapMs, scopes = null) {
+  const missing = j => values[j] == null || Math.abs(times[j] - times[i]) > gapMs || (scopes && scopes[j] !== scopes[i]);
   return missing(i - 1) && missing(i + 1);
 }
 

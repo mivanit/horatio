@@ -214,6 +214,53 @@ Ubuntu scrubs on the second Sunday of each month, up to 35 days apart. Read-only
 `zpool status` needs no root where `/dev/zfs` is mode 0666, as with zfsutils-linux's
 udev rule. The server reads both settings at startup.
 
+## Disk I/O accounting
+
+The Python dashboard and recorder measure **host-visible whole-device activity**,
+including unmounted disks and ZFS members. Inventory comes from `/sys/class/block`;
+partitions, software RAID/device-mapper layers, other stacked devices, optical
+and loop/RAM devices are excluded. A VM's virtual hardware disks count as devices
+visible to that guest. This is not filesystem or pool throughput: a mirror write
+counts once per physical member. Mount display filters do not affect these totals.
+
+Discovery is automatic. Optional `disk_io` settings select whole devices and rename
+labels; restart the server after changing them:
+
+```json
+"disk_io": {
+  "include": ["*"],
+  "exclude": [],
+  "labels": {"sda": "System disk"}
+}
+```
+
+`include` and `exclude` accept shell-style patterns matching the device name or
+`id` reported by `/api/disk-io`; exclusion wins. Empty `include` selects nothing.
+`labels` maps an exact device name or ID to a label (ID wins). Selecting a partition
+or logical RAID layer cannot add it to this accounting layer. An unmatched include
+pattern is reported as an issue. Labels affect presentation, not series identity.
+Prefer an ID for overrides that should survive kernel device renumbering.
+
+IDs use a unique WWID or model/serial where available. If those are missing or
+ambiguous, an explicitly boot-scoped ID prevents joining unrelated disks across
+boots; such devices start a new history series after reboot. Unusual multipath
+and hardware RAID topologies still need validation; devices behind a hardware RAID
+controller are only visible at the level the controller exposes to the OS.
+
+Missing readings or uncertain classification make the affected total unavailable,
+while known per-device rates remain visible. Zero means a measured idle device.
+The API provides a separate known subtotal and completeness flags. History records
+carry `accounting_basis: "whole_devices_v1"`, device identities, and sample coverage;
+statistics use complete observations only, summing devices within each observation.
+A device-set change during a burst leaves that burst's total unavailable.
+
+Old history is kept unchanged forever. Records without the accounting marker retain
+the legacy mount-selected meaning (or its old count-all fallback); missing past ZFS I/O
+cannot be reconstructed. History charts separate legacy/device series and leave a
+break when the total's accounting basis or device selection changes. Tooltips name
+that basis and show coverage. Independently measured filesystem speeds and the
+separate Physical Drives/Filesystems card redesign are still planned.
+
 ## Rate caps
 
 `limits.network_mbps` and `limits.disk_io_mbps` are ceilings in **MB/s** for each

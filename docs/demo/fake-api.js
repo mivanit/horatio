@@ -63,7 +63,7 @@
     { device: 'md0', mnt: '/mnt/storage', fs: 'ext4', size: 7.9e12, used: 5.6e12, inodes: 240e6 },
     { device: 'sdc1', mnt: '/mnt/backup', fs: 'ext4', size: 3.9e12, used: 1.45e12, inodes: 240e6 },
   ];
-  // diskio rows include the md members, which the frontend must not double count.
+  // Raw diskio includes every layer; /disk-io selects whole devices only.
   const DISKIO = ['nvme0n1', 'nvme0n1p1', 'nvme0n1p2', 'sda', 'sdb', 'md0', 'sdc', 'sdc1'];
   // Historical events are anchored once per page load: refreshing a chart must
   // not move an old incident along the timeline or give it a new occurrence ID.
@@ -199,6 +199,19 @@
     });
   }
 
+  function deviceDiskIO(s) {
+    const leaves = new Set(['nvme0n1', 'sda', 'sdb', 'sdc']);
+    const drives = diskioRows(s).filter(d => leaves.has(d.disk_name)).map(d => ({
+      id: 'demo:' + d.disk_name, identity_scope: 'hardware', device: d.disk_name, name: d.disk_name,
+      read_mbps: d.read_bytes_rate_per_sec / 1e6, write_mbps: d.write_bytes_rate_per_sec / 1e6,
+    }));
+    const read = drives.reduce((sum, d) => sum + d.read_mbps, 0);
+    const write = drives.reduce((sum, d) => sum + d.write_mbps, 0);
+    return { accounting_basis: 'whole_devices_v1', status: 'ok', issues: [], rate_capped: [], drives,
+      read_mbps: read, write_mbps: write, known_read_mbps: read, known_write_mbps: write,
+      read_complete: true, write_complete: true };
+  }
+
   function storageHealth(t) {
     const s = state(t);
     const alarms = demoAlarmState();
@@ -326,7 +339,7 @@
       const v = burst.map(b => b.ping[addr].ms), loss = s.ping[addr].loss;
       ping[addr] = { ...stats(v), loss };
     }
-    const mountOf = name => FILESYSTEMS.find(f => f.device === name).mnt;
+    const io = burst.map(deviceDiskIO);
     return {
       timestamp: iso(t),
       duration_sec: SAMPLE_DURATION,
@@ -337,12 +350,15 @@
       swap: { used_gb: r2(s.swapUsed / GiB), total_gb: r2(SWAP_TOTAL / GiB), percent: r1(s.swapUsed / SWAP_TOTAL * 100) },
       network: { in_mbps: stats(burst.map(b => b.netIn)), out_mbps: stats(burst.map(b => b.netOut)) },
       disk_io: {
-        read_mbps: stats(burst.map(b => Object.values(b.disk).reduce((a, d) => a + d[0], 0))),
-        write_mbps: stats(burst.map(b => Object.values(b.disk).reduce((a, d) => a + d[1], 0))),
-        drives: Object.keys(s.disk).sort().map(name => ({
-          name: mountOf(name),
-          read_mbps: stats(burst.map(b => b.disk[name][0])),
-          write_mbps: stats(burst.map(b => b.disk[name][1])),
+        accounting_basis: 'whole_devices_v1', samples: burst.length, topology_changed: false, issues: [],
+        read_complete: true, write_complete: true, read_samples: burst.length, write_samples: burst.length,
+        read_mbps: stats(io.map(b => b.read_mbps)), write_mbps: stats(io.map(b => b.write_mbps)),
+        known_read_mbps: stats(io.map(b => b.read_mbps)), known_write_mbps: stats(io.map(b => b.write_mbps)),
+        drives: io[0].drives.map(d => ({
+          id: d.id, identity_scope: d.identity_scope, name: d.name, device: d.device,
+          read_mbps: stats(io.map(b => b.drives.find(x => x.id === d.id).read_mbps)),
+          write_mbps: stats(io.map(b => b.drives.find(x => x.id === d.id).write_mbps)),
+          read_samples: burst.length, write_samples: burst.length,
         })),
       },
       rate_caps: { network_mbps: 1250, disk_io_mbps: 15000 },
@@ -562,7 +578,7 @@
   };
 
   const ENDPOINTS = [
-    '/4/cpu', '/4/percpu', '/4/mem', '/4/memswap', '/4/gpu', '/4/network', '/4/diskio', '/4/sensors',
+    '/disk-io', '/4/cpu', '/4/percpu', '/4/mem', '/4/memswap', '/4/gpu', '/4/network', '/4/diskio', '/4/sensors',
     '/4/load', '/4/uptime', '/4/system', '/4/fs',
     '/cpu-info', '/gpu-info', '/ip-info', '/ping', '/gpu-processes', '/disk-processes', '/network-processes',
     '/processlist', '/history', '/history/settings', '/history/record', '/history/field/temps',
@@ -588,6 +604,7 @@
       ].map(r => ({ ...r, key: 'interface_name' }));
     },
     '/4/diskio': (q, t) => diskioRows(state(t)),
+    '/disk-io': (q, t) => ({ ...deviceDiskIO(state(t)), observed_at: t }),
     '/4/sensors': (q, t) => {
       const s = state(t);
       return [

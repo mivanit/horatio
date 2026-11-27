@@ -70,6 +70,79 @@ function liveContext(ids) {
   return context;
 }
 
+function testDeviceDiskActivity() {
+  const context = liveContext(['disk-read-value', 'disk-write-value', 'disk-accounting-note']);
+  context.charts = { disk: makeChart(), diskDrives: makeChart() };
+  context.updateDiskDrivesLegend = () => {};
+  const drive = (id, device, name, read, write) => ({ id, device, name, read_mbps: read, write_mbps: write });
+  const first = drive('wwid:A', 'sda', 'System', 1, 2);
+  const second = drive('wwid:B', 'sdb', 'System', 3, 2);
+  const snapshot = (drives, extra = {}) => ({ accounting_basis: 'whole_devices_v1', status: 'ok', issues: [],
+    read_complete: true, write_complete: true, read_mbps: 4, write_mbps: 4, drives, ...extra });
+  const tick = (drives, extra) => context.renderDiskActivity(snapshot(drives, extra));
+  tick([first, second]);
+  assert.equal(context.elements.get('disk-read-value').textContent, '4.00');
+  assert.equal(context.elements.get('disk-write-value').textContent, '4.00', 'physical mirror writes count both members');
+  assert.deepEqual(plain(evaluate(context, 'diskDriveNames')), ['System (sda)', 'System (sdb)']);
+  const old = evaluate(context, 'history.diskDriveReads[0]');
+  tick([{ ...first, name: 'Renamed' }, second]);
+  assert.equal(evaluate(context, 'history.diskDriveReads[0]'), old, 'renaming preserves identity/history');
+  tick([first, { ...second, read_mbps: null }], { status: 'partial', read_complete: false, read_mbps: null });
+  assert.equal(context.elements.get('disk-read-value').textContent, '--');
+  assert.equal(evaluate(context, 'history.diskRead.at(-1)'), null);
+  assert.equal(evaluate(context, 'history.diskDriveReads[0].at(-1)'), 1);
+  assert.equal(evaluate(context, 'history.diskDriveReads[1].at(-1)'), null);
+  assert(context.elements.get('disk-accounting-note').textContent.startsWith('Partial'));
+  context.renderDiskActivity(null);
+  assert.equal(context.statuses.disk, false);
+  assert.equal(evaluate(context, 'history.diskWrite.at(-1)'), null);
+  assert.equal(evaluate(context, 'history.diskDriveWrites[0].at(-1)'), null);
+  tick([first], { read_mbps: 1, write_mbps: 2 });
+  assert.equal(evaluate(context, 'history.diskDriveReads[0]'), old, 'another device disappearing preserves surviving history');
+  assert.deepEqual(plain(evaluate(context, 'history.diskRead.slice(-2)')), [null, 1], 'total changes leave a gap');
+  tick([{ ...first, id: 'wwid:replacement' }], { read_mbps: 1, write_mbps: 2 });
+  assert.notEqual(evaluate(context, 'history.diskDriveReads[0]'), old, 'same device name does not join replacement hardware');
+  tick([{ ...first, read_mbps: 0, write_mbps: 0 }], { read_mbps: 0, write_mbps: 0 });
+  assert.equal(context.elements.get('disk-read-value').textContent, '0.00', 'measured idle is zero');
+}
+
+function testDiskAccountingHistory() {
+  const context = liveContext([]);
+  Object.assign(context, {
+    HISTORY_METRICS: { disk: { dual: true, unit: ' MB/s', colors: ['#123456', '#654321'] },
+      'disk-drives': { perDevice: true, unit: ' MB/s' } },
+    CHART_TICK: {}, CHART_GRID: {}, CHART_FONT_SIZE: 16, HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
+    axisNumber: v => v,
+    Chart: class { constructor(canvas, chart) { Object.assign(this, chart); } },
+  });
+  evaluate(context, between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+  const stats = avg => ({ avg, min: avg, max: avg });
+  const record = (minute, io) => ({ timestamp: `2026-11-27T12:0${minute}:00Z`, disk_io: io });
+  const device = (id, name) => ({ id, device: 'sda', name, read_mbps: stats(4), write_mbps: stats(5) });
+  const old = { read_mbps: stats(1), write_mbps: stats(2), drives: [{ name: '/', read_mbps: stats(1), write_mbps: stats(2) }] };
+  const current = { accounting_basis: 'whole_devices_v1', read_mbps: stats(4), write_mbps: stats(5),
+    samples: 3, read_samples: 2, write_samples: 3, drives: [device('wwid:A', '/')] };
+  const records = [record(0, old), record(1, current), record(2, { ...current, drives: [device('wwid:A', 'Renamed')] }),
+    record(3, { ...current, drives: [device('wwid:B', 'Renamed')] })];
+  const totals = context.createHistoryChart('canvas', 'disk', records);
+  const segment = (a, b) => ({ p0DataIndex: a, p1DataIndex: b,
+    p0: { parsed: { x: Date.parse(records[a].timestamp) } }, p1: { parsed: { x: Date.parse(records[b].timestamp) } } });
+  const color = totals.data.datasets[0].segment.borderColor;
+  assert.equal(color(segment(0, 1)), 'transparent', 'legacy/device totals never join');
+  assert.equal(color(segment(1, 2)), undefined, 'label edits do not split totals');
+  assert.equal(color(segment(2, 3)), 'transparent', 'replacement disks start a new total');
+  assert(context.historyPointAlone([1, 2, 3], [0, 1, 2], 1, Infinity, ['a', 'b', 'c']),
+    'isolated totals keep a marker even when nearby records use different accounting');
+  const footer = totals.options.plugins.tooltip.callbacks.footer;
+  assert.equal(footer([{ dataIndex: 0 }]), 'Legacy disk accounting (mount-selected or fallback)');
+  assert(footer([{ dataIndex: 1 }]).includes('read 2/3, write 3/3'));
+  const perDrive = context.createHistoryChart('canvas', 'disk-drives', records);
+  const reads = perDrive.data.datasets.filter(d => d.label.endsWith(' Read'));
+  assert.equal(reads.length, 3, 'legacy, original device, replacement are distinct');
+  assert(reads[0].label.includes('legacy'));
+  assert.deepEqual(plain(reads.map(d => d.data)), [[1, null, null, null], [null, 4, 4, null], [null, null, null, 4]]);
+}
+
 async function testFetchBodyTimeout() {
   let stalledResponses = 0;
   const server = http.createServer((request, response) => {
@@ -2433,7 +2506,7 @@ function testFansHeader() {
 }
 
 (async () => {
-  for (const test of [testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

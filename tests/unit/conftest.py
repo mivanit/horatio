@@ -15,7 +15,7 @@ import pytest
 def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     name: str
     # hwmon first: server imports it, and must get the copy, not the checkout's.
-    for name in ("hwmon", "hostcheck", "zfs", "server", "tui"):
+    for name in ("hwmon", "hostcheck", "storage", "zfs", "server", "tui"):
         spec: importlib.machinery.ModuleSpec | None = (
             importlib.util.spec_from_file_location(
                 name, app_dir / "python" / f"{name}.py"
@@ -34,4 +34,12 @@ def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         sys.modules["server"],
         "get_zfs",
         lambda: (hostcheck.Findings(), {"status": "absent", "pools": []}),
+    )
+
+    # Unit tests must never discover the developer host's block devices.
+    storage: ModuleType = sys.modules["storage"]
+    monkeypatch.setattr(
+        sys.modules["server"],
+        "_disk_inventory",
+        lambda: storage.Inventory({}, set(), []),
     )

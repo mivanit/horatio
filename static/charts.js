@@ -24,6 +24,8 @@ const history = {
 let gpuCount = 0;  // Track number of GPUs
 let diskDriveCount = 0;  // Track number of disk drives
 let diskDriveNames = [];  // Track drive names
+let diskDriveIds = [];    // Identity survives label changes
+let diskAccountingKey = null;
 
 // Endpoints can miss polls independently. Keep each series' sample times with
 // its values, so changing the polling interval cannot redate retained samples.

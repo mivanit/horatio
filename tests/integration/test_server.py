@@ -26,6 +26,11 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
     "/api/4/network": lambda d: (
         isinstance(d, list) and all("interface_name" in e for e in d)
     ),
+    "/api/disk-io": lambda d: (
+        isinstance(d, dict)
+        and d.get("accounting_basis") == "whole_devices_v1"
+        and isinstance(d.get("drives"), list)
+    ),
     "/api/4/diskio": lambda d: isinstance(d, list) and all("disk_name" in e for e in d),
     "/api/4/fs": lambda d: (
         isinstance(d, list)
@@ -126,6 +131,7 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
 pytestmark: pytest.MarkDecorator = pytest.mark.integration
 
 REQUIRED_ENDPOINTS: list[str] = [
+    "/api/disk-io",
     "/",
     "/config.json",
     "/static/app.js",
@@ -159,6 +165,7 @@ REQUIRED_ENDPOINTS: list[str] = [
     "/api/network-processes",
 ]
 CUSTOM_ENDPOINTS: list[str] = [
+    "/api/disk-io",
     "/api/history",
     "/api/history/field/temps",
     "/api/history/field/processes",
@@ -530,7 +537,9 @@ def test_record_fields_and_rate_caps(
                 assert (
                     isinstance(stats, dict) and {"avg", "min", "max"} <= stats.keys()
                 ), f"disk_io.drives[{name}].{key} has avg/min/max"
-        assert len(drives_io) > 0, "history has per-drive disk_io"
+        assert dio["accounting_basis"] == "whole_devices_v1"
+        assert isinstance(dio["issues"], list)
+        assert all("id" in d and "device" in d for d in drives_io)
 
         # Served rates obey the configured caps (the box's config.json may
         # set its own; defaults otherwise).
@@ -602,77 +611,23 @@ def test_record_fields_and_rate_caps(
 def test_live_history_consistency(
     live_server: str, record_data: dict[str, Any]
 ) -> None:
-    base: str = live_server
-    drives_io: list[dict[str, Any]] = (
-        record_data["record"].get("disk_io", {}).get("drives", [])
+    """The public snapshot and recorder use the same accounting/identity layer.
+
+    Values are collected at different times, so compare topology and contracts,
+    not rates or their order of magnitude on a busy CI worker.
+    """
+    response = httpx.get(f"{live_server}/api/disk-io", timeout=10)
+    assert response.status_code == 200
+    live = response.json()
+    recorded = record_data["record"]["disk_io"]
+    assert (
+        live["accounting_basis"] == recorded["accounting_basis"] == "whole_devices_v1"
     )
-    name: str
-    # ── Consistency: live fs vs history drives ───────────────────
-
-    fs_resp: httpx.Response = httpx.get(f"{base}/api/4/fs", timeout=10)
-    diskio_resp: httpx.Response = httpx.get(f"{base}/api/4/diskio", timeout=10)
-    fs_data: list[dict[str, Any]] = fs_resp.json() if fs_resp.status_code == 200 else []
-    diskio_data: list[dict[str, Any]] = (
-        diskio_resp.json() if diskio_resp.status_code == 200 else []
-    )
-
-    # Build the same mapping the dashboard uses
-    device_to_mount: dict[str, str] = {}
-    fs: dict[str, Any]
-    for fs in fs_data:
-        dev: str = fs.get("device_name", "")
-        mnt: str = fs.get("mnt_point", "")
-        if dev and mnt and dev.startswith("/dev/"):
-            device_to_mount[dev[5:]] = mnt
-
-    diskio_names: set[str] = {d["disk_name"] for d in diskio_data if d.get("disk_name")}
-
-    # Drives that are both in fs and diskio should appear in history
-    expected_mounts: set[str] = {
-        device_to_mount[name] for name in device_to_mount if name in diskio_names
-    }
-    history_drive_names: set[str | None] = {d.get("name") for d in drives_io}
-
-    if expected_mounts:
-        assert expected_mounts == history_drive_names, (
-            f"history drives match live fs ∩ diskio: expected={sorted(expected_mounts)}  got={sorted(history_drive_names)}"
-        )
-    else:
-        pytest.skip("No drives in both filesystem and disk I/O data to compare")
-
-    # ── Consistency: live values vs history values ───────────────
-    # For each drive in both live and history, the history avg should be
-    # close to what we'd compute from live bytes / 1e6 (same conversion).
-    # We can't compare exact values (different time windows), but we can
-    # verify the order of magnitude is the same (not off by 1024/1000).
-    drive_hist: dict[str, Any]
-    for drive_hist in drives_io:
-        name = drive_hist.get("name", "?")
-        # Find the diskio device for this mount
-        dev_name: str | None = None
-        dname: str
-        for dname, mnt in device_to_mount.items():
-            if mnt == name:
-                dev_name = dname
-                break
-        if dev_name is None:
-            continue
-
-        live_disk: dict[str, Any] | None = next(
-            (d for d in diskio_data if d.get("disk_name") == dev_name), None
-        )
-        if live_disk is None:
-            continue
-
-        live_read: float = (live_disk.get("read_bytes_rate_per_sec") or 0) / 1e6
-        hist_read_avg: float = drive_hist.get("read_mbps", {}).get("avg", 0)
-        live_write: float = (live_disk.get("write_bytes_rate_per_sec") or 0) / 1e6
-        hist_write_avg: float = drive_hist.get("write_mbps", {}).get("avg", 0)
-
-        # Both should be non-negative
-        assert live_read >= 0 and hist_read_avg >= 0, (
-            f"drive {name} read values non-negative: live={live_read:.4f}  hist_avg={hist_read_avg:.4f}"
-        )
-        assert live_write >= 0 and hist_write_avg >= 0, (
-            f"drive {name} write values non-negative: live={live_write:.4f}  hist_avg={hist_write_avg:.4f}"
-        )
+    assert {d["id"] for d in live["drives"]} == {d["id"] for d in recorded["drives"]}
+    for direction in ("read", "write"):
+        key = f"{direction}_mbps"
+        if live[f"{direction}_complete"]:
+            assert live[key] == sum(d[key] for d in live["drives"])
+        else:
+            assert live[key] is None
+        assert recorded[key]["avg"] is None or recorded[key]["avg"] >= 0
