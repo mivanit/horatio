@@ -96,11 +96,6 @@ LOGS_DIR: Final[Path] = ROOT_DIR / "logs"
 HISTORY_FILE: Final[Path] = LOGS_DIR / "history.jsonl"
 # Start small, then grow the read window to cover the requested time range.
 HISTORY_INITIAL_TAIL_READ: Final[int] = 1024 * 1024
-# Hard cap on how much of the tail we'll read for one request, so a huge history
-# file (no rotation) can never make a read unbounded. A range that reaches this
-# cap before covering its cutoff returns truncated=True (see _read_history).
-# The covered duration depends on record size and recording cadence.
-HISTORY_MAX_TAIL_READ: Final[int] = 64 * 1024 * 1024
 # Record fields /api/history leaves out because they dwarf the rest (a 72-core
 # box writes ~70 temps per record; the process rows are several KB): a card
 # that draws one asks for it alone via /api/history/field/<name>.
@@ -232,6 +227,11 @@ if not isinstance(_history_cfg, dict):
         "config.json: 'history' is not an object; using defaults"
     )
     _history_cfg = {}
+# Per-request read budget; reaching it reports truncation, never deletes data.
+# The same key uses a smaller default on Lua routers. Changes require a restart.
+HISTORY_MAX_TAIL_READ: Final[int] = int(
+    float(_history_cfg.get("max_read_mb", 64)) * 1024 * 1024
+)
 DEFAULT_HISTORY_RECORD_INTERVAL: Final[int] = _cfg_int(
     _history_cfg, "record_interval", 600, 10, 86400
 )
@@ -1357,6 +1357,11 @@ def _sum_known(values: list[float | None]) -> float | None:
     return sum(known) if known else None
 
 
+def _gb(value: object) -> float | None:
+    value = _num(value)
+    return round(value / (1024**3), 2) if value is not None else None
+
+
 def compute_stats(samples: Sequence[object]) -> dict[str, float | None]:
     """min/avg/max over the finite samples, or all-None when there are none.
 
@@ -1963,11 +1968,6 @@ async def collect_history_sample(
         },
     }
 
-    def _gb(value: object) -> float | None:
-        """bytes -> GB, preserving None (unavailable) rather than dividing None."""
-        value = _num(value)
-        return round(value / (1024**3), 2) if value is not None else None
-
     # CPU (with min/avg/max)
     if cpu_samples:
         record["cpu"] = compute_stats(cpu_samples)
@@ -2036,25 +2036,6 @@ async def collect_history_sample(
                     for c in capped
                 ),
             )
-
-    # Drive usage (filesystem, point-in-time)
-    if fs_data:
-        drives: list[dict[str, Any]] = []
-        for fs in fs_data:
-            mnt_point = fs.get("mnt_point", "")
-            if mnt_point:
-                drives.append(
-                    {
-                        "mount": mnt_point,
-                        "used_gb": _gb(fs.get("used")),
-                        "total_gb": _gb(fs.get("size")),
-                        "percent": _round(fs.get("percent"), 1),
-                        "inodes_percent": _round(fs.get("inodes_percent"), 1),
-                        "inodes_used": fs.get("inodes_used"),
-                    }
-                )
-        if drives:
-            record["drives"] = drives
 
     record["filesystems"] = fs_data
 
@@ -3030,6 +3011,25 @@ def _clamp_hours(hours: float) -> float:
     return max(0.1, min(hours, HISTORY_MAX_HOURS))
 
 
+def _history_view(record: dict[str, Any]) -> dict[str, Any]:
+    """Compatibility views of one record, without changing cached/stored evidence."""
+    if "drives" in record:
+        return record
+    drives = [
+        {
+            "mount": fs["mnt_point"],
+            "used_gb": _gb(fs.get("used")),
+            "total_gb": _gb(fs.get("size")),
+            "percent": _round(fs.get("percent"), 1),
+            "inodes_percent": _round(fs.get("inodes_percent"), 1),
+            "inodes_used": fs.get("inodes_used"),
+        }
+        for fs in record.get("filesystems") or []
+        if isinstance(fs, dict) and fs.get("mnt_point")
+    ]
+    return {**record, "drives": drives} if drives else record
+
+
 @APP.get("/api/history")
 async def get_history(hours: float = 24, since: str | None = None) -> Response:
     """Return historical data for the specified time range.
@@ -3093,7 +3093,7 @@ async def get_history(hours: float = 24, since: str | None = None) -> Response:
                             else {}
                         ),
                     }
-                    for rec in records
+                    for rec in map(_history_view, records)
                 ],
                 "count": len(records),
                 "skipped_lines": skipped,
@@ -3291,7 +3291,7 @@ async def trigger_history_record() -> Response:
         # Echo without `ip` (see get_history). Build a new dict rather than popping:
         # `record` is the object that was just written and must stay intact.
         echoed: dict[str, Any] = {
-            key: value for key, value in record.items() if key != "ip"
+            key: value for key, value in _history_view(record).items() if key != "ip"
         }
         return Response(
             content=json.dumps({"status": "ok", "record": echoed}),
@@ -7381,7 +7381,7 @@ def _render_latest(
             "maxt",
         )
 
-    drives: list[dict[str, Any]] = record.get("drives") or []
+    drives: list[dict[str, Any]] = _history_view(record).get("drives") or []
     if drives:
         add(sec("Drives"))
     d: Any

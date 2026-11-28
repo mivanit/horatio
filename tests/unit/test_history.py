@@ -685,6 +685,111 @@ def test_history_max_hours_clamps_every_history_read() -> None:
     assert asked == [48.0, 48.0], f"history reads use the clamped window: {asked}"
 
 
+def test_history_read_budget_comes_from_config(app_dir: Path) -> None:
+    """Restart with two budgets: response coverage changes, stored bytes do not."""
+    config = app_dir / "config.json"
+    settings = json.loads(config.read_text())
+    logs = app_dir / "logs"
+    logs.mkdir()
+    now = datetime.now(timezone.utc).isoformat()
+    history = logs / "history.jsonl"
+    contents = (json.dumps({"timestamp": now, "padding": "x" * 600_000}) + "\n") * 3
+    history.write_text(contents)
+    for limit, count, truncated in ((1, 1, True), (2, 3, False)):
+        settings["history"]["max_read_mb"] = limit
+        config.write_text(json.dumps(settings))
+        code = """
+import json, server
+direct = server._read_history(24)
+cached = server._read_history_cached(24)
+assert not isinstance(direct, str) and not isinstance(cached, str)
+assert direct[:3] == cached[:3]
+print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(direct[0]), direct[2]]))
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=app_dir,
+            env={**os.environ, "PYTHONPATH": str(app_dir / "python")},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        assert json.loads(result.stdout) == [limit * 1024 * 1024, count, truncated]
+        assert history.read_text() == contents
+
+
+def test_history_compatibility_views_preserve_stored_observations() -> None:
+    import copy
+
+    import server
+
+    now = datetime.now(timezone.utc)
+    record = {
+        "timestamp": now.isoformat(),
+        "ip": {"fixture": "private"},
+        "filesystems": [
+            {
+                "mnt_point": "/",
+                "used": 1024**3,
+                "size": 2 * 1024**3,
+                "percent": 50,
+                "inodes_percent": 12.345,
+                "inodes_used": 5,
+            },
+            {"mnt_point": "", "used": 123},
+        ],
+    }
+    expected = [
+        {
+            "mount": "/",
+            "used_gb": 1.0,
+            "total_gb": 2.0,
+            "percent": 50,
+            "inodes_percent": 12.3,
+            "inodes_used": 5,
+        }
+    ]
+    original = copy.deepcopy(record)
+    legacy = {**record, "drives": expected}
+    assert server._render_latest(record, False, now) == server._render_latest(
+        legacy, False, now
+    )
+    for existing in (None, [], [{"mount": "/older", "used_gb": 99}]):
+        old = {**record, "drives": existing}
+        assert server._history_view(old) == old
+    assert "drives" not in server._history_view({"filesystems": []})
+
+    async def result(*args: Any, **kwargs: Any) -> Any:
+        return [record, legacy], 0, False, now.timestamp() - 86400
+
+    async def collect(*args: Any, **kwargs: Any) -> Any:
+        return record
+
+    async def run() -> None:
+        with patch.object(server, "_history_result", result):
+            data = json.loads(bytes((await server.get_history()).body))
+            assert all(row["drives"] == expected for row in data["records"])
+            assert all("ip" not in row for row in data["records"])
+        server.APP.state.glances_url = "http://fixture.invalid"
+        server.APP.state.manual_record_min_interval = 0
+        server.LOGS_DIR.mkdir(exist_ok=True)
+        prefix = json.dumps(legacy).encode() + b"\n"
+        server.HISTORY_FILE.write_bytes(prefix)
+        with patch.object(server, "collect_history_sample", collect):
+            response = await server.trigger_history_record()
+        assert response.status_code == 200
+        echo = json.loads(bytes(response.body))["record"]
+        assert echo["drives"] == expected and "ip" not in echo
+        stored = server.HISTORY_FILE.read_bytes()
+        assert stored.startswith(prefix)
+        assert json.loads(stored[len(prefix) :]) == record
+        assert "drives" not in json.loads(stored[len(prefix) :])
+
+    asyncio.run(run())
+    assert record == original, "read views never alter shared cached or stored values"
+
+
 def test_history_window_cache_unit() -> None:
     """One parse of the history file answers every reader until the file changes:
     full reads, since= top-ups and side fields, without changing the shared

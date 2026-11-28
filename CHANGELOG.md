@@ -5,6 +5,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Make the history read budget configurable with `history.max_read_mb`, retaining
+  defaults of 64 MiB on Python and 4 MiB on Lua. This never limits retention.
+- Store filesystem history once; derive the legacy drive-usage view for API and
+  terminal clients. Keep old records and raw exports unchanged.
+- Use normalized GPU descriptors without overriding their limits from another
+  snapshot; retain legacy-server fallback and user display overrides.
+
 - Keep the rest of a history record when reading hardware sensors or shaping
   filesystems fails for any reason, not only an I/O error; the failure is counted
   against that source.

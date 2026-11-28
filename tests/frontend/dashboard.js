@@ -934,6 +934,29 @@ function testHardwareMemoryRows() {
   assert(server.includes('<details data-hardware-details open>'), 'refresh keeps diagnostics expanded');
 }
 
+function testGpuDescriptorPrecedence() {
+  const context = liveContext([]);
+  const collector = { gpus: [{ index: 0, mem_c: 70, limits: { max_op: 60, slowdown: 65 } }] };
+  const descriptor = { id: 'gpu:one', source: 'nvidia', metric: 'temps', kind: 'gpu_core',
+    gpu_index: 0, label: 'GPU 0', unit: 'C', value: 50, warning: 80, critical: 90 };
+  for (const source of ['nvidia', 'glances']) {
+    const gpu = { index: 0, gpu_id: 'nvidia0', temperature: 99, measurements: [descriptor] };
+    const read = () => context.liveSensorReadings([], source === 'glances' ? [gpu] : [], collector, null, source === 'nvidia' ? [gpu] : []);
+    const rows = read();
+    assert.equal(rows.length, 1, 'normalized readings are not supplemented from an older collector snapshot');
+    assert.equal(rows[0].value, 50);
+    assert.equal(rows[0].warning, 80, 'the browser does not reinterpret normalized limits');
+    context.dashboardConfig.temp_thresholds = { 'gpu:one': 75 };
+    assert.equal(context.temperatureReading(rows[0]).warning, 75, 'user display overrides still apply');
+    gpu.measurements = [];
+    assert.equal(read().length, 0, 'an explicitly empty normalized response is authoritative');
+  }
+  const legacy = context.liveSensorReadings([], [], collector, null, [{ index: 0, temperature: 50 }]);
+  assert.equal(legacy.find(row => row.kind === 'gpu_core').warning, 60, 'older servers retain the collector fallback');
+  assert.equal(legacy.find(row => row.kind === 'gpu_memory').value, 70);
+  assert.equal(descriptor.warning, 80, 'cached descriptors remain unchanged');
+}
+
 // hwmon power (/api/4/sensors rows of type 'power') joins the bar as a part; a
 // whole-machine reading is the total, and the BMC's wins over an hwmon meter. No
 // PSU in config means no dashed line and no PSU warning.
@@ -2807,7 +2830,7 @@ function testFansHeader() {
 
 (async () => {
   for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
-    testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
+    testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
     await test();

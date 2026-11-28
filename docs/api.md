@@ -403,9 +403,9 @@ for installation, configuration paths, and service behavior.
   where available. Readings without a reliable, unique identity remain visible
   live but have `key: false` and are omitted from history with a log diagnostic.
 - History reads accept `hours` and report `cutoff` and `now`; they do not filter by `since`.
-  They read at most the newest 4 MiB and report `truncated` when the range does not
-  fit. The only `/api/history/field/{name}` route is `temps`. Lua history does not
-  apply the Python rate caps.
+  They read at most `history.max_read_mb` (default 4 MiB) and report `truncated`
+  when the range does not fit. The only `/api/history/field/{name}` route is `temps`.
+  Lua history does not apply the Python rate caps.
 - `POST /api/history/record` and `GET /api/history/settings` are available.
   `POST /api/history/settings` returns 501: edit `www/config.json` and restart
   instead. `/api/history/raw` is absent.
@@ -416,9 +416,13 @@ for installation, configuration paths, and service behavior.
 
 ### Storage resource history
 
-New Python records add `physical_drives`, `filesystems`, and `zfs` alongside the
-compatibility `drives` and `disk_io` fields. Physical rows include identity, hardware
-size, collector health availability, self-test evidence, and device read/write stats.
+New Python records store `physical_drives`, `filesystems`, `zfs`, and `disk_io`.
+The legacy filesystem `drives` projection is derived from `filesystems` for normal
+history responses, manual-record responses, and text/TUI output, rather than stored
+twice. Existing stored `drives` values remain authoritative, including empty/null
+values. Raw exports preserve the stored shape; old records are never rewritten.
+Physical rows include identity, hardware size, collector health availability,
+self-test evidence, and device read/write stats.
 Filesystem rows have their own identity, space and independent rate values (null
 when unavailable/unsupported). ZFS pool rows carry GUID-based `id`, size, allocated,
 free, utilization and `capacity_severity`; snapshot policy results include dataset,

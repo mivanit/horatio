@@ -272,11 +272,13 @@ end
 -- 10. A storage limit does not bound read-time memory. Instrument the actual
 -- reads, with a small test cap, and check both covered and truncated windows.
 do
-    local h, _, path = fixture("read-cap")
+    local h, m, path, dir = fixture("read-cap")
+    check(h.max_read_bytes == 4 * 1048576, "router default read budget stays 4 MiB")
+    h.init({history = {max_read_mb = 2048 / 1048576}}, m, dir, dir)
     local parts = {}
     for i = 1, 100 do parts[#parts + 1] = line(1, 100) end
     write(path, table.concat(parts))
-    h.max_read_bytes = 2048
+    check(h.max_read_bytes == 2048, "history.max_read_mb sets the read budget")
     local open, largest = io.open, 0
     io.open = function(name, mode)
         local f, err = open(name, mode)

@@ -1384,10 +1384,13 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
     else (health.drives || []).forEach(d => add(legacyDriveTemperature(d), 'temps', 'smart', 'C'));
   }
   const knownGpus = new Set();
+  const normalizedGpus = new Set();
   for (const g of gpuInfo || []) {
     knownGpus.add(g.index);
-    if (Array.isArray(g.measurements)) g.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
-    else {
+    if (Array.isArray(g.measurements)) {
+      normalizedGpus.add(g.index);
+      g.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
+    } else {
       add({ label: `GPU ${g.index}`, value: g.temperature, gpu_index: g.index, kind: 'gpu_core', warning: 80, critical: 90 }, 'temps', 'nvidia', 'C');
       if (g.power_draw != null) add({ label: `GPU ${g.index}`, value: g.power_draw, role: 'reading' }, 'power', 'nvidia', 'W');
       if (g.fan_percent != null) add({ label: `GPU ${g.index} fan`, value: g.fan_percent }, 'fans', 'nvidia', '%');
@@ -1397,6 +1400,7 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
     const index = Number(String(g.gpu_id ?? i).replace(/^nvidia/, ''));
     if (knownGpus.has(index)) continue;
     if (Array.isArray(g.measurements)) {
+      normalizedGpus.add(index);
       g.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
       continue;
     }
@@ -1404,6 +1408,8 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
     add({ label: `GPU ${index}`, value: g.temperature, gpu_index: index, kind: 'gpu_core', warning, critical }, 'temps', 'glances', 'C');
   }
   for (const g of snapshot?.gpus || []) {
+    // Modern descriptors already include the server's interpretation of limits.
+    if (normalizedGpus.has(g.index)) continue;
     const core = rows.find(row => row.kind === 'gpu_core' && row.gpu_index === g.index);
     if (core) { core.warning = g.limits?.max_op ?? core.warning; core.critical = g.limits?.slowdown ?? core.critical; }
     if (!Array.isArray(snapshot.measurements) && g.mem_c != null && !rows.some(row => row.kind === 'gpu_memory' && row.gpu_index === g.index)) {

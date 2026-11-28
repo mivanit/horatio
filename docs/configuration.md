@@ -50,6 +50,7 @@ history responses.
 | `history.sample_duration`, `history.sample_count` | Python: average `sample_count` samples over `sample_duration` seconds per record. | 10 seconds, 5 samples |
 | `history.max_gap_seconds` | Leave a gap in charts when records are further apart than this; `0` joins everything. | 3600 |
 | `history.max_hours` | Python: largest history window any read serves, in hours. | 8760 |
+| `history.max_read_mb` | Maximum history tail read per request, in MiB. Restart after changing. | Python: 64; Lua: 4 |
 | `history.max_file_mb` | Lua: history file size that triggers archiving its older half. | 16 |
 | `history.processes_enabled`, `history.process_count` | Python: record processes, and how many top processes to select by CPU and by memory. | `false`, 10 |
 
@@ -67,7 +68,12 @@ causes Horatio to purge old history. See the [retention policy](operations.md#lo
 
 On Python, `history.max_hours` accepts 0.1–8760 hours and clamps larger requests to
 `/api/history`, `/api/history/field/<name>`, and `/text`. Lower it on a small box:
-a year-long window parses up to the 64 MB history tail into memory.
+a year-long window parses up to `history.max_read_mb` of the history tail into memory.
+Both backends accept a positive number of MiB, including fractions. A larger read
+budget can cover more records but requires more memory to parse them. The default
+is 64 MiB on Python and 4 MiB on Lua; neither guarantees a fixed duration, since
+record sizes and recording intervals vary. For example, `"max_read_mb": 32` inside
+the `history` object sets a 32 MiB budget after restarting Horatio.
 
 On Lua, once `logs/history.jsonl` exceeds `history.max_file_mb`, its older half is
 gzipped beside it and the live file retains its newest half. The default 16 MiB
@@ -75,7 +81,7 @@ holds some months of records. Rotation runs in a background process so a large
 file cannot time out a request. It needs free space for both the compressed
 archive and retained half, and never deletes history. Failures are logged to
 syslog and retried after the next record. History requests read at most the newest
-4 MiB and report `truncated` when the requested range does not fit.
+`history.max_read_mb` and report `truncated` when the requested range does not fit.
 
 For log locations and restoring combined histories, see
 [operations](operations.md#merging-history).
@@ -89,8 +95,8 @@ Rows always have `pid` and `name`; when known and non-zero, they also include
 `disk_read_kbps`, `disk_write_kbps`, `gpu_mem_mib` with `gpus`, and
 `gpu_util_percent`.
 
-At a count of 10 this roughly doubles a record's size, so the 64 MB history tail
-covers fewer days. Process data is retrieved separately through the
+Process rows increase record size, so the configured history read budget covers
+a shorter time window. Process data is retrieved separately through the
 [history field API](api.md).
 
 ### Runtime recording settings

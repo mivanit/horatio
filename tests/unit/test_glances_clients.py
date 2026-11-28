@@ -129,6 +129,17 @@ def healthy_reply(plugin: str) -> Any:
     }.get(plugin, [])
 
 
+def test_filesystem_history_is_stored_once(
+    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filesystems = [{"mnt_point": "/", "used": 1024**3, "size": 2 * 1024**3}]
+    monkeypatch.setattr(sampler, "_shape_fs", lambda *args: filesystems)
+    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    assert record["filesystems"] == filesystems
+    assert "drives" not in record
+    assert sampler._history_view(record)["drives"][0]["used_gb"] == 1.0
+
+
 @pytest.mark.parametrize(
     "rows", [[], [None], [{"device_name": None}], [{"mnt_point": []}]]
 )
