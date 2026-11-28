@@ -520,22 +520,42 @@ def test_pool_retirement_rechecks_expectations(
     assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
 
 
+@pytest.mark.parametrize("boundary", ["_save_alarm_memory", "_append_events"])
 def test_pool_retirement_reports_partial_failure_and_can_retry(
-    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
     import server
 
-    save = server._save_alarm_memory
+    operation = getattr(server, boundary)
 
     def failed(*args: Any) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(server, "_save_alarm_memory", failed)
+    monkeypatch.setattr(server, boundary, failed)
     response = asyncio.run(server.retire_alarm(request(pool_payload)))
     assert response.status_code == 503
     assert "expectation was removed" in json.loads(bytes(response.body))["error"]
     assert "tank" not in json.loads(server.ZFS_SEEN_FILE.read_text())
     assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
-    monkeypatch.setattr(server, "_save_alarm_memory", save)
+    monkeypatch.setattr(server, boundary, operation)
     assert asyncio.run(server.retire_alarm(request(pool_payload))).status_code == 200
     assert "pool_action" not in server._alarm_io_errors
+
+
+def test_failed_pool_expectation_save_does_not_close_alarm(
+    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+    import zfs
+
+    def failed(*args: Any, **kwargs: Any) -> None:
+        raise OSError("Cannot save remembered pools")
+
+    seen = server.ZFS_SEEN_FILE.read_bytes()
+    events = server.EVENTS_FILE.read_bytes()
+    monkeypatch.setattr(zfs, "_write_seen", failed)
+    response = asyncio.run(server.retire_alarm(request(pool_payload)))
+    assert response.status_code == 503
+    assert server.ZFS_SEEN_FILE.read_bytes() == seen
+    assert server.EVENTS_FILE.read_bytes() == events
+    assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]

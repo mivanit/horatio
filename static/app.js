@@ -576,14 +576,8 @@ function renderMail(data) {
   updateCacheDisplay('mail', 'mail');
 }
 
-// Hardware card (alarms, since when, and what changed lately). `data` is the HTTP 200 body of /api/storage-health: the
-// collector's state.json (collector/health-collect.sh)
-// merged with `status` (ok / stale / missing / error), `detail` and `age_sec`.
-// The alarm rules live in the collector only; this prints its `alarms` /
-// `info` lists and one compact line per raw section. Any section may be absent.
-// The 60 s sensors snapshot's `alarms` (fans, BMC thresholds, GPU thermals;
-// collector/health-sensors.sh) are printed and counted with them, read from the
-// sensors cache that fetchSlowData fills just before this runs.
+// Older servers lack the normalized /api/alarms presentation. Keep their
+// snapshot adaptation here; current servers own alarm grouping and source state.
 function legacyHardwareAlarms(data) {
   data ??= {};
   const stateKnown = data.status === 'ok' || data.status === 'stale';
@@ -1189,10 +1183,11 @@ function alarmHistoryHTML(entry, width) {
   if (unknown.length) notice.push(`Checks unavailable or stale: ${unknown.map(([source]) => source).join(', ')}.`);
   // Unkeyed findings are real concerns, but cannot be linked across snapshots
   // or acted on. Show them without inventing a timeline identity.
-  const untracked = (Array.isArray(current?.active) ? current.active : [])
-    .filter(row => typeof row?.source === 'string' && row.source !== 'services' &&
-      typeof row.key !== 'string' && typeof row.text === 'string')
-    .map(row => `<div class="alarm-current-row alarm-current-active"><span>Active</span> ${escapeHtml(row.text)}</div>`).join('');
+  const untracked = [['active', 'Active'], ['last_known', 'Last known; not rechecked']].map(([field, label]) =>
+    (Array.isArray(current?.[field]) ? current[field] : [])
+      .filter(row => typeof row?.source === 'string' && row.source !== 'services' &&
+        typeof row.key !== 'string' && typeof row.text === 'string')
+      .map(row => `<div class="alarm-current-row alarm-current-${field}"><span>${label}</span> ${escapeHtml(row.text)}</div>`).join('')).join('');
   const currentRows = groups.map((group, i) => group.current && group.current.kind !== 'reviewed' ?
     `<button class="alarm-current-row alarm-current-${group.current.kind}" data-alarm-lane="${i}" aria-pressed="${group.id === entry.alarmSelection}"><span>${escapeHtml(group.current.status)}</span> ${escapeHtml(group.text)}${Number.isFinite(group.current.since) && group.current.since < from ? ' <small>First observed before this range</small>' : ''}</button>` : '').join('') + untracked;
   const reviewed = groups.map((group, i) => group.current?.kind === 'reviewed' ?
@@ -2135,16 +2130,16 @@ function applySystemInfo(systemInfo, uptime) {
 }
 function applyIpInfo(ipInfo) {
   guard('ip-info', () => {
-  if (ipInfo.ok) {
-    if (!ipInfo.cached) {
-      updateCache('ipInfo', ipInfo.data);
+    if (ipInfo.ok) {
+      if (!ipInfo.cached) {
+        updateCache('ipInfo', ipInfo.data);
+      }
+      renderIpInfo(ipInfo.data);
+    } else {
+      const ipContent = document.getElementById('ip-info-content');
+      ipContent.innerHTML = '<div class="info-item text-error">Error loading IP info</div>';
+      updateCardNoData('ip-info', false);
     }
-    renderIpInfo(ipInfo.data);
-  } else {
-    const ipContent = document.getElementById('ip-info-content');
-    ipContent.innerHTML = '<div class="info-item text-error">Error loading IP info</div>';
-    updateCardNoData('ip-info', false);
-  }
   });
 }
 function applyDrives(fs) {

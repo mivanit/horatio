@@ -2329,6 +2329,7 @@ async function testAlarmHistory() {
       { source: 'dashboard', key: 'fan/longstanding', text: 'Longstanding fan fault', since: 500 }],
     held: [{ source: 'dashboard', key: 'fan/removed', text: 'Removed fan', since: 600, unchecked_since: 800 }],
     reviewed: [{ source: 'state', key: 'sel/memory', text: 'Reviewed SEL', since: 700, reviewed: { note: 'Replaced DIMM' } }],
+    last_known: [{ source: 'sensors', key: null, text: 'Legacy <fan> stopped', last_observed: 800 }],
     review: { supported: true, password_configured: true }, retirement: { supported: true, password_configured: true },
   } };
   let html = context.alarmHistoryHTML(entry, 800);
@@ -2338,6 +2339,7 @@ async function testAlarmHistory() {
   assert(html.includes('Longstanding fan fault') && html.includes('Removed fan'));
   assert(html.includes('History is incomplete') && html.includes('2 unreadable'));
   assert(html.includes('Checks unavailable or stale: sensors'));
+  assert(html.includes('Last known; not rechecked') && html.includes('Legacy &lt;fan> stopped'), 'unkeyed last-known evidence remains visible without inventing an identity');
   assert(html.includes('Monitoring events (1)'));
   assert.equal(context.alarmEventLabel({ event: 'changed', reason: 'new_evidence' }), 'New evidence');
   assert.equal(context.alarmEventLabel({ event: 'reopened', reason: 'evidence_unavailable' }), 'Evidence unavailable; review no longer applies');
