@@ -83,6 +83,10 @@ update_checkout() {
         || die "git fetch failed (no network, or no origin remote)."
     old="$("${git[@]}" describe --tags --always)"
     ref="$UPDATE_REF"
+    if [ -n "$ref" ] && ! "${git[@]}" show-ref --verify --quiet "refs/tags/$ref" \
+        && "${git[@]}" show-ref --verify --quiet "refs/remotes/origin/$ref"; then
+        ref="refs/remotes/origin/$ref"
+    fi
     [ -n "$ref" ] || ref="$("${git[@]}" tag -l 'v*' --sort=-v:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" \
         || die "no releases yet; follow main with: git pull && ./install.sh"
     # Unnamed, only ever forward: a checkout ahead of the newest release stays put.

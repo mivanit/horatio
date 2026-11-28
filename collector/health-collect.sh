@@ -22,7 +22,8 @@
 # and `systemctl --failed` (the catch-all for anything that is not a drive, a
 # DIMM or the backup: a service that died gets one alarm line instead of silence).
 #
-# No state is kept between runs: a snapshot says what is wrong NOW. Each alarm
+# The previous snapshot preserves backup trigger/grace evidence across reboots.
+# Other checks report current evidence. Each alarm
 # carries a stable key (`alarm_items`) and the snapshot says what it really
 # checked (`checked`), so that the dashboard server, which does the remembering,
 # can tell since when an alarm has been there and when it went (its
@@ -51,6 +52,20 @@ mkdir --parents --mode 0755 "$(dirname "$OUT")"
 tmp=$(mktemp --directory) || exit 1     # no set -e here; an empty $tmp would redirect into /
 trap 'rm -rf "$tmp"' EXIT
 
+# Reserve time to publish partial results before systemd's overall deadline.
+date +%s > "$tmp/capture-start"
+capture_deadline=$((SECONDS + 1180))
+bounded_timeout() {
+    local requested="$1" remaining=$((capture_deadline - SECONDS)) limit
+    shift
+    if [ "$remaining" -le 2 ]; then
+        echo "capture budget exhausted; check skipped" >&2
+        return 124
+    fi
+    limit=$(awk -v requested="$requested" -v remaining="$((remaining - 2))" 'BEGIN {print requested < remaining ? requested : remaining}')
+    timeout --kill-after=2 "$limit" "$@"
+}
+
 # --- captures ----------------------------------------------------------------
 # `timeout` on everything that talks to the BMC or a drive: a wedged BMC or a
 # drive that stops answering must not hang the collector forever. The SEL gets
@@ -63,7 +78,7 @@ trap 'rm -rf "$tmp"' EXIT
 # at /dev/ipmi0 ...", and that is not a fault. `command -v` is a presence
 # test, its stdout is the path, not an error.
 if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
-    timeout 180 ipmitool sel list          > "$tmp/sel.txt"  2> "$tmp/sel.err"  || echo "exit $?" >> "$tmp/sel.err"
+    bounded_timeout 180 ipmitool sel list          > "$tmp/sel.txt"  2> "$tmp/sel.err"  || echo "exit $?" >> "$tmp/sel.err"
 else
     : > "$tmp/sel.txt"; : > "$tmp/sel.err"; : > "$tmp/no-bmc"
 fi
@@ -72,20 +87,20 @@ fi
 # What each drive holds (partitions, md members, LVM) for the dashboard's drive
 # card. The TREE output (no --list) repeats a multi-parent device such as md0
 # under each of its members; --list prints it only once.
-timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS,FSTYPE,LABEL > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
+bounded_timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS,FSTYPE,LABEL > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
 # --plain drops the bullet column, --no-legend the header/footer: one unit per line.
-timeout 60  systemctl --failed --plain --no-legend > "$tmp/failed.txt" 2> "$tmp/failed.err" || echo "exit $?" >> "$tmp/failed.err"
+bounded_timeout 60  systemctl --failed --plain --no-legend > "$tmp/failed.txt" 2> "$tmp/failed.err" || echo "exit $?" >> "$tmp/failed.err"
 # error-and-worse from every unit and the kernel in the last day.
-timeout 60  journalctl --priority err --since -24hours --quiet --no-pager --output short-iso-precise \
+bounded_timeout 60  journalctl --priority err --since -24hours --quiet --no-pager --output short-iso-precise \
                                              > "$tmp/journal-err.txt" 2> "$tmp/journal-err.err" || echo "exit $?" >> "$tmp/journal-err.err"
 # The previous boot: its last journal lines (a clean shutdown ends with journald's
 # own "Journal stopped"; a power cut or a hang ends mid-sentence) and its kernel.
 # Reads from the end / the start of that boot, so it costs nothing however long
 # the boot was. Not .err sidecars on purpose: a journal that holds only the
 # current boot makes journalctl fail, and that is a fact, not a collector fault.
-timeout 30 journalctl --boot -1 --lines 4 --quiet --no-pager --output short-iso \
+bounded_timeout 30 journalctl --boot -1 --lines 4 --quiet --no-pager --output short-iso \
                                              > "$tmp/prev-boot.txt" 2> /dev/null || : > "$tmp/prev-boot.txt"
-timeout 30 journalctl --boot -1 --dmesg --lines +1 --quiet --no-pager --output cat \
+bounded_timeout 30 journalctl --boot -1 --dmesg --lines +1 --quiet --no-pager --output cat \
                                              > "$tmp/prev-boot-kernel.txt" 2> /dev/null || : > "$tmp/prev-boot-kernel.txt"
 # Ask the TIMER, never `systemctl show system-backup.service`: a oneshot that is
 # not running is unloaded and `show` prints defaults for it. With
@@ -100,7 +115,7 @@ timeout 30 journalctl --boot -1 --dmesg --lines +1 --quiet --no-pager --output c
 # lands in the sidecar (and is the python stage's `load_config crashed` alarm).
 : > "$tmp/backup-timer.txt"; : > "$tmp/backup-timer.err"
 BACKUP_TIMER=$(python3 -c '
-import json, sys
+import json, math, sys
 try:
     config = json.load(open(sys.argv[1]))
 except FileNotFoundError:
@@ -110,19 +125,21 @@ print(config.get("backup_timer") or "")
     || echo "exit $?" >> "$tmp/backup-timer.err"
 echo "$BACKUP_TIMER" > "$tmp/backup-timer.name"
 if [ -n "$BACKUP_TIMER" ]; then
+    # `show` on a unit that does not exist also prints nothing, exit 0. A
+    # mistyped name must be an alarm at once, not "has not fired since boot".
+    load=$(bounded_timeout 60 systemctl show "$BACKUP_TIMER" --property LoadState --value 2>> "$tmp/backup-timer.err") \
+        || echo "exit $? (LoadState)" >> "$tmp/backup-timer.err"
+    case "$load" in
+        not-found) echo "no such timer: $BACKUP_TIMER" >> "$tmp/backup-timer.err" ;;
+        masked|error|bad-setting) echo "timer $BACKUP_TIMER: $load" >> "$tmp/backup-timer.err" ;;
+    esac
     # TZ=UTC: the date form is then always "... UTC", never a zone abbreviation
     # date(1) would have to guess at.
-    last=$(TZ=UTC timeout 60 systemctl show "$BACKUP_TIMER" --property LastTriggerUSec --value --timestamp=unix 2>> "$tmp/backup-timer.err") \
+    last=$(TZ=UTC bounded_timeout 60 systemctl show "$BACKUP_TIMER" --property LastTriggerUSec --value --timestamp=unix 2>> "$tmp/backup-timer.err") \
         || echo "exit $?" >> "$tmp/backup-timer.err"
     if [ -n "$last" ]; then
         last=$(date --date="$last" +%s 2>> "$tmp/backup-timer.err") \
             || { echo "exit $?" >> "$tmp/backup-timer.err"; last=; }
-    else
-        # `show` on a unit that does not exist also prints nothing, exit 0. A
-        # mistyped name must be an alarm at once, not "has not fired since boot".
-        load=$(timeout 60 systemctl show "$BACKUP_TIMER" --property LoadState --value 2>> "$tmp/backup-timer.err") \
-            || echo "exit $? (LoadState)" >> "$tmp/backup-timer.err"
-        [ "$load" != not-found ] || echo "no such timer: $BACKUP_TIMER" >> "$tmp/backup-timer.err"
     fi
     echo "$last" > "$tmp/backup-timer.txt"
 fi
@@ -147,13 +164,13 @@ fi
 # the run's worst case grows with the drive count (horatio-collect.service has the sum).
 # A missing key or a value that is not a positive number means the default.
 read -r SMART_TIMEOUT < <(python3 -c '
-import json, sys
+import json, math, sys
 try:
     config = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
     config = {}
 value = config.get("smart_timeout_s")
-ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 print(value if ok else 60)
 ' "${HEALTH_CONFIG:-/etc/horatio/config.json}")
 : "${SMART_TIMEOUT:=60}"
@@ -163,7 +180,7 @@ if command -v smartctl > /dev/null; then
         name=$(basename "$dev")
         # Whole disks only, however many there are (sdaa, nvme10n1): not sda1, nvme0n1p1.
         [[ $name =~ ^(sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || continue
-        timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
+        bounded_timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
         echo $? > "$tmp/smart_$name.rc"
     done
 else
@@ -280,7 +297,7 @@ def evidence_tokens(lines, complete):
 
 # schema: bumped when the meaning of alarm_items / checked changes. boot_id tells
 # a reader that counters which reset at boot (ECC, failed units) did so.
-state = {"schema": 1, "ts": int(time.time()),
+state = {"schema": 1, "ts": int(read("capture-start").strip() or time.time()),
          "boot_id": sysread(os.environ.get("HEALTH_BOOT_ID", "/proc/sys/kernel/random/boot_id"))}
 crashed = []
 
@@ -802,18 +819,37 @@ part(md_arrays)
 def backup():
     backup_timer = read("backup-timer.name").strip()     # chosen by the bash stage from the config
     if backup_timer:
+        try:
+            with open(out) as previous_file:
+                previous = json.load(previous_file).get("backup") or {}
+        except (OSError, ValueError, AttributeError):
+            previous = {}
+        if not isinstance(previous, dict) or previous.get("timer") != backup_timer:
+            previous = {}
         last = read("backup-timer.txt").strip()      # epoch seconds, or empty: never fired
         last_trigger = int(last) if last else None
+        if last_trigger is None and isinstance(previous.get("last_trigger"), (int, float)) and not isinstance(previous["last_trigger"], bool) and math.isfinite(previous["last_trigger"]):
+            last_trigger = previous["last_trigger"]
+        uptime_h = float(open(os.environ.get("HEALTH_UPTIME", "/proc/uptime")).read().split()[0]) / 3600
+        first = previous.get("first_observed", state["ts"] - uptime_h * 3600)
+        if not isinstance(first, (int, float)) or not math.isfinite(first) or first > state["ts"]:
+            first = state["ts"]
         age_h = round((state["ts"] - last_trigger) / 3600, 1) if last_trigger else None
-        state["backup"] = {"timer": backup_timer, "last_trigger": last_trigger, "age_hours": age_h}
+        state["backup"] = {"timer": backup_timer, "last_trigger": last_trigger, "age_hours": age_h,
+                           "first_observed": first}
+        if not capture_ok("backup-timer"):
+            return
+        if age_h is not None and age_h < 0:
+            info.append(f"backup: {backup_timer} last trigger is in the future; age unknown")
+            state["backup"]["age_hours"] = None
+            return
         if age_h is None:
             # systemd remembers the last trigger across a reboot only for
             # Persistent=true timers, so soon after boot "empty" proves nothing.
-            uptime_h = float(open(os.environ.get("HEALTH_UPTIME", "/proc/uptime")).read().split()[0]) / 3600
-            if uptime_h < BACKUP_MAX_AGE_H:
+            if (state["ts"] - first) / 3600 < BACKUP_MAX_AGE_H:
                 info.append(f"backup: {backup_timer} has not fired since boot ({int(uptime_h)}h ago)")
                 return               # nothing known yet: an earlier backup alarm is not cleared
-            alarm("backup/never", f"backup: {backup_timer} has never fired")
+            alarm("backup/never", f"backup: {backup_timer} has no observed trigger for {BACKUP_MAX_AGE_H}h")
         elif age_h > BACKUP_MAX_AGE_H:
             alarm("backup/overdue", f"backup: last trigger {int(age_h)}h ago")
     else:
@@ -857,7 +893,7 @@ part(failed_units)
 # every boot) goes in the config's `journal_ignore`, a list of regexes searched
 # in the whole line; find candidates with `journalctl --priority err --since
 # -7days` on the box.
-JOURNAL_MAX = 8      # distinct messages shown one by one; past that, a count
+JOURNAL_MAX = 128    # transport bound; the UI collapses after eight visible issues
 def journal():
     JOURNAL_IGNORE = re.compile(r"ACPI Error|kernel:\s*$|pam_unix\(sudo:auth\)|a password is required")
     # Ubuntu's login PAM configuration can still name the removed lastlog
@@ -899,14 +935,12 @@ def journal():
         g["lines"].append(l)
     # Oldest first: the order, and so which ones are shown, does not change as
     # new messages arrive. One transient error keeps its line for 24 h: intended.
-    # TODO: expose complete evidence for overflow groups before offering review
-    # of them. Reviewing visible groups cannot free collector slots, and simply
-    # dismissing journal-more would hide evidence the operator has not seen.
+    # Publish bounded evidence independently of the UI's shorter initial view.
     shown = sorted(groups.items(), key=lambda kv: kv[1]["first"])
     for digest, g in shown[:JOURNAL_MAX]:
         when = f"at {g['first']}" if g["n"] == 1 else f"first {g['first']}, last {g['last']}"
-        alarm(f"journal/{digest}", f"journal: {g['said']} ({g['n']} in 24h, {when})",
-              evidence=evidence_tokens(g['lines'], capture_ok("journal-err")))
+        alarm(f"journal/{digest}", f"journal: {g['said'][:2000]} ({g['n']} in 24h, {when})",
+              evidence=evidence_tokens(g['lines'], capture_ok("journal-err") and len(g["said"]) <= 2000))
     if len(shown) > JOURNAL_MAX:
         alarm("journal-more", f"journal: {len(shown) - JOURNAL_MAX} more distinct error-level messages in 24h")
     # The messages past the ones printed are still there: a reader that knew one

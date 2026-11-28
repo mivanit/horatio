@@ -95,6 +95,11 @@ RAW_URL="https://raw.githubusercontent.com/mivanit/horatio"
 TARBALL_URL="https://codeload.github.com/mivanit/horatio/tar.gz/refs/tags"
 die() { error "$1"; exit 1; }
 update_checkout() {   # [vX.Y.Z]
+    update_lock="$DASHBOARD_DIR/.update-lock"
+    mkdir "$update_lock" 2>/dev/null || die "Another update holds $update_lock. If an earlier update was killed, verify it is stopped before removing that directory."
+    work=""
+    trap '[ -z "$work" ] || rm -rf "$work"; rmdir "$update_lock"' EXIT
+    trap 'exit 1' HUP INT TERM
     old=$(read_version "$DASHBOARD_DIR") || old=unknown
     new="${1#v}"
     # Never --no-check-certificate: this download becomes code that runs as root.
@@ -102,11 +107,8 @@ update_checkout() {   # [vX.Y.Z]
     [ -n "$new" ] || die "Could not reach GitHub (HTTPS needs libustream-mbedtls and ca-bundle)."
     [ -n "$1" ] || [ "$new" != "$old" ] || { info "Already at v$old."; exit 0; }
     # Unpack beside the checkout: same filesystem, and not in RAM-backed /tmp.
-    # Left by an update that was killed (power loss): mktemp names only.
-    rm -rf "$DASHBOARD_DIR"/.update.??????
+    # Only clean this invocation's workspace; unrelated files are not ours.
     work=$(mktemp -d "$DASHBOARD_DIR/.update.XXXXXX") || die "mktemp failed."
-    trap 'rm -rf "$work"' EXIT
-    trap 'exit 1' HUP INT TERM
     wget -qO "$work/r.tgz" "$TARBALL_URL/v$new" || die "No release v$new to download."
     # gzip | tar rather than tar -z, which some BusyBox builds lack.
     gzip -t "$work/r.tgz" || die "Download of v$new is incomplete; nothing changed."
@@ -130,12 +132,13 @@ update_checkout() {   # [vX.Y.Z]
     cp -R "$work/horatio-$new/." "$DASHBOARD_DIR/" && cp "$work/VERSION" "$DASHBOARD_DIR/VERSION" \
         || die "Copying v$new failed partway; rerun: sh $0 --update v$new"
     rm -rf "$work"
-    trap - EXIT HUP INT TERM
+    work=""
     info "Updated v$old -> v$new. To go back: sh $0 --update v$old"
     # A bare --update would now say "Already at": the files are new, the install is not.
     info "If the install below fails, rerun it with: sh $0"
     # The release's installer does the install, so it matches what it installs.
-    exec sh "$DASHBOARD_DIR/$release_installer"
+    sh "$DASHBOARD_DIR/$release_installer"
+    exit $?
 }
 if [ "$1" = "--update" ]; then
     update_checkout "${2:-}"
@@ -239,10 +242,11 @@ update_history_cron "$CRON_CMD"
 # --- Verify ---
 sleep 1
 HOSTNAME=$(cat /proc/sys/kernel/hostname 2>/dev/null || echo "router")
-if wget -qO /dev/null "http://$LAN_IP:$PORT/api/4/load" 2>/dev/null; then
+if wget -T 10 -qO /dev/null "http://$LAN_IP:$PORT/api/4/load" 2>/dev/null; then
     info "Dashboard is running!"
 else
-    warn "Dashboard may not have started. Check: logread | grep uhttpd"
+    error "Dashboard did not become ready. Check: logread | grep uhttpd"
+    exit 1
 fi
 
 info ""

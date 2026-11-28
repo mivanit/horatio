@@ -327,11 +327,11 @@ def test_backup_late_and_never_fired(tmp_path: Path) -> None:
         "tmp/backup-timer.txt": "",
     }
     # Up for an hour: only a Persistent=true timer would know its last trigger.
-    state = collect(tmp_path, never)[0]
+    state = collect(tmp_path / "new", never)[0]
     assert state["alarms"] == []
     assert state["info"] == ["backup: b.timer has not fired since boot (1h ago)"]
-    state = collect(tmp_path, {**never, "uptime": "180000.0 1.0\n"})[0]
-    assert state["alarms"] == ["backup: b.timer has never fired"]
+    state = collect(tmp_path / "old", {**never, "uptime": "180000.0 1.0\n"})[0]
+    assert state["alarms"] == ["backup: b.timer has no observed trigger for 30h"]
 
 
 def test_missing_sensors_snapshot(tmp_path: Path) -> None:
@@ -750,14 +750,16 @@ def test_journal_ignores_only_login_missing_lastlog_module(tmp_path: Path) -> No
     assert len(state["alarms"]) == len(retained)
 
 
-def test_journal_shows_at_most_eight_messages_and_then_a_count(tmp_path: Path) -> None:
+def test_journal_transport_bound_preserves_overflow_identity(tmp_path: Path) -> None:
     journal: str = "".join(
-        journal_line(f"24T01:{n:02d}:00", "app[1]", f"error {'abcdefghijk'[n]}")
-        for n in range(11)
+        journal_line(
+            "24T01:00:00", "app[1]", f"error {chr(97 + n // 26)}{chr(97 + n % 26)}"
+        )
+        for n in range(131)
     )
     state: dict[str, Any] = collect(tmp_path, {"tmp/journal-err.txt": journal})[0]
-    assert len(state["alarms"]) == 9
-    assert state["alarms"][0].startswith("journal: app: error a (1 in 24h")
+    assert len(state["alarms"]) == 129
+    assert state["alarms"][0].startswith("journal: app: error aa (1 in 24h")
     assert state["alarms"][-1] == "journal: 3 more distinct error-level messages in 24h"
     assert keys(state)[-1] == "journal-more"
     # The three that are not printed are still there, and say so by key: a reader
@@ -780,12 +782,16 @@ def test_journal_shows_at_most_eight_messages_and_then_a_count(tmp_path: Path) -
 def test_journal_aging_can_hide_then_restore_existing_evidence(tmp_path: Path) -> None:
     oldest = journal_line("23T00:00:00.000001", "app[1]", "error a")
     others = [
-        journal_line(f"23T00:{n:02d}:00.000001", "app[1]", f"error {letter}")
-        for n, letter in enumerate("bcdefghi", 1)
+        journal_line(
+            f"23T00:{n // 60:02d}:{n % 60:02d}.000001",
+            "app[1]",
+            f"error {chr(97 + n // 26)}{chr(97 + n % 26)}",
+        )
+        for n in range(128)
     ]
     newest = journal_line("23T00:09:00.000001", "app[1]", "error a")
     # Captures span successive 24-hour windows: first A's oldest line ages
-    # out, moving A behind eight other groups; then B ages out, revealing A.
+    # out, moving A behind 128 other groups; then B ages out, revealing A.
     captures = [
         oldest + "".join(others) + newest,
         "".join(others) + newest,
@@ -1069,3 +1075,32 @@ def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:
     )[0]
     assert state["drives"][0]["holds"] == ["ZFS pool tank"]
     assert state["drives"][0]["zfs_pools"] == ["tank"]
+
+
+def test_backup_observation_survives_reboot(tmp_path: Path) -> None:
+    stamp = int(time.time()) - 31 * 3600
+    files: dict[str, str | None] = {
+        "tmp/backup-timer.name": "b.timer",
+        "tmp/backup-timer.txt": "",
+        "tmp/capture-start": str(stamp),
+        "uptime": "60 60",
+    }
+    first = collect(tmp_path, files)[0]
+    assert not first["alarms"]
+    later = collect(
+        tmp_path,
+        {**files, "tmp/capture-start": str(stamp + 31 * 3600), "uptime": "60 60"},
+    )[0]
+    assert "backup/never" in keys(later)
+    assert later["backup"]["first_observed"] == first["backup"]["first_observed"]
+
+
+def test_journal_evidence_beyond_initial_ui_limit(tmp_path: Path) -> None:
+    journal = "".join(
+        journal_line("24T01:00:00", "app", f"error {letter}")
+        for letter in "abcdefghijkl"
+    )
+    state = collect(tmp_path, {"tmp/journal-err.txt": journal})[0]
+    assert len(state["alarm_items"]) == 12
+    assert all(item.get("evidence") for item in state["alarm_items"])
+    assert not state["alarm_hidden"]

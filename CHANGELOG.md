@@ -5,6 +5,23 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Isolate recorder source failures, pace delayed samples without catch-up bursts,
+  and expose actual collection timing and partial sample coverage. Preserve
+  service-history startup uncertainty and show incomplete ZFS checks explicitly.
+- Bound collector commands by a shared publication budget, timestamp capture start,
+  reject future snapshots, and preserve backup trigger/grace evidence across reboots.
+- Retire intentionally removed collectors through the existing password-protected
+  alarm action. Transport up to 128 journal groups, collapsing after eight in the
+  dashboard; incomplete or truncated evidence remains unreviewable.
+- Use GPU UUIDs for utilization/memory history, show recorded temperature limits and
+  rate caps in tooltips, and report retained history storage size in settings.
+  Preserve alarm disclosure/dialog focus and keep Services names off history cells.
+- Validate router history/ping settings and scrub-age limits. Router history now
+  reports its time window; mail cache entries publish coherent keys and results.
+- Follow fetched named branches during Linux updates. Serialize router updates,
+  preserve earlier config backups and fail on readiness errors. Require clean main
+  and increasing versions for releases, with an atomic push instruction.
+
 - Hardware and alarm history share normalized current and last-known fault rows.
   Stale sources retain visible evidence without implying recovery or granting
   action eligibility; alarm/pool persistence failures are visible as degraded history.

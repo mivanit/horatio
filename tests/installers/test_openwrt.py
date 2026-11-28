@@ -657,6 +657,37 @@ class TestOpenWrtInstaller:
         self.assert_served_tree({"title": "same"})
         assert not (self.root / "config.json.bak").exists()
 
+    def test_existing_config_backup_is_never_overwritten(
+        self: TestOpenWrtInstaller,
+    ) -> None:
+        self.two_configs(root_newer=True)
+        previous = self.root / "config.json.bak"
+        previous.write_text("older backup")
+        result = self.run_install()
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert previous.read_text() == "older backup"
+        assert json.loads((self.root / "config.json.bak.1").read_text()) == {
+            "title": "www"
+        }
+
+    def test_failed_readiness_is_a_failed_install(self: TestOpenWrtInstaller) -> None:
+        result = self.run_install(
+            extra_env={
+                "HORATIO_FAIL_COMMAND": json.dumps(
+                    [
+                        "wget",
+                        "-T",
+                        "10",
+                        "-qO",
+                        "/dev/null",
+                        "http://192.168.1.1:8080/api/4/load",
+                    ]
+                )
+            }
+        )
+        assert result.returncode != 0
+        assert "did not become ready" in result.stdout
+
     def test_without_themes_the_picker_list_is_empty(
         self: TestOpenWrtInstaller,
     ) -> None:

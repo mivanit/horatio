@@ -45,16 +45,24 @@ end
 
 -- state_dir: where the tmpfs state files go (tests point it elsewhere).
 function M.init(cfg, metrics_module, dashboard_dir, state_dir)
-    config = cfg or {}
+    config = type(cfg) == "table" and cfg or {}
     metrics = metrics_module
     if state_dir then
         LAST_RECORD_FILE = state_dir .. "/dashboard-last-record"
         RECORD_LOCK = state_dir .. "/dashboard-history.lock"
     end
-    local hist_cfg = config.history or {}
+    local hist_cfg = type(config.history) == "table" and config.history or {}
     -- tonumber: a quoted number works, anything else falls back to the default.
     RECORD_INTERVAL = tonumber(hist_cfg.record_interval) or 600
     M.max_file_bytes = (tonumber(hist_cfg.max_file_mb) or 16) * 1048576
+    if not (RECORD_INTERVAL >= 1 and RECORD_INTERVAL < math.huge) then
+        io.stderr:write("[dashboard] invalid history.record_interval; using 600\n")
+        RECORD_INTERVAL = 600
+    end
+    if not (M.max_file_bytes > 0 and M.max_file_bytes < math.huge) then
+        io.stderr:write("[dashboard] invalid history.max_file_mb; using 16\n")
+        M.max_file_bytes = 16 * 1048576
+    end
     if dashboard_dir then
         local logs_dir = dashboard_dir .. "/logs"
         os.execute("mkdir -p " .. shell_quote(logs_dir))
@@ -552,11 +560,12 @@ end
 -- router's read cap is reached. truncated tells the client the range is partial.
 function M.get(hours)
     hours = math.max(0.1, math.min(hours or 24, 8760))
-    local cutoff = os.time() - (hours * 3600)
+    local now = os.time()
+    local cutoff = now - (hours * 3600)
     local offset = tz_offset()
 
     local f = io.open(HISTORY_FILE, "rb")
-    if not f then return {records = {}, count = 0, skipped_lines = 0, truncated = false} end
+    if not f then return {records = {}, count = 0, skipped_lines = 0, truncated = false, cutoff = cutoff, now = now} end
 
     local jsonc = require("luci.jsonc")
     local size, size_err = f:seek("end")
@@ -616,10 +625,33 @@ function M.get(hours)
             if skipped > 0 then
                 io.stderr:write("[dashboard] history read: skipped " .. skipped .. " malformed lines\n")
             end
-            return {records = records, count = #records, skipped_lines = skipped, truncated = not covered}
+            return {records = records, count = #records, skipped_lines = skipped, truncated = not covered, cutoff = cutoff, now = now}
         end
         read_size = math.min(read_size * 2, M.max_read_bytes)
     end
+end
+
+local function history_storage()
+    local fs = require("nixio.fs")
+    local directory, basename = HISTORY_FILE:match("^(.*)/([^/]+)$")
+    local storage = {bytes = 0, files = 0}
+    local entries = fs.dir(directory)
+    if not entries then
+        storage.error = "Cannot list history directory"
+        return storage
+    end
+    for name in entries do
+        if name == basename or name:match("^history%-.*%.jsonl%.gz$") then
+            local info = fs.stat(directory .. "/" .. name)
+            if info then
+                storage.bytes = storage.bytes + info.size
+                storage.files = storage.files + 1
+            else
+                storage.error = "Cannot measure all history files; retry"
+            end
+        end
+    end
+    return storage
 end
 
 function M.get_settings()
@@ -631,6 +663,7 @@ function M.get_settings()
         sample_count = 1,
         min_record_interval = MIN_MANUAL_INTERVAL,
         ping_enabled = true,
+        storage = history_storage(),
         defaults = {
             record_interval = RECORD_INTERVAL,
             sample_duration = 1,

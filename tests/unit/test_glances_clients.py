@@ -52,6 +52,50 @@ def test_temporary_glances_client_closes(recording: bool) -> None:
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("failure", ["timeout", "shape", "status"])
+def test_failed_cpu_does_not_hide_independent_samples(
+    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        plugin = request.url.path.rsplit("/", 1)[-1]
+        seen.append(plugin)
+        if plugin == "cpu":
+            if failure == "timeout":
+                raise httpx.ReadTimeout("CPU stalled")
+            return httpx.Response(503 if failure == "status" else 200, json=[])
+        data: Any = {
+            "mem": {"percent": 40},
+            "percpu": [{"total": 23}],
+            "network": [
+                {
+                    "interface_name": "eth0",
+                    "bytes_recv_rate_per_sec": 2e6,
+                    "bytes_sent_rate_per_sec": 0,
+                }
+            ],
+        }.get(plugin, {})
+        if plugin in ("fs", "diskio", "gpu"):
+            data = []
+        return httpx.Response(200, json=data)
+
+    async def run() -> dict[str, Any]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            monkeypatch.setattr(sampler, "_glances_client_recording", client)
+            return await sampler.collect_history_sample("http://glances.invalid")
+
+    record = asyncio.run(run())
+    assert record["cpu"]["avg"] is None
+    assert record["cpu_cores"]["max"] == 23
+    assert record["network"]["in_mbps"]["avg"] == 2
+    assert record["memory"]["percent"] == 40
+    assert "diskio" in seen
+    assert record["collection"]["failed"] == {"cpu": 1}
+    assert record["collection"]["cpu_samples"] == 0
+    assert record["collection"]["network_in_samples"] == 1
+
+
 def test_recording_and_live_samples_use_separate_persistent_clients(
     sampler: ModuleType,
     monkeypatch: pytest.MonkeyPatch,

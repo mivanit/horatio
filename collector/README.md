@@ -76,11 +76,11 @@ it survives re-installs. Keys:
 | `smart_selftests` | Successful long-test age policy: `{"max_days": 7, "drives": {"DRIVE_SERIAL": 14}}`. Serial overrides are optional; ages must be positive days. Horatio only reads test logs and never starts tests. Ages are powered-hour lower bounds, not calendar completion dates; missing/wrapped evidence stays unknown. See [storage configuration](../docs/configuration.md#filesystems-pools-and-self-test-evidence) |
 | `smart_baseline` | `{serial: {attribute: count}}` for the ATA attributes that alarm (`reallocated`, `pending`, `offline_uncorrectable`, `reported_uncorrect`, `command_timeout`): accept what a drive already has, e.g. `{"WFG16T45": {"reallocated": 8}}`. The alarm returns, as `sdX: reallocated=9 (baseline 8)`, when the count grows past the number. Record why and when in your own notes; a growing count means the drive is failing |
 | `journal_ignore` | list of regexes; an error-level journal line matching one (anywhere in the line, unit name included) is not counted. For noise particular to this box, e.g. `"NVRM: loading NVIDIA UNIX"`, which that driver logs at error level on every boot. An invalid pattern is skipped with an `info` note |
-| `smart_timeout_s` | seconds each drive's `smartctl` may take in the 15-min run (default 60). Drives are read one at a time and the run has a 20-min limit: 180 + 300 + drives × this must stay under 1200 with room to spare, i.e. 11 drives at the default |
-| `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Three of each must fit inside `horatio-sensors.service`'s `TimeoutStartSec=2min`, or a hung BMC gets the run killed before its alarm is written |
+| `smart_timeout_s` | seconds each drive's `smartctl` may take in the 15-min run (default 60). Drives are read one at a time; each timeout is also bounded by the remaining capture budget (see below) |
+| `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Each call also shares the sensors capture budget, leaving time to publish failures |
 | `fan_rpm_alarm_above` | alarm when any fan exceeds this RPM; `null` = off |
 | `gpu_temp_alarm_margin_c` | alarm when a GPU's core or memory temperature is within this many °C of the driver's max operating temperature for it (including the relative GPU T.Limit reading on newer cards). If neither core limit is usable, use the reported core slowdown temperature with the same margin; never substitute a core limit for memory. Absent = 3, `null` = off (the slowdown, ECC and retired-page GPU alarms stay on) |
-| `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Give it `Persistent=true`: systemd forgets the last trigger of other timers at reboot, so until the timer next fires the snapshot only notes `has not fired since boot` (an alarm once the box has been up 30 h) |
+| `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
 
 A missing file uses built-in defaults (the shipped fault phrases, an empty defect baseline, no
 fan ceiling, a 3 °C GPU temperature margin, no backup timer); malformed JSON is a `collector: load_config crashed` alarm, and the parts that
@@ -88,6 +88,14 @@ need the file crash too once they reach a value from it (SEL hardware faults at 
 hardware event line, each SAS drive as its own error row); everything else still reports.
 
 ## The rules live here, nowhere else
+
+The health and sensors collectors give commands a shared capture budget of 1,180
+and 110 seconds respectively, reserving 20 and 10 seconds before the service
+limit to parse and publish. When time runs out, remaining commands are skipped
+with explicit errors; they do not count as successful checks. This is a sequential
+budget, not a fairness guarantee for later drives. Uninterruptible I/O and slow
+non-command processing can still hit the service limit. Snapshot `ts` is the
+capture start, so earlier observations do not acquire a fresh completion time.
 
 `alarms` in the two snapshots is the single rule set: the scripts decide what is a problem and
 emit one string per finding; the dashboard's Hardware card (and any MOTD script) prints both
@@ -132,7 +140,7 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
   Uncorrectable ECC and fan-ceiling alarms have individual device keys; their display
   totals do not establish whether an omitted device recovered.
 - `alarm_hidden` (15-min snapshot): keys of alarms that exist but are not printed, which is
-  the journal messages past the eight shown. Everything else under a checked prefix that is
+  the journal messages past the 128 transported. Everything else under a checked prefix that is
   absent is gone; these are not.
 - An aggregate alarm may include `requires`, the exact checks needed to establish its
   recovery. Corrected ECC keeps its summed threshold and names every DIMM's corrected
@@ -155,7 +163,7 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 | `backup/never`, `backup/overdue` | the backup timer |
 | `unit/<unit>` | a failed systemd unit |
 | `journal/<8 hex>` | one error-level journal message: a hash of who said what, with digit runs (pids, counts) ignored |
-| `journal-more` | more distinct messages than the 8 shown (their keys are in `alarm_hidden`) |
+| `journal-more` | more distinct messages than the 128 transported (their keys are in `alarm_hidden`) |
 | `sensors-snapshot/missing`, `/stale` | the 60 s file, judged by the 15-min run |
 | `bmc/<fan\|temp\|power>/<name>@<entity>` | a BMC sensor whose status is not ok |
 | `fans/ceiling/<name>@<entity>` | `fan_rpm_alarm_above`; one key per fan, so a missing fan cannot be cleared by its neighbors |
@@ -165,7 +173,8 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 
 ## Since when: the dashboard server keeps the history
 
-The collectors keep no state: a snapshot says what is wrong now. Since when each alarm has
+The health collector reuses the previous snapshot for backup trigger and grace evidence.
+Other checks report the current observation. Since when each alarm has
 been there, and when it went, is tracked by the dashboard server from `alarm_items` and
 `checked`, for these two snapshots and for its own alarms alike, and written to its
 `logs/events.jsonl` (see [logs and alarm history](../docs/operations.md#logs-and-history)).
@@ -179,7 +188,7 @@ underlying log entries. The dashboard uses these to remember an operator's
 review without hiding newly arriving evidence. Entries aging out leave a subset
 of the reviewed identifiers; new entries add identifiers and need review again.
 Journal captures include microsecond timestamps, and duplicate entries retain
-their multiplicity. Failed captures and groups larger than 256 entries omit
+their multiplicity. Failed captures, groups larger than 256 entries, and messages truncated beyond 2,000 characters omit
 review evidence, so they cannot be hidden by a review. Reinstall the collector
 after upgrading to enable this metadata.
 
@@ -209,10 +218,10 @@ and the server logs a `boot` event when `boot_id` changes.
 | `NVIDIA driver/library version mismatch: …` | observed directly by `nvidia-smi`; finish the driver update and reboot. The server may add installed/loaded version details, but the collector preserves the alarm even when those are unavailable |
 | `GPU N: K uncorrected ECC errors since driver load` / `GPU N: retired pages pending` | `nvidia-smi -q -d ECC,PAGE_RETIREMENT`; pending pages retire at the next driver reload (reboot). Repeats mean the card is failing |
 | `<sensor>: status <not ok>` | `sudo ipmitool sdr type fan` / `type temperature`: the BMC's own threshold crossed |
-| `backup: <timer> has never fired` / `backup: last trigger Nh ago` / `unit failed: <backup service>` | `journalctl --unit <service>`; root's mail has the tail |
+| `backup: <timer> has no observed trigger for 30h` / `backup: last trigger Nh ago` / `unit failed: <backup service>` | `journalctl --unit <service>`; root's mail has the tail |
 | `collector: backup-timer: no such timer: <timer>` | `backup_timer` in the config names a unit systemd does not know: fix the name |
 | `unit failed: X` | `systemctl status X` |
-| `journal: <unit>: <message> (N in 24h, …)` / `journal: K more distinct error-level messages in 24h` | one line per distinct error-level message of the last 24 h, oldest first, at most 8: `sudo journalctl --priority err --since -24hours`; `journal_errors.distinct` has every text. Each stays for 24 h after its last occurrence. Noise particular to this box goes in `journal_ignore`; noise every box has is `JOURNAL_IGNORE` in `health-collect.sh` |
+| `journal: <unit>: <message> (N in 24h, …)` / `journal: K more distinct error-level messages in 24h` | one line per distinct error-level message of the last 24 h, oldest first, at most 128 transported (the dashboard collapses after 8): `sudo journalctl --priority err --since -24hours`; `journal_errors.distinct` has every text. Each stays for 24 h after its last occurrence. Noise particular to this box goes in `journal_ignore`; noise every box has is `JOURNAL_IGNORE` in `health-collect.sh` |
 | `collector: N SEL lines with unrecognised date format` | ipmitool's date format changed (locale or version): fix `SEL_DATE` in `health-collect.sh` |
 | `collector: <cmd>: …` | that command failed inside a collector: run it by hand as root |
 | `collector: <part> crashed: …` | a bug or an input the 15-min run cannot read; that part's section is missing from the snapshot (for `smart crashed: sdX`, only that drive: it shows as an error row and the other drives are still checked). Traceback: `journalctl --unit horatio-collect.service` |

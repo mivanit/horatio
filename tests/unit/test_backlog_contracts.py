@@ -1,0 +1,102 @@
+"""Regression boundaries for observation evidence; all files are disposable."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+
+def test_future_snapshot_cannot_supply_fresh_alarms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+
+    monkeypatch.setattr(server.time, "time", lambda: 1000)
+    path = tmp_path / "snapshot.json"
+    path.write_text(
+        json.dumps({"schema": 1, "ts": 1200, "alarm_items": [], "checked": ["smart"]})
+    )
+    snapshot = server._get_storage_health(str(path))
+    assert snapshot["status"] == "error" and "future" in snapshot["detail"]
+    assert server._collector_alarms(snapshot) is None
+
+
+def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> None:
+    import server
+
+    memory: dict[str, Any] = {
+        "dashboard": {
+            "ts": 1000,
+            "boot_id": None,
+            "alarms": {},
+            "zfs_observed_at": 999.0,
+        }
+    }
+    path = tmp_path / "alarms.json"
+    server._save_alarm_memory(memory, path)
+    assert server._load_alarm_memory(path) == memory
+    memory["dashboard"]["zfs_observed_at"] = float("nan")
+    server._save_alarm_memory(memory, path)
+    assert "zfs_observed_at" not in server._load_alarm_memory(path)["dashboard"]
+
+
+def test_gpu_identity_survives_index_change() -> None:
+    import server
+
+    first = server.build_gpu_records(
+        [{"index": 0, "uuid": "GPU-a", "util_percent": 10}], []
+    )
+    moved = server.build_gpu_records(
+        [{"index": 1, "uuid": "GPU-a", "util_percent": 20}], []
+    )
+    replaced = server.build_gpu_records(
+        [{"index": 0, "uuid": "GPU-b", "util_percent": 30}], []
+    )
+    assert first[0]["id"] == moved[0]["id"] != replaced[0]["id"]
+
+
+def test_history_storage_counts_archives_without_changing_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+
+    files = {
+        "history.jsonl": b"abc",
+        "history-2026.jsonl.gz": b"archive",
+        "events.jsonl": b"e",
+        "config.json": b"unrelated",
+        "zfs-pools.json": b"[]",
+    }
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(server, "LOGS_DIR", tmp_path)
+    assert server._history_storage() == {"bytes": 11, "files": 3}
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == files
+
+
+def test_service_history_keeps_startup_uncertainty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+
+    monkeypatch.setattr(server.time, "time", lambda: 10000)
+    monkeypatch.setattr(server, "_services_uncertain_before", 8000)
+    wide = json.loads(bytes(asyncio.run(server.services_history(1)).body))
+    recent = json.loads(bytes(asyncio.run(server.services_history(0.1)).body))
+    assert wide["truncated"] and wide["cutoff"] == 6400
+    assert not recent["truncated"] and recent["cutoff"] == 9640
+
+
+def test_partial_pool_checks_are_explicit_without_old_faults() -> None:
+    import zfs
+
+    found = zfs.pool_findings(
+        "tank", {"state": "ONLINE", "vdevs": {}, "scan_stats": "bad"}, 1000, 38
+    )
+    assert found.partial
+    assert not found.alarms
+    assert "zfs/tank/errors" not in found.checked

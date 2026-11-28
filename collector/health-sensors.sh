@@ -44,6 +44,20 @@ mkdir --parents --mode 0755 "$(dirname "$OUT")"
 tmp=$(mktemp --directory) || exit 1     # no set -e here; an empty $tmp would redirect into /
 trap 'rm -rf "$tmp"' EXIT
 
+# Reserve time to publish partial results before systemd's overall deadline.
+date +%s > "$tmp/capture-start"
+capture_deadline=$((SECONDS + 110))
+bounded_timeout() {
+    local requested="$1" remaining=$((capture_deadline - SECONDS)) limit
+    shift
+    if [ "$remaining" -le 2 ]; then
+        echo "capture budget exhausted; check skipped" >&2
+        return 124
+    fi
+    limit=$(awk -v requested="$requested" -v remaining="$((remaining - 2))" 'BEGIN {print requested < remaining ? requested : remaining}')
+    timeout --kill-after=2 "$limit" "$@"
+}
+
 # --- captures ----------------------------------------------------------------
 # The plain `|` table (not `-c` CSV) has the same five columns for every sensor:
 #   Fan1 | 30h | ok | 7.1 | 17640 RPM
@@ -60,23 +74,23 @@ trap 'rm -rf "$tmp"' EXIT
 # the sidecar, and the alarm never appears. A missing key or a value that is not
 # a positive number means the default; malformed JSON crashes the python stage below.
 read -r IPMI_TIMEOUT GPU_TIMEOUT < <(python3 -c '
-import json, sys
+import json, math, sys
 try:
     config = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
     config = {}
 def limit(key, default):
     value = config.get(key)
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
     return value if ok else default
 print(limit("ipmi_timeout_s", 20), limit("gpu_timeout_s", 15))
 ' "${HEALTH_CONFIG:-/etc/horatio/config.json}")
 : "${IPMI_TIMEOUT:=20}" "${GPU_TIMEOUT:=15}"
 
 if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
-    timeout "$IPMI_TIMEOUT" ipmitool sdr type fan          > "$tmp/fan.txt"   2> "$tmp/fan.err"   || echo "exit $?" >> "$tmp/fan.err"
-    timeout "$IPMI_TIMEOUT" ipmitool sdr type temperature  > "$tmp/temp.txt"  2> "$tmp/temp.err"  || echo "exit $?" >> "$tmp/temp.err"
-    timeout "$IPMI_TIMEOUT" ipmitool sdr type current      > "$tmp/power.txt" 2> "$tmp/power.err" || echo "exit $?" >> "$tmp/power.err"
+    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type fan          > "$tmp/fan.txt"   2> "$tmp/fan.err"   || echo "exit $?" >> "$tmp/fan.err"
+    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type temperature  > "$tmp/temp.txt"  2> "$tmp/temp.err"  || echo "exit $?" >> "$tmp/temp.err"
+    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type current      > "$tmp/power.txt" 2> "$tmp/power.err" || echo "exit $?" >> "$tmp/power.err"
 else
     for f in fan temp power; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
     : > "$tmp/no-bmc"
@@ -110,7 +124,7 @@ rapl > "$tmp/rapl2.txt" 2>> "$tmp/rapl.err" || echo "exit $?" >> "$tmp/rapl.err"
 # gpu-ok records an actual successful query, including a successful retry.
 if command -v nvidia-smi > /dev/null; then
     gpu_query=index,pci.bus_id,name,temperature.gpu,temperature.memory,clocks_event_reasons.sw_thermal_slowdown,clocks_event_reasons.hw_thermal_slowdown,clocks_event_reasons.hw_slowdown,clocks_event_reasons_counters.sw_thermal_slowdown,clocks_event_reasons_counters.hw_thermal_slowdown,ecc.errors.uncorrected.volatile.total,retired_pages.pending,power.draw,power.limit
-    timeout "$GPU_TIMEOUT" nvidia-smi --query-gpu="$gpu_query" --format=csv,noheader,nounits > "$tmp/gpu.txt" 2> "$tmp/gpu.err" && : > "$tmp/gpu-ok" || {
+    bounded_timeout "$GPU_TIMEOUT" nvidia-smi --query-gpu="$gpu_query" --format=csv,noheader,nounits > "$tmp/gpu.txt" 2> "$tmp/gpu.err" && : > "$tmp/gpu-ok" || {
         rc=$?
         # Older drivers reject these optional counters instead of returning N/A.
         # Retry only that query error; ordinary driver failures remain alarms.
@@ -118,12 +132,12 @@ if command -v nvidia-smi > /dev/null; then
             gpu_query=${gpu_query//clocks_event_reasons_counters.sw_thermal_slowdown,/}
             gpu_query=${gpu_query//clocks_event_reasons_counters.hw_thermal_slowdown,/}
             : > "$tmp/gpu-no-counters"
-            timeout "$GPU_TIMEOUT" nvidia-smi --query-gpu="$gpu_query" --format=csv,noheader,nounits > "$tmp/gpu.txt" 2> "$tmp/gpu.err" && : > "$tmp/gpu-ok" || echo "exit $?" >> "$tmp/gpu.err"
+            bounded_timeout "$GPU_TIMEOUT" nvidia-smi --query-gpu="$gpu_query" --format=csv,noheader,nounits > "$tmp/gpu.txt" 2> "$tmp/gpu.err" && : > "$tmp/gpu-ok" || echo "exit $?" >> "$tmp/gpu.err"
         else
             echo "exit $rc" >> "$tmp/gpu.err"
         fi
     }
-    timeout "$GPU_TIMEOUT" nvidia-smi -q -d TEMPERATURE > "$tmp/gpu-temp.txt" 2> "$tmp/gpu-temp.err" || echo "exit $?" >> "$tmp/gpu-temp.err"
+    bounded_timeout "$GPU_TIMEOUT" nvidia-smi -q -d TEMPERATURE > "$tmp/gpu-temp.txt" 2> "$tmp/gpu-temp.err" || echo "exit $?" >> "$tmp/gpu-temp.err"
     # A driver updated under the running kernel module: NVML refuses (exit 18,
     # "Driver/library version mismatch" on stdout) until a reboot. The dashboard
     # can enrich this diagnosis, but the observed failure must remain an alarm
@@ -198,7 +212,7 @@ try:
 except FileNotFoundError:
     config = {}
 
-state = {"schema": 1, "ts": int(time.time()), "boot_id": boot_id(), "info": []}
+state = {"schema": 1, "ts": int(read("capture-start").strip() or time.time()), "boot_id": boot_id(), "info": []}
 if os.path.exists(os.path.join(tmp, "no-bmc")):
     state["info"].append("no BMC (ipmitool or /dev/ipmi0 missing): no BMC sensors")
 if os.path.exists(os.path.join(tmp, "gpu-mismatch")):

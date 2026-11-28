@@ -139,6 +139,22 @@ def test_missing_release_installer_does_not_modify_checkout(tmp_path: Path) -> N
     assert not (router.box / "unrelated.sh").exists()
 
 
+def test_update_lock_and_unrelated_workspace_are_preserved(tmp_path: Path) -> None:
+    router = Router(tmp_path)
+    router.release("0.2.0")
+    other = router.box / ".update.abcdef"
+    other.mkdir()
+    (other / "keep").write_text("another invocation")
+    lock = router.box / ".update-lock"
+    lock.mkdir()
+    refused = router.update("v0.2.0")
+    assert refused.returncode != 0 and not router.downloads()
+    assert lock.exists() and (other / "keep").exists()
+    lock.rmdir()
+    assert router.update("v0.2.0").returncode == 0
+    assert not lock.exists() and (other / "keep").exists()
+
+
 @pytest.fixture
 def router(tmp_path: Path) -> Router:
     return Router(tmp_path)

@@ -25,12 +25,14 @@ class Findings:
     alarms: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     checked: list[str] = field(default_factory=list)
+    partial: bool = False
 
     def merge(self, other: Findings) -> Findings:
         return Findings(
             self.alarms + other.alarms,
             self.notes + other.notes,
             self.checked + other.checked,
+            self.partial or other.partial,
         )
 
 

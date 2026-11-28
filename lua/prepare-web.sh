@@ -67,7 +67,13 @@ printf '[%s]\n' "$theme_names" > "$WWW_DIR/themes/index.json"
 # link to it, outside the web root. A regular file there is either a pre-www/
 # config (first migration) or a copy left by a tool that replaced the link
 # (sed -i, rsync, save-by-rename editors). Either copy may hold the latest edits,
-# so the newer one is kept and the other is saved as config.json.bak, never lost.
+# Keep every displaced config, including backups from earlier installs.
+config_backup="$CONFIG.bak"
+backup_number=0
+while [ -e "$config_backup" ] || [ -L "$config_backup" ]; do
+    backup_number=$((backup_number + 1))
+    config_backup="$CONFIG.bak.$backup_number"
+done
 if [ -L "$CONFIG" ]; then
     if [ "$(readlink "$CONFIG")" != "www/config.json" ]; then
         if [ ! -e "$WWW_CONFIG" ] && [ -f "$CONFIG" ]; then
@@ -80,12 +86,12 @@ elif [ -f "$CONFIG" ]; then
         mv -f "$CONFIG" "$WWW_CONFIG"
         info "Moved config.json to $WWW_CONFIG (config.json now links to it)."
     elif [ "$CONFIG" -nt "$WWW_CONFIG" ]; then
-        mv -f "$WWW_CONFIG" "$CONFIG.bak"
+        mv "$WWW_CONFIG" "$config_backup"
         mv -f "$CONFIG" "$WWW_CONFIG"
-        warn "Two configs: kept the newer $CONFIG as $WWW_CONFIG; the older one is now $CONFIG.bak."
+        warn "Two configs: kept the newer $CONFIG as $WWW_CONFIG; the older one is now $config_backup."
     else
-        mv -f "$CONFIG" "$CONFIG.bak"
-        warn "Two configs: kept the newer $WWW_CONFIG; the stray copy at $CONFIG is now $CONFIG.bak."
+        mv "$CONFIG" "$config_backup"
+        warn "Two configs: kept the newer $WWW_CONFIG; the stray copy at $CONFIG is now $config_backup."
     fi
 elif [ -e "$CONFIG" ]; then
     error "$CONFIG is not a regular file; move it aside and rerun."

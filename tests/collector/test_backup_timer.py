@@ -14,6 +14,12 @@ from tests.support import ROOT
 SOURCE: str = (ROOT / "collector/health-collect.sh").read_text()
 # From truncating the sidecars to the end of the `if [ -n "$BACKUP_TIMER" ]` block.
 START: int = SOURCE.index(': > "$tmp/backup-timer.txt"')
+BOUNDS = SOURCE[
+    SOURCE.index("bounded_timeout() {") : SOURCE.index(
+        "\n}\n", SOURCE.index("bounded_timeout() {")
+    )
+    + 3
+]
 CAPTURE: str = SOURCE[START : SOURCE.index("\nfi\n", START) + len("\nfi\n")]
 
 
@@ -53,7 +59,9 @@ def capture(
             [
                 "bash",
                 "-c",
-                'set -uo pipefail\ntmp="$1"\n' + CAPTURE,
+                'set -uo pipefail\ntmp="$1"\ncapture_deadline=$((SECONDS + 110))\n'
+                + BOUNDS
+                + CAPTURE,
                 "bash",
                 str(stage),
             ],
@@ -116,3 +124,26 @@ def test_unparsable_value_is_an_error_not_a_number() -> None:
 
 def test_no_timer_configured_does_not_ask_systemctl() -> None:
     assert capture("@1794910001", timer=None) == ("", "", [])
+
+
+def test_masked_and_broken_timers_are_not_never_fired() -> None:
+    for load in ("masked", "error", "bad-setting"):
+        assert capture("", load=load)[:2] == ("", f"timer system-backup.timer: {load}")
+
+
+def test_exhausted_budget_does_not_start_command() -> None:
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "capture_deadline=0\n"
+            + BOUNDS
+            + "\nbounded_timeout 60 printf should-not-run",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 124
+    assert result.stdout == ""
+    assert "check skipped" in result.stderr

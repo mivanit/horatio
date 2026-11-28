@@ -632,7 +632,7 @@ function hardwareAlarms(data) {
     if (state.status === 'ok') state.status = 'stale';
     if (sensor.status === 'ok') sensor.status = 'stale';
   }
-  return { state, sensor, serverStatus: fresh ? current.sources.dashboard.status : 'stale',
+  return { state, sensor, serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'stale',
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
     unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
     lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
@@ -675,6 +675,7 @@ function renderHardware(data) {
   // snapshot means the alarm list is unknown, not clear: never say "no alarms".
   // Drive-specific notes ("sdb: no self-test on record") are on Drive Health.
   const issues = [], diagnostics = [];
+  const moreOpen = content.querySelector?.('[data-more-issues]')?.open;
   const cachedCurrent = getFreshCache('alarms', 300000);
   const current = cachedCurrent ? { ...cachedCurrent, sources: cachedCurrent.sources || { state, sensors: sensor, dashboard: { status: view.serverStatus } } } : null;
   if (stateUnknown) {
@@ -691,16 +692,18 @@ function renderHardware(data) {
     issues.push(hwRow('text-warning', `${why}: fan / GPU alarms unknown; is horatio-sensors.timer running?`));
   }
   rows.forEach(({ text, item }, i) => {
+    if (i === 8) issues.push('<details data-more-issues ' + (moreOpen ? 'open' : '') + '><summary>More issues (' + (rows.length - 8) + ')</summary>');
     issues.push(hwRow('text-error', text));
     // `initial`: already there when the server's alarm history began, so it may be older.
     const since = sinceText(item?.since);
     if (since) issues.push(hwRow('hw-note', `${item.initial ? 'seen since' : 'since'} ${since}`));
     const action = alarmAction({ ...item, source: rows[i].source, kind: 'active' }, current);
-    if (action) issues.push(`<button class="history-settings-btn" data-review-alarm="${i}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
+    if (action) issues.push(`<button class="history-settings-btn" data-review-alarm="${i}" data-alarm-id="${escapeHtml(JSON.stringify([rows[i].source, item.key, item.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
     // Several lines of one kind in a row (journal messages) share one hint, after the last.
     const hint = hwHint(text, data);
     if (hint && hint !== (i + 1 < rows.length ? hwHint(rows[i + 1].text, data) : null)) diagnostics.push(hwRow('hw-note', `check: ${hint}`));
   });
+  if (rows.length > 8) issues.push('</details>');
   unchecked.forEach((h, index) => {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
@@ -711,11 +714,13 @@ function renderHardware(data) {
       if (h.reviewed.note) issues.push(hwRow('hw-note', h.reviewed.note));
     }
     const action = alarmAction({ ...h, kind: 'held' }, current);
-    if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
+    if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" data-alarm-id="${escapeHtml(JSON.stringify([h.source, h.key, h.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
   });
-  lastKnown.forEach(row => {
+  lastKnown.forEach((row, index) => {
     issues.push(hwRow('text-warning', `${row.text} — last known; not rechecked`));
     if (Number.isFinite(row.last_observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(row.last_observed)}`));
+    const action = alarmAction({ ...row, kind: 'last_known' }, current);
+    if (action) issues.push(`<button class="history-settings-btn" data-retire-collector="${index}" data-alarm-id="${escapeHtml(JSON.stringify([row.source, row.key, row.since]))}" ${action.enabled ? '' : 'disabled'}>${action.label}</button>`);
     if (row.reviewed) issues.push(hwRow('hw-note', 'Previously reviewed' + (row.reviewed.note ? ': ' + row.reviewed.note : '')));
   });
   persistence.forEach(error => issues.push(hwRow('text-warning', `Alarm history degraded: ${error}`)));
@@ -763,6 +768,11 @@ function renderHardware(data) {
       }
       return;
     }
+    const removedButton = event.target.closest('[data-retire-collector]');
+    if (removedButton && !removedButton.disabled) {
+      openAlarmRetirement(lastKnown[Number(removedButton.dataset.retireCollector)]);
+      return;
+    }
     const button = event.target.closest('[data-retire-alarm]');
     if (button && !button.disabled) {
       const held = unchecked[Number(button.dataset.retireAlarm)];
@@ -787,14 +797,16 @@ function alarmReviewable(row) {
 }
 // Shared UI eligibility; the server rechecks evidence and occurrence identity.
 function alarmAction(row, current, stale = false) {
-  if (!row || row.kind === 'last_known') return null;
+  if (!row) return null;
+  const removed = row.retirement === 'collector' && ['state', 'sensors'].includes(row.source);
+  if (row.kind === 'last_known' && !removed) return null;
   const pool = row.source === 'dashboard' && row.retirement === 'pool';
-  const action = row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
+  const action = row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool || removed ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
   const capability = current?.[action === 'retire' ? 'retirement' : 'review'];
   if (!action || !capability?.supported || !Number.isFinite(row.since)) return null;
-  const fresh = action === 'retire' && !pool || current.sources?.[row.source]?.status === 'ok';
+  const fresh = removed ? current.sources?.[row.source]?.status === 'missing' && current.sources[row.source].expected === false : action === 'retire' && !pool || current.sources?.[row.source]?.status === 'ok';
   return { action, enabled: !stale && fresh && capability.password_configured === true,
-    label: pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
+    label: removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
     title: !fresh ? 'Fresh evidence is required for this action' : !capability.password_configured ? 'Configure the settings password to make changes' : 'Requires the settings password' };
 }
 function openAlarmReview(alarm) { openAlarmRetirement(alarm, 'review'); }
@@ -803,10 +815,12 @@ function openAlarmRetirement(alarm, action = 'retire') {
   closeAlarmRetirement();
   const review = action === 'review';
   const pool = alarm.retirement === 'pool';
-  const title = review ? 'Mark evidence reviewed' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
+  const removed = alarm.retirement === 'collector';
+  const title = review ? 'Mark evidence reviewed' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
   const popup = document.createElement('div');
   popup.className = 'history-settings-popup alarm-action-popup';
   popup.returnFocus = document.activeElement;
+  popup.returnAlarmId = popup.returnFocus?.dataset?.alarmId;
   popup.setAttribute('role', 'dialog');
   popup.setAttribute('aria-label', title);
   popup.style.left = '50%';
@@ -818,7 +832,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
     <div class="hw-note" id="ar-alarm"></div>
     <div class="hw-note">${review
       ? 'Move this evidence to reviewed. New evidence will bring it back.'
-      : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
+      : removed ? 'Close this occurrence after uninstalling the collector. Its history stays; future faults are still monitored.' : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
     <label class="history-settings-row">Note (optional)
       <textarea id="ar-note" maxlength="2000" rows="3" placeholder="What did you check or change?"></textarea>
     </label>
@@ -832,7 +846,8 @@ function openAlarmRetirement(alarm, action = 'retire') {
     <div class="history-settings-status" id="ar-status" role="status"></div>`;
   popup.action = action;
   popup.alarm = { source: alarm.source, key: alarm.key, since: alarm.since,
-    ...(review ? { evidence: [...alarm.evidence] } : { unchecked_since: alarm.unchecked_since }) };
+    ...(removed ? { retirement: 'collector' } : {}),
+    ...(review ? { evidence: [...alarm.evidence] } : { unchecked_since: removed ? undefined : alarm.unchecked_since }) };
   popup.querySelector('#ar-alarm').textContent = alarm.text;
   popup.querySelector('#ar-cancel').addEventListener('click', () => closeAlarmRetirement(popup));
   popup.querySelector('#ar-confirm').addEventListener('click', () => submitAlarmRetirement(popup));
@@ -851,6 +866,7 @@ function closeAlarmRetirement(popup = alarmRetirementPopup) {
     popup.remove();
     alarmRetirementPopup = null;
     if (popup.returnFocus?.isConnected) popup.returnFocus.focus({ preventScroll: true });
+    else if (popup.returnAlarmId) Array.from(document.querySelectorAll('[data-alarm-id]')).find(button => button.dataset.alarmId === popup.returnAlarmId)?.focus({ preventScroll: true });
   }
 }
 
@@ -1066,7 +1082,7 @@ function servicesGridHTML(d, hours, width) {
     ...(d.bucket_sec < 60 ? { second: '2-digit' } : {}) });
   const end = d.start + d.count * d.bucket_sec;
   const windowed = hours > 0 && typeof d.now === 'number';
-  const to = windowed ? d.now : end, from = windowed ? to - hours * 3600 : d.start;
+  const to = windowed ? d.now : end, from = Number.isFinite(d.cutoff) ? d.cutoff : windowed ? to - hours * 3600 : d.start;
   const percent = seconds => (seconds / (to - from) * 100).toFixed(3) + '%';
   const track = `margin-left:${percent(d.start - from)};width:${percent(end - d.start)}`;
   // The history has names only; the addresses are in the config.
@@ -1092,9 +1108,8 @@ function servicesGridHTML(d, hours, width) {
       return `<span class="svc-cell ${cls}"${style} title="${escapeHtml(`${name}, ${when(from)} to ${when(from + d.bucket_sec)}: ${what}`)}"></span>`;
     }).join('');
     const u = uptimeText({ up, checks });
-    return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${u.text}</span>` +
-      `<span class="svc-cells"><span class="svc-track" style="${track}">${cells}</span>` +
-      label(name) + '</span>';
+    return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${label(name)}${u.text}</span>` +
+      `<span class="svc-cells"><span class="svc-track" style="${track}">${cells}</span></span>`;
   }).join('');
   const ticks = historyTicks(from * 1000, to * 1000, width).map(tick =>
     `<span style="left:${((tick.value / 1000 - from) / (to - from) * 100).toFixed(3)}%">${tick.label}</span>`).join('');
@@ -1211,7 +1226,7 @@ function alarmHistoryHTML(entry, width) {
   if (selected) {
     const row = selected.current;
     const action = alarmAction(row, current, entry.alarmCurrentStale);
-    const button = action ? `<button class="history-settings-btn" data-alarm-action="${action.action}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>` : '';
+    const button = action ? `<button class="history-settings-btn" data-alarm-action="${action.action}" ${action.enabled ? '' : 'disabled'} data-alarm-id="${escapeHtml(JSON.stringify([row.source, row.key, row.since]))}" title="${escapeHtml(action.title)}">${action.label}</button>` : '';
     const events = [...selected.events].reverse().map(event => {
       const observed = Number.isFinite(event.since) ? `<span>First observed: ${escapeHtml(alarmTime(event.since))}${event.since < from ? ' (before this range)' : ''}</span>` : '';
       const interval = Number.isFinite(event.active_for_s) && event.active_for_s >= 0 ? `<span>Observed interval: ${alarmInterval(event.active_for_s)}</span>` : '';
@@ -1252,9 +1267,9 @@ function renderAlarmHistory(entry) {
   const box = entry.card.querySelector('.chart-container');
   const scroll = box.querySelector('.alarm-lanes')?.scrollTop || 0;
   const focused = box.querySelector('[data-alarm-lane]:focus');
-  // Accepted limitation: refresh restores lane focus, not disclosure-summary
-  // focus. Expansion survives; defer broader focus tracking until it can be
-  // exercised with browser keyboard tests rather than adding fragile selectors.
+  const summary = box.querySelector('summary:focus')?.parentElement;
+  const focusedEvent = summary?.dataset.alarmEvent;
+  const focusedSection = ['.alarm-reviewed', '[data-alarm-identity]', '[data-alarm-legend]'].find(selector => summary?.matches(selector));
   const focusedId = focused ? entry.alarmGroups?.[Number(focused.dataset.alarmLane)]?.id : null;
   const focusedClass = focused?.classList.contains('alarm-lane') ? 'alarm-lane' : 'alarm-current-row';
   const reviewed = box.querySelector('.alarm-reviewed');
@@ -1277,6 +1292,8 @@ function renderAlarmHistory(entry) {
   }
   const focusedIndex = entry.alarmGroups.findIndex(group => group.id === focusedId);
   if (focusedIndex >= 0) box.querySelector(`.${focusedClass}[data-alarm-lane="${focusedIndex}"]`)?.focus({ preventScroll: true });
+  if (focusedSection) box.querySelector(focusedSection)?.querySelector('summary')?.focus({ preventScroll: true });
+  if (focusedEvent) Array.from(box.querySelectorAll('[data-alarm-event]')).find(event => event.dataset.alarmEvent === focusedEvent)?.querySelector('summary')?.focus({ preventScroll: true });
   box.onclick = event => {
     const lane = event.target.closest('[data-alarm-lane]');
     if (lane) {
@@ -1608,8 +1625,8 @@ function renderZfs(data) {
       + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot observed')} · limit ${s.max_age_hours} h + ${s.grace_minutes} min grace</div></div>`;
   });
   const state = data?.status || 'pending';
-  const unknown = state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
-  const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
+  const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
+  const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(data?.partial ? 'partial' : state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
   setHtml(content, note + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
   updateCardNoData('zfs', !!data);
   updateCardCritical('zfs', (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
@@ -3562,11 +3579,11 @@ function fetchHistoryData(hours = defaultHistoryHours, { force = false, field = 
     return forCaller(historyFetchInflight.get(key));
   }
   const base = historyCache.get(key);
-  // A backend that reports no clock (Lua) can't be topped up: serve the
+  // An older backend that reports no clock can't be topped up: serve the
   // cached window; Refresh still refetches it in full.
   if (!force && base && typeof base.now !== 'number') return Promise.resolve(base);
   // Top up a cached window. Fetch in full when there is none, when the backend
-  // doesn't report its clock (`now`: the Lua one), or when the window has
+  // doesn't report its clock (`now`), or when the window has
   // corrupt lines (their count is only right for a whole-window read).
   const since = base && typeof base.now === 'number' && !(base.skipped_lines > 0)
     ? new Date((base.now - HISTORY_SINCE_OVERLAP_SEC) * 1000).toISOString() : null;
@@ -3588,7 +3605,7 @@ function fetchHistoryData(hours = defaultHistoryHours, { force = false, field = 
         if (data.skipped_lines > 0) {
           if (!historySkippedWarned) {
             console.warn(`History file has ${data.skipped_lines} corrupt lines (skipped)`);
-            showError(`History: ${data.skipped_lines} corrupt lines skipped`);
+            showError(`History: ${data.skipped_lines} unreadable lines in scanned history`);
             historySkippedWarned = true;
           }
         } else historySkippedWarned = false;
@@ -3683,7 +3700,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
         const result = {};
         record.gpus.forEach(g => {
           // ?? not || so an unavailable metric is a null gap, not a fake 0
-          result['GPU ' + (g.index ?? 0)] = g.util_percent ?? null;
+          result[g.id || 'GPU ' + (g.index ?? 0)] = g.util_percent ?? null;
         });
         return result;
       }
@@ -3692,6 +3709,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
       // Per-GPU memory (array like drive-usage: [{ name, percent, gb }])
       if (record.gpus && record.gpus.length > 0) {
         return record.gpus.map(g => ({
+          id: g.id || 'GPU ' + (g.index ?? 0),
           name: 'GPU ' + (g.index ?? 0),
           percent: g.mem_percent ?? null,
           gb: g.mem_used_gb ?? null
@@ -3968,7 +3986,11 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           return v?.[gpuName] ?? null;
         });
         return {
-          label: gpuName,
+          label: (() => {
+            const gpu = records.flatMap(r => r.gpus || []).find(g => g.id === gpuName);
+            return gpu ? 'GPU ' + gpu.index : gpuName + ' (legacy)';
+          })(),
+          sensorKey: gpuName,
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
@@ -3986,7 +4008,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       records.forEach(r => {
         const v = extractHistoryValue(r, metric);
         if (v && Array.isArray(v)) {
-          v.forEach(g => { if (g.name) gpuNames.add(g.name); });
+          v.forEach(g => { if (g.id) gpuNames.add(g.id); });
         }
       });
       const gpus = Array.from(gpuNames);
@@ -3994,11 +4016,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         const data = records.map(r => {
           const v = extractHistoryValue(r, metric);
           if (!v || !Array.isArray(v)) return null;
-          const g = v.find(x => x.name === gpuName);
+          const g = v.find(x => x.id === gpuName);
           return g?.[unitType] ?? null;
         });
         return {
-          label: gpuName,
+          label: (() => {
+            const gpu = records.flatMap(r => r.gpus || []).find(g => g.id === gpuName);
+            return gpu ? 'GPU ' + gpu.index : gpuName + ' (legacy)';
+          })(),
+          sensorKey: gpuName,
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
@@ -4386,9 +4412,27 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           title: (ctx) => new Date(ctx[0].parsed.x).toLocaleString(),
           label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1)}${ctx.dataset.unitSuffix ?? displayUnit}`,
           afterLabel: (ctx) => {
-            if (!ctx.dataset.sensorKey || !datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) return '';
-            const row = ctx.dataset.sensorDetail;
-            return row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · ');
+            const notes = [];
+            const row = metric === 'temps' ? sensorRecordEntries(records[ctx.dataIndex], metric).find(r => r.key === ctx.dataset.sensorKey) : ctx.dataset.sensorDetail;
+            if (ctx.dataset.sensorKey && datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) {
+              notes.push(row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · '));
+            }
+            if (metric === 'temps' && Number.isFinite(row?.warning)) notes.push(`Recorded warning limit: ${row.warning}°C`);
+            if (metric === 'temps' && Number.isFinite(row?.critical)) notes.push(`Recorded critical limit: ${row.critical}°C`);
+            return notes.join('\n');
+          },
+          afterBody: items => {
+            if (!items.length) return [];
+            const record = records[items[0].dataIndex], notes = [];
+            const failed = Object.keys(record.collection?.failed || {});
+            if (failed.length) notes.push('Collection incomplete: ' + failed.join(', '));
+            if (metric === 'cpu' && record.collection) notes.push(`CPU samples: ${record.collection.cpu_samples}/${record.collection.samples}`);
+            if (metric === 'network' && record.collection?.network_complete) notes.push(`Complete interface samples: in ${record.collection.network_complete.in}/${record.collection.samples}, out ${record.collection.network_complete.out}/${record.collection.samples}`);
+            const prefix = metric === 'network' ? 'network.' : ['disk', 'disk-drives'].includes(metric) ? 'disk_io.' : null;
+            for (const cap of record.rate_capped || []) {
+              if (prefix && cap.metric.startsWith(prefix)) notes.push(`Rate capped: ${cap.interface || cap.drive || cap.device || cap.metric}, ${cap.samples}/${cap.of} samples; cap ${cap.cap} MB/s`);
+            }
+            return notes;
           },
           // Power: name the measured total without adding overlapping meters.
           footer: (items) => {
@@ -4493,7 +4537,7 @@ function historyGapMs(maxGapSeconds) {
 // is absent, null, or more than gapMs away. `times` are
 // the chart's labels (Dates).
 function historyPointAlone(values, times, i, gapMs, scopes = null) {
-  const missing = j => values[j] == null || Math.abs(times[j] - times[i]) > gapMs || (scopes && scopes[j] !== scopes[i]);
+  const missing = j => values[j] == null || Math.abs(times[j] - times[i]) > gapMs || (scopes !== null && scopes[j] !== scopes[i]);
   return missing(i - 1) && missing(i + 1);
 }
 
@@ -4725,7 +4769,17 @@ async function loadHistoryData(metric, hours, data) {
       return;
     }
     if (grid.ok && grid.data) {
-      box.innerHTML = servicesGridHTML(grid.data, hours, box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
+      entry.renderGrid = () => {
+        entry.gridWidth = box.clientWidth;
+        box.innerHTML = servicesGridHTML(grid.data, hours, box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
+      };
+      entry.renderGrid();
+      if (!entry.gridObserver && typeof ResizeObserver !== 'undefined') {
+        entry.gridObserver = new ResizeObserver(() => {
+          if (box.clientWidth !== entry.gridWidth) entry.renderGrid();
+        });
+        entry.gridObserver.observe(box);
+      }
       entry.hasGrid = true;
     } else if (entry.hasGrid) {
       showError(`History refresh failed (${grid.errorType || 'error'}) — showing last data`);
@@ -4820,6 +4874,7 @@ function removeHistoryCard(metric) {
     // Clear pending debounce timer to prevent memory leak
     if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
     if (entry.chart) entry.chart.destroy();
+    entry.gridObserver?.disconnect();
     entry.card.remove();
     historyCards.delete(metric);
     // Last card closed → drop the shared cache so a later "show" refetches.
@@ -5000,6 +5055,7 @@ function createHistorySettingsPopup() {
       </button>
     </div>
     <div class="history-settings-status" id="hs-status"></div>
+    <div class="hw-note" id="hs-storage"></div>
   `;
 
   document.body.appendChild(popup);
@@ -5052,6 +5108,8 @@ function fillHistorySettings(popup, data) {
   popup.querySelector('#hs-ping-enabled').checked = data.ping_enabled;
   popup.querySelector('#hs-processes-enabled').checked = !!data.processes_enabled;
   popup.querySelector('#hs-process-count').value = data.process_count ?? '';
+  const storage = popup.querySelector('#hs-storage');
+  if (storage) storage.textContent = data.storage ? (data.storage.error ? 'History storage measurement incomplete: ' + data.storage.error : `${(data.storage.bytes / 1048576).toFixed(1)} MiB in ${data.storage.files} history files and archives. Kept indefinitely.`) : '';
 }
 
 async function loadHistorySettings(popup = historySettingsPopup) {

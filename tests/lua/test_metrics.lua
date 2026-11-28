@@ -429,6 +429,10 @@ local pings = metrics.ping()
 check(#started == 2 and #read_back == 2, "one ping per safe target, all started together")
 check(pings.targets["192.0.2.1"].latency_ms == 1.23 and pings.targets["gateway.example"].error == "timeout"
     and pings.targets["-c 9; reboot"] == nil, "replies map to latency, silence to a timeout")
+metrics.init({ping_targets = "invalid"})
+check(metrics.ping().error ~= nil, "malformed target configuration is visible")
+metrics.init({ping_targets = {false, 12, {address = 12}}})
+check(next(metrics.ping().targets) == nil, "malformed target rows never execute commands")
 metrics.init({})
 check(metrics.ping().disabled == true, "no targets configured disables ping")
 

@@ -61,15 +61,19 @@ release:
 		|| { echo "error: V must be X.Y.Z (digits, no leading v), got '$(V)'"; exit 1; }
 	@! git rev-parse -q --verify "refs/tags/v$(V)" >/dev/null \
 		|| { echo "error: tag v$(V) already exists"; exit 1; }
-	@git diff --quiet HEAD -- VERSION CHANGELOG.md \
-		|| { echo "error: VERSION or CHANGELOG.md has uncommitted changes"; exit 1; }
+	@test "$$(git symbolic-ref --quiet --short HEAD)" = main \
+		|| { echo "error: releases must be made on main"; exit 1; }
+	@test -z "$$(git status --porcelain)" \
+		|| { echo "error: working tree must be clean"; exit 1; }
+	@awk -v next_version="$(V)" 'BEGIN {split(next_version,n,".")} {split($$0,c,"."); for(i=1;i<=3;i++) {if(n[i]+0>c[i]+0) exit 0; if(n[i]+0<c[i]+0) exit 1} exit 1}' VERSION \
+		|| { echo "error: V must be newer than VERSION"; exit 1; }
 	@awk '/^## \[Unreleased\]$$/ {u=1; next} u && /^## \[/ {exit} u && NF {found=1} END {exit !found}' CHANGELOG.md \
 		|| { echo "error: CHANGELOG.md has no '## [Unreleased]' section with entries"; exit 1; }
 	echo "$(V)" > VERSION
 	sed -i "s/^## \[Unreleased\]$$/## [Unreleased]\n\n## [$(V)] - $$(date +%F)/" CHANGELOG.md
 	git commit -m "Release v$(V)" VERSION CHANGELOG.md
 	git tag -a "v$(V)" -m "v$(V)"
-	@echo "now: git push origin main v$(V)"
+	@echo "now: git push --atomic origin main v$(V)"
 
 dep:
 	uv sync

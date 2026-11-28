@@ -949,6 +949,7 @@ _services_latest: dict[str, dict[str, Any]] = {}
 # record yet, staleness counts from here. Never reset, so a checker that has
 # died reads as stale.
 _services_started: float | None = None
+_services_uncertain_before: float | None = None
 
 
 async def _check_http_target(
@@ -1440,6 +1441,8 @@ def build_gpu_records(
             gpus.append(
                 {
                     "index": idx,
+                    "id": st.get("uuid")
+                    or json.dumps([_BOOT_ID or _MEASUREMENT_SCOPE, idx]),
                     "util_percent": _round(util, 1),
                     **_gpu_mem_fields(st),
                     # Seconds of thermal slowdown since driver load (cumulative:
@@ -1459,6 +1462,9 @@ def build_gpu_records(
             gpus.append(
                 {
                     "index": _parse_gpu_index(gpu),
+                    "id": json.dumps(
+                        [_BOOT_ID or _MEASUREMENT_SCOPE, _parse_gpu_index(gpu)]
+                    ),
                     "util_percent": _round(gpu.get("proc"), 1),
                     "mem_used_gb": None,
                     "mem_total_gb": None,
@@ -1803,191 +1809,119 @@ async def collect_history_sample(
         except Exception as e:
             logger.warning("Ping sample %d failed: %s", i, e)
 
-    # Collect samples over time
+    failures: dict[str, int] = {}
+    network_complete = {"in": 0, "out": 0}
+
+    def failed(source: str, error: object) -> None:
+        failures[source] = failures.get(source, 0) + 1
+        logger.warning("History %s: %s", source, error)
+
+    async def fetch_metric(plugin: str, default: Any, timeout: float = 5) -> Any:
+        try:
+            response = await client.get(
+                f"{glances_url}/api/4/{plugin}", timeout=timeout
+            )
+            if response.status_code == 404 and plugin == "gpu":
+                return default  # Glances need not provide a GPU plugin.
+            if response.status_code != 200:
+                raise ValueError(f"HTTP {response.status_code}")
+            data = response.json()
+            if not isinstance(data, type(default)):
+                raise ValueError("Unexpected response shape")
+            return data
+        except (httpx.HTTPError, OSError, ValueError) as error:
+            failed(plugin, error)
+            return default
+
+    # Independent sources share transport handling, not exception boundaries.
     burst_start: float = time.monotonic()
     client: httpx.AsyncClient
     async with _glances_client(recording=not live) as client:
-        i: int
         for i in range(sample_count):
-            e: Exception
+            iteration_start = time.monotonic()
+            cpu_data = await fetch_metric("cpu", {})
+            cpu_samples.append(cpu_data.get("total"))
+            for idx, core in enumerate(await fetch_metric("percpu", [])):
+                if isinstance(core, dict):
+                    percpu_samples.setdefault(idx, []).append(core.get("total"))
+                else:
+                    failed("percpu", "Invalid core row")
             try:
-                # Fetch CPU
-                cpu_resp: httpx.Response = await client.get(
-                    f"{glances_url}/api/4/cpu", timeout=5.0
-                )
-                if cpu_resp.status_code == 200:
-                    cpu_data: dict[str, Any] = cpu_resp.json()
-                    # Raw value (may be None if Glances reports null); compute_stats
-                    # drops non-numeric samples so this never crashes the record.
-                    cpu_samples.append(cpu_data.get("total"))
-
-                # Fetch per-core CPU (for the cross-core spread record). Keyed by
-                # enumerate index to match the live per-core chart (app.js).
-                percpu_resp: httpx.Response = await client.get(
-                    f"{glances_url}/api/4/percpu", timeout=5.0
-                )
-                if percpu_resp.status_code == 200:
-                    percpu_data: list[dict[str, Any]] = percpu_resp.json()
-                    idx: int
-                    core: dict[str, Any]
-                    for idx, core in enumerate(percpu_data):
-                        percpu_samples.setdefault(idx, []).append(core.get("total"))
-
-                # Per-core clock frequencies (sysfs; [] without cpufreq)
                 freq_samples.extend(await asyncio.to_thread(_read_cpu_freqs))
+            except OSError as error:
+                failed("cpu_freq", error)
 
-                # Fetch network I/O
-                net_resp: httpx.Response = await client.get(
-                    f"{glances_url}/api/4/network", timeout=5.0
-                )
-                if net_resp.status_code == 200:
-                    net_data: list[dict[str, Any]] = net_resp.json()
-                    # MB/s (match live view), summed over every interface but
-                    # loopback. Each interface is capped on its own: a counter
-                    # glitch is per interface, while the sum legitimately
-                    # exceeds one link's rate (bridges, veths and tunnels count
-                    # the same traffic again), so the total is never capped.
-                    rates_in: list[float | None] = []
-                    rates_out: list[float | None] = []
-                    iface: dict[str, Any]
-                    for iface in net_data:
-                        name: str = iface.get("interface_name") or ""
-                        if name.startswith("lo"):
-                            continue
-                        rates_in.append(
-                            caps.sample(
-                                iface.get("bytes_recv_rate_per_sec"),
-                                MAX_NETWORK_MBPS,
-                                ("network.in_mbps", name),
-                            )
-                        )
-                        rates_out.append(
-                            caps.sample(
-                                iface.get("bytes_sent_rate_per_sec"),
-                                MAX_NETWORK_MBPS,
-                                ("network.out_mbps", name),
-                            )
-                        )
-                    net_in_samples.append(_sum_known(rates_in))
-                    net_out_samples.append(_sum_known(rates_out))
-                else:
-                    logger.warning(
-                        "Network API returned status %d", net_resp.status_code
+            rates_in: list[float | None] = []
+            rates_out: list[float | None] = []
+            for iface in await fetch_metric("network", []):
+                if not isinstance(iface, dict):
+                    failed("network", "Invalid interface row")
+                    continue
+                name = str(iface.get("interface_name") or "")
+                if name.startswith("lo"):
+                    continue
+                rates_in.append(
+                    caps.sample(
+                        iface.get("bytes_recv_rate_per_sec"),
+                        MAX_NETWORK_MBPS,
+                        ("network.in_mbps", name),
                     )
-
-            except Exception as e:
-                # TODO: track which metrics failed and include in record for frontend to indicate partial data
-                logger.warning("Sample %d collection error: %s", i, e)
-
-            # A CPU/network exception must not suppress independent disk data.
-            disk_data: Any = None
-            try:
-                disk_resp: httpx.Response = await client.get(
-                    f"{glances_url}/api/4/diskio", timeout=5.0
                 )
-                if disk_resp.status_code == 200:
-                    disk_data = disk_resp.json()
-                else:
-                    logger.warning(
-                        "Disk IO API returned status %d", disk_resp.status_code
+                rates_out.append(
+                    caps.sample(
+                        iface.get("bytes_sent_rate_per_sec"),
+                        MAX_NETWORK_MBPS,
+                        ("network.out_mbps", name),
                     )
-            except Exception as e:
-                logger.warning("Disk IO sample %d failed: %s", i, e)
+                )
+            net_in_samples.append(_sum_known(rates_in))
+            net_out_samples.append(_sum_known(rates_out))
+            network_complete["in"] += bool(rates_in) and all(
+                v is not None for v in rates_in
+            )
+            network_complete["out"] += bool(rates_out) and all(
+                v is not None for v in rates_out
+            )
+            disk_data = await fetch_metric("diskio", [])
             disk_iter_samples.append(
                 await asyncio.to_thread(_disk_sample, disk_data, caps)
             )
 
-            # Ping (thread pool) concurrently with the wait for the next sample.
-            # The wait is paced against the burst's start, so neither the
-            # fetches above nor a dead target's 2 s timeout add to the burst:
-            # it lasts about sample_duration, not up to twice that. The last
-            # sample needs no wait (each Glances rate covers the slot before it).
-            next_at: float = burst_start + (i + 1) * sample_interval
+            # Keep the configured spacing without racing through overdue slots.
             await asyncio.gather(
                 ping_round(i) if ping_enabled else asyncio.sleep(0),
                 asyncio.sleep(
-                    max(0.0, next_at - time.monotonic()) if i < sample_count - 1 else 0
+                    max(0.0, iteration_start + sample_interval - time.monotonic())
+                    if i < sample_count - 1
+                    else 0
                 ),
             )
+        burst_elapsed = time.monotonic() - burst_start
 
-        # Fetch point-in-time metrics (only need one sample)
-        memory_data: dict[str, Any] = {}
-        swap_data: dict[str, Any] = {}
-        gpu_data: list[dict[str, Any]] = []
+        memory_data = await fetch_metric("mem", {})
+        swap_data = await fetch_metric("memswap", {})
+        gpu_data = await fetch_metric("gpu", [])
         temps_data: list[dict[str, Any]] = []
-        load_data: dict[str, Any] = {}
-
-        try:
-            mem_resp: httpx.Response = await client.get(
-                f"{glances_url}/api/4/mem", timeout=5.0
-            )
-            if mem_resp.status_code == 200:
-                memory_data = mem_resp.json()
-        except Exception as e:
-            logger.warning("History: failed to fetch mem: %s", e)
-
-        try:
-            swap_resp: httpx.Response = await client.get(
-                f"{glances_url}/api/4/memswap", timeout=5.0
-            )
-            if swap_resp.status_code == 200:
-                swap_data = swap_resp.json()
-        except Exception as e:
-            logger.warning("History: failed to fetch memswap: %s", e)
-
-        try:
-            gpu_resp: httpx.Response = await client.get(
-                f"{glances_url}/api/4/gpu", timeout=5.0
-            )
-            if gpu_resp.status_code == 200:
-                gpu_data = gpu_resp.json()
-        except Exception as e:
-            logger.warning("History: failed to fetch gpu: %s", e)
-
         try:
             temps_data = (await asyncio.to_thread(get_hw_sensors))["rows"]
-        except Exception as e:
-            logger.warning("History: failed to read hwmon sensors: %s", e)
-
-        try:
-            load_resp: httpx.Response = await client.get(
-                f"{glances_url}/api/4/load", timeout=5.0
-            )
-            if load_resp.status_code == 200:
-                load_data = load_resp.json()
-        except Exception as e:
-            logger.warning("History: failed to fetch load: %s", e)
-
-        # Process list, only when per-process history is on: Glances' point-in-time
-        # view (cpu_percent is over its own refresh interval), sanitized below.
-        process_data: list[Any] = []
-        if processes_enabled:
-            try:
-                proc_resp: httpx.Response = await client.get(
-                    f"{glances_url}/api/4/processlist", timeout=10.0
-                )
-                if proc_resp.status_code == 200:
-                    process_data = proc_resp.json()
-            except Exception as e:
-                logger.warning("History: failed to fetch processlist: %s", e)
-
-        # Fetch filesystem data for drive usage
+        except OSError as error:
+            failed("hwmon", error)
+        load_data = await fetch_metric("load", {})
+        process_data = (
+            await fetch_metric("processlist", [], 10) if processes_enabled else []
+        )
         fs_data: list[dict[str, Any]] = []
         try:
-            fs_resp: httpx.Response = await client.get(
-                f"{glances_url}/api/4/fs", timeout=5.0
+            fs_data = await asyncio.to_thread(
+                _shape_fs, await fetch_metric("fs", []), False
             )
-            if fs_resp.status_code == 200:
-                # De-dupe duplicate-device entries (e.g. PrivateTmp /tmp, /var/tmp
-                # bind mounts mirroring /) so filesystem space usage
-                # matches the live view. This fetch bypasses the proxy, so dedupe here.
-                fs_data = await asyncio.to_thread(_shape_fs, fs_resp.json(), False)
-        except Exception as e:
-            logger.warning("History: failed to fetch fs: %s", e)
+        except OSError as error:
+            failed("fs", error)
 
     # Stamped before the public-IP lookup, which takes seconds when the WAN is
     # down: exactly when the record's place on the time axis matters.
     recorded_at: str = datetime.now(timezone.utc).isoformat()
+    collection_elapsed = time.monotonic() - burst_start
 
     # Fetch IP info (point-in-time)
     ip_data: dict[str, Any] = {}
@@ -2001,6 +1935,16 @@ async def collect_history_sample(
     record: dict[str, Any] = {
         "timestamp": recorded_at,
         "duration_sec": sample_duration,
+        "collection": {
+            "elapsed_sec": round(collection_elapsed, 3),
+            "burst_elapsed_sec": round(burst_elapsed, 3),
+            "samples": sample_count,
+            "cpu_samples": sum(_num(v) is not None for v in cpu_samples),
+            "network_in_samples": sum(v is not None for v in net_in_samples),
+            "network_out_samples": sum(v is not None for v in net_out_samples),
+            "network_complete": network_complete,
+            "failed": failures,
+        },
     }
 
     def _gb(value: object) -> float | None:
@@ -2255,7 +2199,10 @@ def _apply_record_health(record: dict[str, Any]) -> None:
         logger.warning("History record is partial, missing %s", missing)
     else:
         APP.state.history_last_success = record.get("timestamp")
-        APP.state.history_last_error = None
+        failed = list(record.get("collection", {}).get("failed", {}))
+        APP.state.history_last_error = (
+            f"partial record, failed checks: {failed}" if failed else None
+        )
 
 
 async def history_recorder() -> None:
@@ -2322,18 +2269,22 @@ async def run_service_round(
 async def services_checker() -> None:
     """Background task: a round of service checks every services.check_interval
     seconds, the first one at once. Started only when http_targets is not empty."""
-    global _services_started
+    global _services_started, _services_uncertain_before
     _services_started = time.time()
     e: Exception
     try:
         cutoff: float = time.time() - SERVICES_UPTIME_HOURS[-1] * 3600
-        loaded: list[ServiceRound] = (
-            await asyncio.to_thread(_read_service_rounds, cutoff)
-        )[0]
+        loaded, truncated = await asyncio.to_thread(_read_service_rounds, cutoff)
+        _services_uncertain_before = (
+            (min(row[0] for row in loaded) if loaded else _services_started)
+            if truncated
+            else None
+        )
         _services_rounds.clear()
         _services_rounds.extend(loaded)
     except Exception as e:
         # Uptime then counts from this start; the checks themselves still run.
+        _services_uncertain_before = _services_started
         logger.error("Service checks: cannot read %s: %s", SERVICES_FILE, e)
     limits: httpx.Limits = httpx.Limits(max_keepalive_connections=0)
     client: httpx.AsyncClient
@@ -3358,10 +3309,35 @@ async def get_history_settings() -> Response:
                     "process_count": DEFAULT_HISTORY_PROCESS_COUNT,
                 },
                 "password_configured": PASSWORD_FILE.exists(),
+                "storage": await asyncio.to_thread(_history_storage),
             }
         ),
         media_type="application/json",
     )
+
+
+def _history_storage() -> dict[str, Any]:
+    """Stored bytes, including archives, without reading or changing records."""
+    total = count = 0
+    try:
+        for path in LOGS_DIR.iterdir():
+            if (
+                path.name in ("history.jsonl", "events.jsonl", "services.jsonl")
+                or path.name.startswith(("history-", "events-", "services-"))
+                and path.name.endswith((".jsonl", ".jsonl.gz"))
+            ):
+                total += path.stat().st_size
+                count += 1
+    except FileNotFoundError:
+        if LOGS_DIR.exists():
+            return {
+                "bytes": total,
+                "files": count,
+                "error": "History files changed during measurement; retry",
+            }
+    except OSError as error:
+        return {"bytes": total, "files": count, "error": str(error)}
+    return {"bytes": total, "files": count}
 
 
 _history_settings_lock: asyncio.Lock = asyncio.Lock()
@@ -3690,7 +3666,9 @@ async def services_history(hours: float = 24) -> Response:
     # failed disk read, so the worker never traverses changing live state.
     rounds: Iterable[ServiceRound] = tuple(_services_rounds)
     names: tuple[str, ...] = tuple(t.name for t in HTTP_TARGETS)
-    truncated: bool = False
+    truncated: bool = (
+        _services_uncertain_before is not None and start < _services_uncertain_before
+    )
     if names and hours > SERVICES_UPTIME_HOURS[-1]:
         e: Exception
         try:
@@ -3706,6 +3684,7 @@ async def services_history(hours: float = 24) -> Response:
                 "bucket_sec": bucket,
                 "count": count,
                 "now": now,
+                "cutoff": now - hours * 3600,
                 "truncated": truncated,
                 "targets": bucket_services(rounds, names, start, bucket, count),
             }
@@ -4688,6 +4667,7 @@ _mail_cache: dict[str, Any] = {"key": None, "result": None}
 
 def _get_mail_cached() -> dict[str, Any]:
     """Re-read the spool when its contents, identity or access metadata changes."""
+    global _mail_cache
     try:
         st: os.stat_result = os.stat(MAIL_SPOOL)
     except OSError:
@@ -4704,10 +4684,12 @@ def _get_mail_cached() -> dict[str, Any]:
         st.st_uid,
         st.st_gid,
     )
-    if _mail_cache["key"] != key:
-        _mail_cache["result"] = _get_mail()
-        _mail_cache["key"] = key
-    return _mail_cache["result"]
+    cached = _mail_cache
+    if cached["key"] == key:
+        return cached["result"]
+    result = _get_mail()
+    _mail_cache = {"key": key, "result": result}
+    return result
 
 
 @APP.get("/api/mail")
@@ -4762,7 +4744,10 @@ def _get_storage_health(
     # json.load accepts NaN/Infinity; int() of those raises, so they are an error.
     if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
         result["age_sec"] = int(time.time() - ts)
-        if result["age_sec"] > stale_sec:
+        if ts > time.time() + 5:
+            result["status"] = "error"
+            result["detail"] = "snapshot timestamp is in the future"
+        elif result["age_sec"] > stale_sec:
             result["status"] = "stale"
     else:
         # No ts (or a non-number) can never be "ok": nothing would ever go stale.
@@ -5087,6 +5072,7 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
         "alarms": [item["text"] for item in items],
         "alarm_items": items,
         "checked": [*hw["checked"], *host.checked],
+        "partial": host.partial,
         "notes": [*hw.get("notes", []), *host.notes],
     }
 
@@ -5492,6 +5478,11 @@ def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
                 if isinstance(seen.get("boot_id"), str)
                 else None,
                 "alarms": {k: a for k, a in seen["alarms"].items() if sound(k, a)},
+                **(
+                    {"zfs_observed_at": seen["zfs_observed_at"]}
+                    if _epoch(seen.get("zfs_observed_at"))
+                    else {}
+                ),
             }
     if (
         not isinstance(memory, dict)
@@ -5534,6 +5525,7 @@ def _collector_alarms(snapshot: dict[str, Any]) -> tuple[list[Any], list[str]] |
     checked: Any = snapshot.get("checked")
     if (
         snapshot.get("schema") != 1
+        or snapshot.get("status") in ("error", "missing")
         or not isinstance(items, list)
         or not _epoch(snapshot.get("ts"))
     ):
@@ -5676,7 +5668,8 @@ async def _track_alarms_once() -> None:
                 if capture is not None and capture == previous
                 else (),
             )
-            memory["dashboard"]["zfs_observed_at"] = capture
+            if capture is not None:
+                memory["dashboard"]["zfs_observed_at"] = capture
         except Exception:
             logger.exception("alarm history: cannot follow the server's own findings")
     await asyncio.to_thread(_append_events, events)
@@ -5893,7 +5886,10 @@ def held_rows(
     if snapshot is not None and _collector_alarms(snapshot) is None:
         return []
     return [
-        {"source": source, **{k: entry.get(k) for k in _ALARM_FIELDS}}
+        {
+            "source": source,
+            **{k: entry.get(k) for k in _ALARM_FIELDS if k != "severity" or k in entry},
+        }
         | {"unchecked_since": entry["unchecked_since"]}
         | (
             {"reviewed": entry["reviewed"]}
@@ -6070,6 +6066,8 @@ async def alarms() -> Response:
     ]
     body["persistence"] = {**_alarm_io_errors, **zfs.persistence_errors}
     body["sources"]["dashboard"]["status"] = hw.get("status", "ok")
+    if hw.get("partial"):
+        body["sources"]["dashboard"]["partial"] = True
     body["retirement"] = {
         "supported": True,
         "password_configured": PASSWORD_FILE.exists(),
@@ -6078,6 +6076,12 @@ async def alarms() -> Response:
     for row in body["active"]:
         if row["source"] == "dashboard" and _missing_pool_name(row.get("key", "")):
             row["retirement"] = "pool"
+    for row in body["last_known"]:
+        if (
+            row["source"] in ("state", "sensors")
+            and body["sources"][row["source"]].get("expected") is False
+        ):
+            row["retirement"] = "collector"
     return Response(content=json.dumps(body), media_type="application/json")
 
 
@@ -6181,9 +6185,10 @@ async def _retire_held_alarm(
     source: str,
     key: str,
     since: float,
-    unchecked_since: float,
+    unchecked_since: float | None,
     note: str = "",
     action_id: str | None = None,
+    removed: bool = False,
 ) -> Response:
     """Forget one held occurrence, never suppress future observations of its key."""
     global _alarm_memory, _alarm_memory_saved
@@ -6193,7 +6198,8 @@ async def _retire_held_alarm(
         )
         if (
             entry.get("since") != since
-            or entry.get("unchecked_since") != unchecked_since
+            or not removed
+            and entry.get("unchecked_since") != unchecked_since
         ):
             return Response(
                 content=json.dumps(
@@ -6227,6 +6233,14 @@ async def _retire_held_alarm(
                 media_type="application/json",
             )
         hidden: Any = current.get("alarm_hidden")
+        if removed and (
+            source not in ("state", "sensors")
+            or current.get("status") != "missing"
+            or await asyncio.to_thread(_collector_expected, source, current)
+        ):
+            return _alarm_response(
+                409, error="Collector removal is not confirmed; refresh and try again"
+            )
         if (isinstance(hidden, list) and key in hidden) or any(
             isinstance(item, dict) and item.get("key") == key
             for item in (current.get("alarm_items") or [])
@@ -6248,7 +6262,11 @@ async def _retire_held_alarm(
             "source": source,
             "event": "retired",
             **{field: entry[field] for field in _ALARM_FIELDS if field in entry},
-            "unchecked_since": unchecked_since,
+            **(
+                {"reason": "collector_removed"}
+                if removed
+                else {"unchecked_since": unchecked_since}
+            ),
             **({"note": note} if note else {}),
             **({"action_id": action_id} if action_id else {}),
         }
@@ -6374,6 +6392,10 @@ async def _apply_alarm_action(
         if source == "dashboard" and _missing_pool_name(key):
             return await _retire_pool_alarm(key, since, note, action_id)
         unchecked_since = body.get("unchecked_since")
+        if body.get("retirement") == "collector" and source in ("state", "sensors"):
+            return await _retire_held_alarm(
+                source, key, since, None, note, action_id, removed=True
+            )
         if not _epoch(unchecked_since):
             return _alarm_response(
                 400, error="unchecked_since must identify a held alarm"

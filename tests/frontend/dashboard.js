@@ -1978,6 +1978,9 @@ function testServicesCard() {
   assert(hour.includes('grid-template-columns:84px '));
   const ticks = hour.match(/<span style="left:[0-9.]+%">\d\d:\d\d<\/span>/g) || [];
   assert(ticks.length >= 5, 'the charts\' time ticks under the cells');
+  const clamped = context.servicesGridHTML({start: 660, bucket_sec: 60, count: 60, now: 4200, cutoff: 600,
+    targets: {pages: Array(60).fill([1, 0])}}, 24, 1000);
+  assert(clamped.includes('margin-left:1.667%;width:100.000%'), 'server window wins over requested hours');
   assert(context.servicesGridHTML({ targets: {} }).includes('No services configured'));
 }
 
@@ -2148,7 +2151,7 @@ function testHardwareIndependentSources() {
 async function testPowerHistoryPerRecord() {
   const context = liveContext([]);
   Object.assign(context, {
-    HISTORY_METRICS: { power: { perDevice: true, unit: ' W' }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
+    HISTORY_METRICS: { gpu: { perDevice: true, unit: '%' }, 'gpu-mem': { perDevice: true, unit: '%' }, network: { dual: true, unit: ' MB/s' }, power: { perDevice: true, unit: ' W' }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
     CHART_TICK: {}, CHART_GRID: {}, CHART_FONT_SIZE: 16, HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     axisNumber: v => v,
     Chart: class {
@@ -2161,6 +2164,26 @@ async function testPowerHistoryPerRecord() {
   });
   evaluate(context, between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
     between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+
+  const gpuRecords = [
+    {timestamp: '2026-11-24T12:00:00Z', gpus: [{id: 'GPU-a', index: 0, util_percent: 10, mem_percent: 20}]},
+    {timestamp: '2026-11-24T12:10:00Z', gpus: [{id: 'GPU-a', index: 1, util_percent: 30, mem_percent: 40}, {id: 'GPU-b', index: 0, util_percent: 50, mem_percent: 60}]},
+  ];
+  for (const metric of ['gpu', 'gpu-mem']) {
+    const chart = context.createHistoryChart('canvas', metric, gpuRecords);
+    assert.deepEqual(plain(chart.data.datasets.find(d => d.sensorKey === 'GPU-a').data), metric === 'gpu' ? [10, 30] : [20, 40]);
+    assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-b').data[0], null, 'replacement does not inherit the old index history');
+  }
+  const limited = warning => ({timestamp: '2026-11-24T12:00:00Z', sensor_schema: 1, temps: {probe: 50},
+    sensor_meta: {temps: {probe: {label: 'Probe', source: 'hwmon', unit: 'C', warning, critical: 90}}}});
+  const limits = context.createHistoryChart('canvas', 'temps', [limited(60), limited(70)]);
+  const probe = limits.data.datasets.find(d => d.label === 'Probe');
+  const tooltip = i => limits.options.plugins.tooltip.callbacks.afterLabel({dataset: probe, dataIndex: i});
+  assert(tooltip(0).includes('60°C') && tooltip(1).includes('70°C'), 'limits belong to the hovered observation');
+  const capped = context.createHistoryChart('canvas', 'network', [{timestamp: '2026-11-24T12:00:00Z',
+    network: {in_mbps: {avg: 100}, out_mbps: {avg: 0}},
+    rate_capped: [{metric: 'network.in_mbps', interface: 'eth0', cap: 100, samples: 1, of: 3}]}]);
+  assert(capped.options.plugins.tooltip.callbacks.afterBody([{dataIndex: 0}]).some(note => note.includes('eth0, 1/3 samples; cap 100 MB/s')));
   const record = power => ({ timestamp: '2026-11-24T12:00:00Z', power });
   const plot = records => context.createHistoryChart('canvas', 'power', records, 'percent', 24, 'stack');
   const column = (chart, index) => plain(Object.fromEntries(chart.data.datasets
@@ -2497,7 +2520,7 @@ async function testAlarmHistoryRefresh() {
 function testAlarmHistoryFocus() {
   const context = liveContext([]);
   evaluate(context, between(app, 'function renderAlarmHistory', '// Shared by the Hardware health'));
-  let focusedIndex, currentRow = false;
+  let focusedIndex, currentRow = false, disclosureFocus = false, restoredDisclosure = false;
   let identity = { open: true }, legend = { open: true };
   let event = { open: true, dataset: { alarmEvent: 'same-occurrence' } };
   const groups = [{ id: 'first' }, { id: 'second' }];
@@ -2507,7 +2530,8 @@ function testAlarmHistoryFocus() {
     querySelectorAll(selector) { return selector === '[data-alarm-event]' || selector === '[data-alarm-event][open]' && event.open ? [event] : []; },
     querySelector(selector) {
       if (selector === '[data-alarm-identity]') return identity;
-      if (selector === '[data-alarm-legend]') return legend;
+      if (selector === '[data-alarm-legend]') return Object.assign(legend, {querySelector: () => ({focus: () => { restoredDisclosure = true; }})});
+      if (selector === 'summary:focus' && disclosureFocus) return {parentElement: {dataset: {}, matches: s => s === '[data-alarm-legend]'}};
       if (selector === '[data-alarm-lane]:focus') return {
         dataset: { alarmLane: '0' }, classList: { contains: () => !currentRow },
       };
@@ -2533,6 +2557,9 @@ function testAlarmHistoryFocus() {
   assert.equal(identity.open, false, 'refresh also preserves a collapsed disclosure');
   assert.equal(legend.open, false);
   assert.equal(event.open, false);
+  disclosureFocus = true;
+  context.renderAlarmHistory(entry);
+  assert(restoredDisclosure, 'refresh restores the focused disclosure summary');
 }
 
 function testModernAlarmPresentation() {
@@ -2561,6 +2588,11 @@ function testModernAlarmPresentation() {
   context.renderHardware({});
   assert(html().includes('Retire removed pool'));
   assert.equal(context.critical, true);
+  const removed = {source: 'state', key: 'journal/old', since, kind: 'last_known', retirement: 'collector'};
+  assert(context.alarmAction(removed, current).enabled, 'confirmed collector removal uses retirement');
+  current.sources.state.expected = true;
+  assert(!context.alarmAction(removed, current).enabled, 'missing alone does not permit retirement');
+  current.sources.state.expected = false;
   current.reviewed = [{ source: 'state', key: 'journal/x', text: 'Reviewed', since, evidence: ['a'] }];
   assert.equal(context.alarmAction({ ...current.reviewed[0], kind: 'reviewed' }, current), null);
   context.dataCache.alarms.lastUpdate = 0;

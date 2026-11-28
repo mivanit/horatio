@@ -639,7 +639,7 @@
         return pair;
       });
     });
-    return { start, bucket_sec: bucket, count, now: t, truncated: false, targets };
+    return { start, bucket_sec: bucket, count, cutoff: t - hours * 3600, now: t, truncated: false, targets };
   }
 
   // ---- routing ------------------------------------------------------------

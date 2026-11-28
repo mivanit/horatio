@@ -108,6 +108,16 @@ def test_local_changes_are_refused(repos: Repos) -> None:
     assert repos.head() == "v0.1.0" and repos.ran() is None
 
 
+def test_named_branch_uses_fetched_revision(repos: Repos) -> None:
+    repos.commit("0.1.0")
+    repos.clone()
+    repos.commit("0.2.0", stub=True)
+    result = repos.update("main")
+    assert result.returncode == 0, result.stderr
+    assert repos.head() == "v0.2.0"
+    assert repos.ran() == ""
+
+
 def test_a_checkout_ahead_of_the_newest_release_moves_only_when_named(
     repos: Repos,
 ) -> None:

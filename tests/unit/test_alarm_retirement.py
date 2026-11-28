@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -86,6 +87,54 @@ def test_retirement_persists_history_and_allows_recurrence(
     assert raised[0]["event"] == "raised"
     assert raised[0]["since"] == STAMP + 180
     assert not raised[0].get("initial")
+
+
+@pytest.mark.parametrize("blocker", [None, "marker", "unit", "snapshot", "occurrence"])
+def test_removed_collector_retirement_requires_fresh_removal_evidence(
+    payload: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocker: str | None,
+) -> None:
+    import server
+
+    units = tmp_path / "units"
+    units.mkdir()
+    marker = tmp_path / "collectors-disabled"
+    marker.write_text("uninstalled")
+    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (units,))
+    monkeypatch.setattr(server, "COLLECTORS_DISABLED_FILE", marker)
+    key = "journal/removed"
+    server.observe_alarms(
+        server._alarm_memory, "state", [{"key": key, "text": "Old fault"}], [key], STAMP
+    )
+    body = {
+        "source": "state",
+        "key": key,
+        "since": STAMP,
+        "password": "correct",
+        "retirement": "collector",
+    }
+    if blocker == "marker":
+        marker.unlink()
+    elif blocker == "unit":
+        (units / "horatio-collect.service").write_text("installed")
+    elif blocker == "snapshot":
+        monkeypatch.setattr(
+            server, "_get_storage_health", lambda *args: {"status": "error"}
+        )
+    elif blocker == "occurrence":
+        body["since"] = STAMP - 1
+    before = server.EVENTS_FILE.read_bytes()
+    response = asyncio.run(server.retire_alarm(request(body)))
+    assert response.status_code == (409 if blocker else 200)
+    if blocker:
+        assert server.EVENTS_FILE.read_bytes() == before
+        assert key in server._alarm_memory["state"]["alarms"]
+    else:
+        assert key not in server._alarm_memory["state"]["alarms"]
+        assert server.EVENTS_FILE.read_bytes().startswith(before)
+        assert server._read_events()[-1]["reason"] == "collector_removed"
 
 
 def test_retirement_rejects_active_or_changed_occurrences(

@@ -243,6 +243,7 @@ def pool_findings(
     if errors_complete and data is not None:
         found.checked.append(f"zfs/{name}/errors")
     else:
+        found.partial = True
         found.notes.append(f"zfs {name}: error counters incomplete")
     if errors or data:
         found.alarms.append(
@@ -256,15 +257,18 @@ def pool_findings(
     # their GUID so renamed paths cannot inherit or resolve another disk's alarm.
     spares: Any = pool.get("spares", {})
     if not isinstance(spares, dict):
+        found.partial = True
         found.notes.append(f"zfs {name}: spare inventory unreadable")
         spares = {}
     for label, spare in spares.items():
         if not isinstance(spare, dict):
+            found.partial = True
             found.notes.append(f"zfs {name}: spare {label} unreadable")
             continue
         guid: int | None = _counter(spare.get("guid"))
         spare_state: Any = spare.get("state")
         if not guid:
+            found.partial = True
             found.notes.append(f"zfs {name}: spare {label} identity unreadable")
             continue
         key: str = f"zfs/{name}/spare/{guid}/state"
@@ -287,6 +291,7 @@ def pool_findings(
                 }
             )
         else:
+            found.partial = True
             found.notes.append(f"zfs {name}: spare {label} state unreadable")
     scan: Any = pool.get("scan_stats")
     if scan is None:
@@ -296,6 +301,7 @@ def pool_findings(
         )
         return found
     if not isinstance(scan, dict):
+        found.partial = True
         found.notes.append(f"zfs {name}: scan state unreadable; scrub age unknown")
         return found
     function: str = str(scan.get("function", ""))
@@ -308,6 +314,7 @@ def pool_findings(
     elif function == "SCRUB" and scan_state == "FINISHED":
         ended: int | None = _counter(scan.get("end_time"))
         if ended is None or not 0 < ended <= now:
+            found.partial = True
             found.notes.append(f"zfs {name}: last scrub completion time unknown")
             return found
         found.checked.extend(
@@ -323,6 +330,7 @@ def pool_findings(
                 }
             )
     else:
+        found.partial = True
         found.notes.append(
             f"zfs {name}: last scan was a {function.lower() or 'scan'}"
             f" ({scan_state.lower() or 'unknown'}); scrub age unknown"
@@ -347,6 +355,7 @@ def zfs_findings(
         float(scrub_max_days)
         if isinstance(scrub_max_days, (int, float))
         and not isinstance(scrub_max_days, bool)
+        and 0 < scrub_max_days < float("inf")
         else SCRUB_MAX_DAYS
     )
     configured: set[str] = (
@@ -369,6 +378,7 @@ def zfs_findings(
     found: Findings = Findings(checked=["zfs/unreadable", "zfs/json-unsupported"])
 
     def unreadable(why: str) -> tuple[Findings, dict[str, Any]]:
+        found.partial = True
         if expected:
             found.alarms.append(
                 {
@@ -433,7 +443,7 @@ def zfs_findings(
             }
         )
     _remember_pools(found, summary, expected, seen, seen_file)
-    return found, {"status": "ok", "pools": summary}
+    return found, {"status": "ok", "pools": summary, "partial": found.partial}
 
 
 def _remember_pools(
@@ -679,6 +689,7 @@ def storage_details(
         )
         found.checked.append("zfs/capacity-unreadable")
     except (ValueError, OSError, Hung) as error:
+        found.partial = True
         result["capacity_error"] = str(error)
         if expected:
             found.alarms.append(
@@ -727,6 +738,7 @@ def storage_details(
             )
         result.update(datasets=datasets, datasets_status="ok")
     except (ValueError, OSError, Hung) as error:
+        found.partial = True
         result["datasets_error"] = str(error)
         found.notes.append(f"zfs: dataset space unavailable ({error})")
 

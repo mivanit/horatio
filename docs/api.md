@@ -168,6 +168,11 @@ alarm keys, `key` and `since` are `null`.
 See [alarms](operations.md#alarms) for the host checks, lifecycle, and interpretation
 of stale or held findings; [configuration](configuration.md) owns the configurable rules.
 
+The dashboard source can report `partial: true` when a host check cannot establish
+coverage, including incomplete ZFS counters or scan information. Present findings
+remain actionable; an empty finding list is not an all-clear for those checks.
+Collector timestamps more than five seconds in the future are unavailable evidence.
+
 ### `POST /api/alarms/retire`
 
 An active missing-pool row can advertise `retirement: "pool"`. For that row,
@@ -181,6 +186,13 @@ are monitored again; no permanent ignore rule is created.
 Pool expectation removal and alarm persistence are separate writes. On partial
 failure the error says if the expectation was already removed; refresh before
 retrying. A successful pool retirement records `reason: "pool_removed"`.
+
+A last-known collector fault can advertise `retirement: "collector"` after
+intentional uninstallation. Submit `{source, key, since, retirement: "collector",
+password, note?}`. The server rechecks the occurrence, trusted uninstall marker,
+absence of collector units and missing snapshot. Stale or unreadable snapshots
+cannot authorize removal. Success records `reason: "collector_removed"`; no
+retained history or hardware is changed.
 
 Close a held occurrence with a JSON body containing
 `{source, key, since, unchecked_since, password, note?}`. The optional `note` is a
@@ -244,7 +256,7 @@ review becoming inapplicable because complete evidence is unavailable
 | `raised` | First recorded observation of this occurrence; `initial` distinguishes an already-present finding. |
 | `changed` | Updated reading (`value`, with previous `was`) or new underlying entries (`reason: "new_evidence"`). |
 | `cleared` | No longer reported after the required checks; `active_for_s` is observed elapsed time, not proof of an uninterrupted fault. |
-| `retired` | Explicit closure, with `unchecked_since` for held alarms or `reason: "pool_removed"` for pool retirement, and optional operator `note`. |
+| `retired` | Explicit closure, with `unchecked_since` for held alarms or `reason: "pool_removed"` / `"collector_removed"` for intentional removal, and optional operator `note`. |
 | `expired` | Held too long without a re-check; includes `unchecked_since`. |
 | `reviewed` | Operator reviewed this `evidence`, with optional `note`. |
 | `reopened` | Review no longer applies; `reason` is `new_evidence` or `evidence_unavailable`. |
@@ -311,6 +323,17 @@ rewritten, deleted or merged during this transition.
 it. `skipped_lines` counts unreadable lines in everything the server parsed,
 which can extend further back than the records returned.
 
+New Python records include `collection` with actual `elapsed_sec` and
+`burst_elapsed_sec`, attempted `samples`, readable CPU/network sample counts,
+`network_complete` counts per direction, and `failed` source counts. These describe
+attempted observations, not continuous coverage between records. `duration_sec`
+retains its configured-duration meaning. Network completeness covers interfaces
+returned by Glances, not proof that every host interface was discovered.
+
+Per-GPU utilization/memory history includes `gpus[].id`: UUID when available,
+otherwise a boot/process-scoped index. Legacy records remain separate. Recorded
+sensor limits and `rate_capped` notes are available in history tooltips.
+
 See [history configuration](configuration.md) for recording intervals, read limits,
 and rate caps, and [operations](operations.md) for stored files and merging history.
 
@@ -329,7 +352,7 @@ For schema-1 temperatures each row also includes `sensor_schema` and
 |---|---|
 | `POST /api/history/record` | Record now, rate-limited. |
 | `GET /api/history/raw` | Download `history.jsonl` as recorded, including rates capped when each record was taken, without re-capping. Requires a password. |
-| `GET /api/history/settings` | Current recording settings. |
+| `GET /api/history/settings` | Current recording settings and `storage: {bytes, files, error?}` for retained history files/archives. |
 | `POST /api/history/settings` | Update recording settings; JSON body with settings and `password`. Changes revert to `config.json` on restart. |
 
 See [authentication](#authentication) for password transport and
@@ -375,7 +398,7 @@ for installation, configuration paths, and service behavior.
 - Temperature readings include a history `key` derived from physical topology
   where available. Readings without a reliable, unique identity remain visible
   live but have `key: false` and are omitted from history with a log diagnostic.
-- History reads accept `hours` but do not implement `since`, `cutoff`, or `now`.
+- History reads accept `hours` and report `cutoff` and `now`; they do not filter by `since`.
   They read at most the newest 4 MiB and report `truncated` when the range does not
   fit. The only `/api/history/field/{name}` route is `temps`. Lua history does not
   apply the Python rate caps.

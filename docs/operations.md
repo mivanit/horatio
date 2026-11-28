@@ -87,9 +87,18 @@ After pulling a source update, run the installer before restarting the service.
 The Python entrypoint is `python/server.py`; there is deliberately no root-level
 `server.py` compatibility launcher. The installer updates the service command.
 
+Linux `--update main` resolves the freshly fetched remote branch. OpenWrt updates
+serialize with `.update-lock` and clean only their own temporary directory. After
+a killed update, verify no update is running before removing a stale lock. Existing
+configuration backups are preserved using numbered names, and failed readiness
+checks return failure. Updates still modify the installation in place; this is
+not automatic rollback or power-loss recovery.
+
 ### Versions and updates
 
-Releases are `vX.Y.Z` git tags, with notes in [`CHANGELOG.md`](../CHANGELOG.md). `VERSION`
+Releases are `vX.Y.Z` git tags, with notes in [`CHANGELOG.md`](../CHANGELOG.md).
+`make release` requires a clean `main` checkout and a version greater than
+`VERSION`; it prints an atomic branch-and-tag push command. `VERSION`
 holds the number and changes only in a release, so `main`'s `VERSION` is the newest one.
 The page footer shows the running version, and `GET /api/version` gives `{version, build}`
 (`build`: the commit `install.sh` installed, from `git describe`, or null).
@@ -206,7 +215,8 @@ not proof that hardware at that location was never replaced. Missing stable IDs
 use boot-scoped identities (or a process token if the boot ID is unavailable).
 Ambiguous duplicate IDs are observation-scoped, preserving both readings without
 inventing continuity. RAPL domains are boot-scoped. This schema covers sensor
-readings; GPU utilization history still uses its existing indexes.
+readings. GPU utilization and memory history also use UUIDs when available,
+otherwise boot/process-scoped indexes; old index-only records remain separate.
 
 Mixed history windows keep older sensor series separate and label them legacy.
 No old record is migrated, deleted, or silently joined to a new identity.
@@ -218,6 +228,11 @@ matches a device today does not prove which device produced an older reading.
 Neither history nor remembered alarms are automatically merged by label or GPU
 index. Display aliases change names only; they do not join series. Obsolete held
 alarms can be retired as described below.
+
+History settings shows the total bytes and file count of retained metric,
+service and event logs and their archives (router: metric history). It scans file
+metadata on demand, not record contents. Measurement errors are shown explicitly.
+History remains intentionally permanent; storage reporting never prunes files.
 
 ## Alarms
 
