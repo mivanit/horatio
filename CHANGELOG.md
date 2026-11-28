@@ -5,6 +5,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Keep the rest of a history record when reading hardware sensors or shaping
+  filesystems fails for any reason, not only an I/O error; the failure is counted
+  against that source.
+
 - Normalize physical-drive health once for live readings and recording; preserve
   unmatched collector evidence and keep health visibility independent of I/O
   exclusions. Filesystem aliases have consistent selectors and labels.

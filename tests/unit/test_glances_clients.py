@@ -223,6 +223,27 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
         )
 
 
+@pytest.mark.parametrize("source", ["hwmon", "fs"])
+@pytest.mark.parametrize("error", [KeyError("label"), TypeError("row"), OSError("io")])
+def test_local_reader_failure_costs_only_its_own_source(
+    sampler: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    error: Exception,
+) -> None:
+    def broken(*args: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(
+        sampler, {"hwmon": "get_hw_sensors", "fs": "_shape_fs"}[source], broken
+    )
+    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    assert record["cpu"]["avg"] == 10
+    assert record["memory"]["percent"] == 40
+    assert record["network"]["in_mbps"]["avg"] == 2
+    assert record["collection"]["failed"] == {source: 1}
+
+
 @pytest.mark.parametrize("bad", [None, {}, {"interface_name": 12}])
 def test_network_completeness_is_per_sample_and_direction(
     sampler: ModuleType,

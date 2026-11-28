@@ -1915,10 +1915,12 @@ async def collect_history_sample(
         memory_data = await fetch_metric("mem", {})
         swap_data = await fetch_metric("memswap", {})
         gpu_data = await fetch_metric("gpu", [])
+        # These two parse local files, so a bug or an odd row is as likely as an
+        # OSError. Whatever they raise costs this source, never the record.
         temps_data: list[dict[str, Any]] = []
         try:
             temps_data = (await asyncio.to_thread(get_hw_sensors))["rows"]
-        except OSError as error:
+        except Exception as error:
             failed("hwmon", error)
         load_data = await fetch_metric("load", {})
         process_data = (
@@ -1931,7 +1933,7 @@ async def collect_history_sample(
                 await fetch_metric("fs", []),
                 _live_dataset_rates if live else _recorded_dataset_rates,
             )
-        except (OSError, ValueError) as error:
+        except Exception as error:
             failed("fs", error)
 
     # Stamped before the public-IP lookup, which takes seconds when the WAN is
