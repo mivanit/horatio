@@ -122,6 +122,28 @@ def test_invalid_values_remain_gaps_and_zero_is_a_reading() -> None:
     assert m.reading("hwmon", "temps", "x", "Cold", -10, "C")["value"] == -10
 
 
+def test_smart_temperatures_use_only_current_associated_rows() -> None:
+    import measurements as m
+
+    current = {
+        "device": "sda",
+        "serial": "current",
+        "health_status": "ok",
+        "temperature_c": 40,
+        "observed_at": 123,
+    }
+    rows = [
+        current,
+        {**current, "serial": "old", "collector_only": True},
+        {**current, "serial": "stale", "health_status": "stale"},
+    ]
+    reading = m.drives(rows, "boot")
+    assert len(reading) == 1
+    assert reading[0]["value"] == 40
+    assert reading[0]["observed_at"] == 123
+    assert (reading[0]["warning"], reading[0]["critical"]) == (50, 60)
+
+
 def test_history_projection_and_text_preserve_descriptors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -5,6 +5,19 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Normalize physical-drive health once for live readings and recording; preserve
+  unmatched collector evidence and keep health visibility independent of I/O
+  exclusions. Filesystem aliases have consistent selectors and labels.
+- Separate live and recording ZFS rate baselines. Update drive-rate text without
+  rebuilding health details or depending on the slower health refresh.
+- Preserve supplied alarms during incomplete dashboard checks and display existing
+  ZFS findings on its card. Failed commands do not invent expected pools, and
+  events completing during a ZFS observation are not classified as future events.
+- Allow disabling SMART overdue warnings globally or per serial while retaining
+  test reports and failure alarms. Remove the declined Lua config fallbacks.
+- Fix collector, chart, installer and state fixtures so the full suites complete;
+  use the native Nixio filesystem API for Lua history storage accounting.
+
 - Preserve other recorded metrics when filesystem responses are malformed; count
   rejected network rows as incomplete and include late reads in collection timing.
 - Carry router temperature-history window bounds through its endpoint; label GPU
@@ -25,7 +38,7 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - Use GPU UUIDs for utilization/memory history, show recorded temperature limits and
   rate caps in tooltips, and report retained history storage size in settings.
   Preserve alarm disclosure/dialog focus.
-- Validate router history/ping settings and scrub-age limits. Router history now
+- Validate scrub-age limits. Router history now
   reports its time window; mail cache entries publish coherent keys and results.
 - Follow fetched named branches during Linux updates. Serialize router updates,
   preserve earlier config backups and fail on readiness errors. Require clean main
@@ -55,10 +68,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   Duplicate names no longer overwrite other sources. GPU UUIDs identify sensor
   channels when available; uncertain identities explicitly limit continuity.
   Old history remains untouched and readable as separate legacy series.
-- Show power meters independently. Overlapping CPU/GPU/RAPL readings and PSU
-  inputs are never summed, stacked, or presented as a lower bound. Headline power
-  and PSU warnings require a measured whole-machine total; otherwise the total
-  is unavailable. API clients should support the new `sensor_schema: 1` records.
+- Show power meters independently. Headline power requires a measured whole-machine
+  total; otherwise it is unavailable. The PSU warning can use known CPU/GPU parts
+  without summing overlapping meters or creating a recorded total.
+  API clients should support the new `sensor_schema: 1` records.
 
 - Fan history labels use recorded metadata instead of the latest live inventory;
   older IDs honor aliases and have readable fallbacks before the first poll.

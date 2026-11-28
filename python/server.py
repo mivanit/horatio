@@ -94,12 +94,12 @@ THEMES_DIR: Final[Path] = ROOT_DIR / "themes"
 THEME_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]+")
 LOGS_DIR: Final[Path] = ROOT_DIR / "logs"
 HISTORY_FILE: Final[Path] = LOGS_DIR / "history.jsonl"
-# ~1 MiB covers ~3 days of records at the default 600s interval (~2.3 KB/record)
+# Start small, then grow the read window to cover the requested time range.
 HISTORY_INITIAL_TAIL_READ: Final[int] = 1024 * 1024
 # Hard cap on how much of the tail we'll read for one request, so a huge history
 # file (no rotation) can never make a read unbounded. A range that reaches this
-# cap before covering its cutoff returns truncated=True (see _read_history). 64 MiB
-# comfortably covers the UI's 30-day max even at a dense recording cadence.
+# cap before covering its cutoff returns truncated=True (see _read_history).
+# The covered duration depends on record size and recording cadence.
 HISTORY_MAX_TAIL_READ: Final[int] = 64 * 1024 * 1024
 # Record fields /api/history leaves out because they dwarf the rest (a 72-core
 # box writes ~70 temps per record; the process rows are several KB): a card
@@ -1304,15 +1304,16 @@ def _add_inode_usage(fs_entries: list[dict[str, Any]]) -> None:
 
 
 ZFS_KSTAT_ROOT: Final[Path] = Path("/proc/spl/kstat/zfs")
-_dataset_rates = storage.DatasetRates()
+_live_dataset_rates = storage.DatasetRates()
+_recorded_dataset_rates = storage.DatasetRates()
 
 
 def _shape_fs(
-    fs_entries: list[dict[str, Any]], resolve_devices: bool
+    fs_entries: list[dict[str, Any]], rates: storage.DatasetRates
 ) -> list[dict[str, Any]]:
     """Glances' fs rows as served and recorded: duplicate views of one device
-    collapsed, hidden mounts dropped, inode usage added; with ``resolve_devices``
-    each device-path symlink is resolved first; dataset names are preserved.
+    collapsed, hidden mounts dropped, inode usage added. Source aliases and
+    selectors have the same meaning for live requests and recording.
     Sync, for a thread: every step reads the filesystem."""
     if not isinstance(fs_entries, list) or any(
         not isinstance(row, dict)
@@ -1323,12 +1324,6 @@ def _shape_fs(
         for row in fs_entries
     ):
         raise ValueError("Invalid filesystem row or identity/path field")
-    if resolve_devices:
-        entry: dict[str, Any]
-        for entry in fs_entries:
-            device_name: str = entry.get("device_name", "")
-            if device_name:
-                entry["device_name"] = _filesystem_source(entry)
     fs_entries = _drop_hidden_mounts(fs_entries)
     _add_inode_usage(fs_entries)
     cached = _zfs_cache.get("data")
@@ -1338,11 +1333,11 @@ def _shape_fs(
         else []
     )
     rows = storage.filesystem_rows(fs_entries, FILESYSTEM_CONFIG, datasets)
-    rates = _dataset_rates.read(ZFS_KSTAT_ROOT, time.monotonic())
+    observed_rates = rates.read(ZFS_KSTAT_ROOT, time.monotonic())
     for row in rows:
         if row.get("fs_type") == "zfs":
             row.update(
-                rates.get(
+                observed_rates.get(
                     row.get("device_name"),
                     {
                         "read_mbps": None,
@@ -1932,7 +1927,9 @@ async def collect_history_sample(
         fs_data: list[dict[str, Any]] = []
         try:
             fs_data = await asyncio.to_thread(
-                _shape_fs, await fetch_metric("fs", []), False
+                _shape_fs,
+                await fetch_metric("fs", []),
+                _live_dataset_rates if live else _recorded_dataset_rates,
             )
         except (OSError, ValueError) as error:
             failed("fs", error)
@@ -2074,11 +2071,15 @@ async def collect_history_sample(
     )
     health = await asyncio.to_thread(_get_storage_health)
     boot = _BOOT_ID or _MEASUREMENT_SCOPE
+    inventory = await asyncio.to_thread(_disk_inventory)
+    physical_drives = storage.physical_rows(
+        inventory, DISK_IO_CONFIG, health, boot=_BOOT_ID or ""
+    )
     readings = [
         row for raw in temps_data if (row := measurements.hwmon(raw, boot)) is not None
     ]
     readings += measurements.collector(sensors, boot)
-    readings += measurements.drives(health, boot)
+    readings += measurements.drives(physical_drives, boot)
     if gpu_stats:
         readings += measurements.gpu(gpu_stats, boot, snapshot=sensors)
     else:
@@ -2096,8 +2097,7 @@ async def collect_history_sample(
         )
     record.update(measurements.record(readings, record["timestamp"]))
 
-    inventory = await asyncio.to_thread(_disk_inventory)
-    record["physical_drives"] = storage.physical_rows(inventory, DISK_IO_CONFIG, health)
+    record["physical_drives"] = physical_drives
     rates_by_id = {d["id"]: d for d in record["disk_io"]["drives"]}
     for physical in record["physical_drives"]:
         rates = rates_by_id.get(physical["id"], {})
@@ -4541,20 +4541,18 @@ async def disk_io_snapshot() -> Response:
 
 @APP.get("/api/4/fs")
 async def proxy_fs(request: Request) -> Response:
-    """Proxy /api/4/fs with device symlinks resolved (dataset names intact), and
-    duplicate-device entries de-duped (e.g. PrivateTmp's /tmp, /var/tmp bind
-    mounts that mirror /) so each physical filesystem shows once."""
+    """Serve the same filesystem normalization used by recording."""
     glances_url: str = request.app.state.glances_url
     client: httpx.AsyncClient
     async with _glances_client() as client:
-        error: httpx.RequestError
+        error: httpx.RequestError | ValueError | OSError
         try:
             resp: httpx.Response = await client.get(
                 f"{glances_url}/api/4/fs", timeout=10.0
             )
             if resp.status_code == 200:
                 body: str = await asyncio.to_thread(
-                    lambda: json.dumps(_shape_fs(resp.json(), True))
+                    lambda: json.dumps(_shape_fs(resp.json(), _live_dataset_rates))
                 )
                 return Response(content=body, media_type="application/json")
             return Response(
@@ -4562,7 +4560,7 @@ async def proxy_fs(request: Request) -> Response:
                 status_code=resp.status_code,
                 media_type="application/json",
             )
-        except httpx.RequestError as error:
+        except (httpx.RequestError, ValueError, OSError) as error:
             logger.error("Glances fs API unavailable: %s", error)
             return Response(
                 content=json.dumps([]),
@@ -4848,10 +4846,13 @@ async def storage_health() -> Response:
     result["sensor_status"] = hw.get("status", "ok")
     # ZFS pools as the server read them: {status ok|error|absent, error?, pools}.
     result["zfs"] = hw["zfs"]
-    result["measurements"] = measurements.drives(result, _BOOT_ID or _MEASUREMENT_SCOPE)
+    boot = _BOOT_ID or _MEASUREMENT_SCOPE
     result["physical_drives"] = await asyncio.to_thread(
-        lambda: storage.physical_rows(_disk_inventory(), DISK_IO_CONFIG, result)
+        lambda: storage.physical_rows(
+            _disk_inventory(), DISK_IO_CONFIG, result, boot=_BOOT_ID or ""
+        )
     )
+    result["measurements"] = measurements.drives(result["physical_drives"], boot)
     return Response(content=json.dumps(result), media_type="application/json")
 
 
@@ -5039,7 +5040,8 @@ def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
             ZFS_SEEN_FILE,
         )
         details, summary = zfs.storage_details(data[1], ZFS_STORAGE_CONFIG)
-        data = (data[0].merge(details), summary)
+        found = data[0].merge(details)
+        data = (found, {**summary, "alarms": found.alarms})
         _zfs_cache.update(at=time.monotonic(), data=data)
         return data
 
@@ -5990,7 +5992,7 @@ def alarms_snapshot(
                 key: {"source": source, **entry}
                 for key, entry in remembered.get("alarms", {}).items()
             }
-            if snapshot.get("status") == "stale":
+            if snapshot.get("status") == "stale" or source == "dashboard":
                 known.update({row.get("key") or row["text"]: row for row in rows})
             last_known.extend(
                 {
@@ -7903,6 +7905,7 @@ JSON API (machine-readable; prefer these for exact values)
   GET /api/history/field/processes   per-process rows, when process logging is on
   GET /api/history/settings      recording interval and sampling settings
   GET /api/processlist           live process list (arguments stripped)
+  GET /api/disk-io               normalized whole-device I/O, with completeness
   GET /api/gpu-info              live NVIDIA GPU details
   GET /api/gpu-processes         live processes holding GPU memory, with per-GPU
                                  gpu_util_percent / gpu_mem_util_percent (null: no sample)

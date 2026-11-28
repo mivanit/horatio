@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.support import ROOT
 
 SOURCE: str = (ROOT / "collector/health-collect.sh").read_text()
@@ -1047,6 +1049,95 @@ def test_nvme_failure_without_exit_bit_and_unreadable_scsi(tmp_path: Path) -> No
     )
     state = collect(tmp_path / "scsi-valid", {**smart(tmp_path, "sda", 0, scsi)})[0]
     assert state["drives"][0]["self_tests"]["age_powered_hours"] == 20
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [None, False, 0]
+    + [{"max_days": value} for value in (None, False, 0)]
+    + [{"drives": {"S1": value}} for value in (None, False, 0)],
+)
+def test_disabling_overdue_keeps_test_results_and_failures(
+    tmp_path: Path, policy: Any
+) -> None:
+    report = {
+        "serial_number": "S1",
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 1000},
+        "ata_smart_self_test_log": {
+            "standard": {
+                "count": 2,
+                "table": [
+                    {
+                        "type": {"value": 1},
+                        "status": {"value": 80},
+                        "lifetime_hours": 990,
+                    },
+                    {
+                        "type": {"value": 2},
+                        "status": {"value": 0},
+                        "lifetime_hours": 700,
+                    },
+                ],
+            }
+        },
+    }
+    state, _, _ = collect(
+        tmp_path,
+        {
+            **smart(tmp_path, "sda", 128, report),
+            "config.json": json.dumps({"smart_selftests": policy}),
+        },
+    )
+    tests = state["drives"][0]["self_tests"]
+    assert tests["latest"]["result"] == "failed"
+    assert tests["last_successful_long"]["lifetime_hours"] == 700
+    assert tests["age_powered_hours"] == 300
+    assert tests["max_days"] is None and tests["overdue"] is False
+    assert keys(state) == ["smart/S1/selftest"]
+    assert covered(state, "smart/S1/long-test-overdue")
+
+
+def test_disabled_overdue_is_checked_even_without_a_readable_test_log(
+    tmp_path: Path,
+) -> None:
+    report = {"serial_number": "S1", "smart_status": {"passed": True}}
+    state = collect(
+        tmp_path,
+        {
+            **smart(tmp_path, "sda", 4, report),
+            "config.json": '{"smart_selftests":false}',
+        },
+    )[0]
+    assert covered(state, "smart/S1/long-test-overdue")
+    assert not covered(state, "smart/S1/selftest")
+    tests = state["drives"][0]["self_tests"]
+    assert tests["status"] == "unavailable"
+    assert tests["age_powered_hours"] is None and tests["overdue"] is False
+
+
+def test_serial_override_enables_overdue_with_disabled_default(tmp_path: Path) -> None:
+    report = {
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 1000},
+        "scsi_self_test_0": {
+            "code": {"value": 2},
+            "result": {"value": 0},
+            "power_on_time": {"hours": 600},
+        },
+    }
+    state = collect(
+        tmp_path,
+        {
+            **smart(tmp_path, "sda", 0, {**report, "serial_number": "S1"}),
+            **smart(tmp_path, "sdb", 0, {**report, "serial_number": "S2"}),
+            "config.json": '{"smart_selftests":{"max_days":null,"drives":{"S1":14}}}',
+        },
+    )[0]
+    assert keys(state) == ["smart/S1/long-test-overdue"]
+    tests = {d["serial"]: d["self_tests"] for d in state["drives"]}
+    assert tests["S1"]["max_days"] == 14 and tests["S1"]["overdue"]
+    assert tests["S2"]["max_days"] is None and tests["S2"]["overdue"] is False
 
 
 def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:

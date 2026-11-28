@@ -66,6 +66,7 @@ function liveContext(ids) {
     between(config, 'function animateValue', '// GPU colors') +
     between(config, 'function getCache', '// The CPU core temperatures') +
     between(app, 'function fansHeader', '// Hardware diagnostic hints') +
+    between(app, 'function renderDriveRates', '// Click-to-copy handler') +
     between(app, 'function guard', 'async function fetchDataOnce'));
   return context;
 }
@@ -114,6 +115,7 @@ function testStorageCards() {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     formatBytes: n => String(n) + ' bytes', getDriveUsageColor: () => 'green',
     setHtml: (el, html) => { el.innerHTML = html; }, hwSection: (title, rows) => rows.join(''),
+    hwRow: (cls, text) => `<div class="${cls}">${context.escapeHtml(text)}</div>`,
     snapshotAgeText: () => 'observed recently', updateCacheDisplay() {},
     updateCardCritical: (id, value) => { critical[id] = value; },
     updateCardWarning: (id, value) => { warnings[id] = value; },
@@ -127,7 +129,17 @@ function testStorageCards() {
   evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 2, write_mbps: 3 }] };`);
   context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
   const physicalHtml = context.elements.get('drive-health-content').innerHTML;
-  assert(physicalHtml.includes('ZFS pool tank') && physicalHtml.includes('↑2.00 ↓3.00 MB/s'));
+  assert(physicalHtml.includes('ZFS pool tank'));
+  const rateEl = context.elements.get('drive-rate-wwid%3AA');
+  assert.equal(rateEl.textContent, '↑2.00 ↓3.00 MB/s');
+  context.dataCache.storageHealth = { lastUpdate: Date.now() - 20000, data: { physical_drives: [physical] } };
+  evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 4, write_mbps: 5 }] };`);
+  context.renderDriveRates();
+  assert.equal(rateEl.textContent, '↑4.00 ↓5.00 MB/s', 'rate updates do not depend on health cache freshness');
+  assert.equal(context.elements.get('drive-health-content').innerHTML, physicalHtml, 'rate updates do not rebuild health details');
+  evaluate(context, 'liveDiskObservation = null;');
+  context.renderDriveRates();
+  assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
   assert(physicalHtml.includes('OVERDUE') && physicalHtml.includes('aborted'));
   assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
   const smart = { id: 'smart:A', source: 'smart', metric: 'temps', label: 'sda', unit: 'C', value: 52, warning: 50, critical: 60 };
@@ -159,6 +171,14 @@ function testStorageCards() {
   assert(critical.zfs && warnings.zfs);
   assert(context.elements.get('zfs-content').innerHTML.includes('&lt;tank>'));
   assert(context.elements.get('zfs-content').innerHTML.includes('age unknown'));
+  context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
+    pools: [{ name: 'tank', state: 'ONLINE', errors: 3, data_errors: 1 }],
+    alarms: [{ key: 'zfs/tank/errors', text: 'tank: known device errors' }] });
+  assert(critical.zfs, 'the card uses existing findings even when the pool is ONLINE');
+  assert(context.elements.get('zfs-content').innerHTML.includes('device errors 3 · data errors 1'));
+  context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok', pools: [],
+    alarms: [{ key: 'zfs/missing/tank', text: 'tank: expected pool is missing' }] });
+  assert(critical.zfs && context.elements.get('zfs-content').innerHTML.includes('expected pool is missing'));
   context.renderZfs({ status: 'absent', pools: [] });
   assert.equal(context.elements.get('zfs-card').style.display, 'none');
 }
@@ -942,7 +962,7 @@ function testPowerFromHwmonAndTotals() {
   assert(bar().includes('CPU (est.)') && bar().includes('independent reading'), 'component meters remain separate');
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
   assert(bar().includes('Readings may overlap and are not summed.'));
-  // Components alone cannot establish that total consumption exceeded the PSU limit.
+  // The approved fallback warns on known CPU/GPU parts without inventing a total.
   context.thresholds.power_psu_watts = 430;
   context.thresholds.power_warn_fraction = 300 / 430;
   context.tickTemps();
@@ -950,7 +970,19 @@ function testPowerFromHwmonAndTotals() {
   assert.equal(context.elements.get('power-value').className, 'value');
   context.sensors.data[0].value = 310;
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').className, 'value', 'overlapping components do not trigger a whole-machine warning');
+  assert.equal(context.elements.get('power-value').className, 'value text-warning', 'known parts alone can exceed the configured PSU warning');
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  const components = [
+    { source: 'hwmon', role: 'reading', label: 'CPU (est.)', value: 100 },
+    { source: 'rapl', role: 'reading', label: 'CPU 0', value: 90 },
+    { source: 'rapl', role: 'reading', label: 'CPU 1', value: 70 },
+    { source: 'rapl', role: 'reading', label: 'DRAM 0', value: 30 },
+    { source: 'nvidia', role: 'reading', label: 'GPU 0', gpu_index: 0, value: 150 },
+    { source: 'bmc', role: 'psu_input', label: 'PSU input', value: 400 },
+    { source: 'hwmon', role: 'reading', label: 'Unknown meter', value: 500 },
+  ];
+  assert.equal(context.powerWarningWatts(components), 320, 'duplicate CPU meters and overlapping/unknown channels are not summed');
+  assert.equal(context.powerWarningWatts(components, { value: 200 }), 200, 'whole-machine meter wins');
   context.sensors.data[0].value = 64;
   delete context.thresholds.power_psu_watts;
   delete context.thresholds.power_warn_fraction;

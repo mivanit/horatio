@@ -24,7 +24,7 @@ local has_timeout = false
 
 -- state_dir: where the tmpfs state files go (tests point it elsewhere).
 function M.init(cfg, state_dir)
-    config = type(cfg) == "table" and cfg or {}
+    config = cfg or {}
     if state_dir then RATES_FILE = state_dir .. "/dashboard-rates" end
     -- Check if 'timeout' command is available for guarding blocking commands
     local p = io.popen("command -v timeout 2>/dev/null", "r")
@@ -682,16 +682,13 @@ end
 
 function M.ping()
     local targets = config.ping_targets
-    if targets ~= nil and type(targets) ~= "table" then
-        return {error = "ping_targets must be an array"}
-    end
     if not targets or #targets == 0 then
         return {disabled = true}
     end
 
     local addrs, cmds = {}, {}
     for _, t in ipairs(targets) do
-        local addr = type(t) == "table" and validate_addr(t.address)
+        local addr = validate_addr(t.address)
         if addr then
             addrs[#addrs + 1] = addr
             cmds[#cmds + 1] = "ping -c 1 -W 2 " .. addr

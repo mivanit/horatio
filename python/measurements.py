@@ -205,9 +205,8 @@ def gpu(
     return rows
 
 
-def drives(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
-    if snapshot.get("status") != "ok":
-        return []
+def drives(rows: list[dict[str, Any]], boot: str) -> list[dict[str, Any]]:
+    """Current SMART temperatures from storage.physical_rows' accepted joins."""
     return [
         reading(
             "smart",
@@ -222,11 +221,12 @@ def drives(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
             if number(d.get("drive_trip_c", 55)) is not None
             else 50,
             critical=d.get("drive_trip_c") or 60,
-            observed_at=snapshot.get("ts"),
+            observed_at=d.get("observed_at"),
             kind="drive",
         )
-        for d in snapshot.get("drives") or []
-        if isinstance(d, dict)
+        for d in rows
+        if d.get("health_status") == "ok"
+        and not d.get("collector_only")
         and d.get("device")
         and d.get("temperature_c") is not None
     ]

@@ -426,9 +426,19 @@ pattern, creation time, observed age and explicit status. A stale pool observati
 must not be plotted as current capacity or snapshot evidence.
 
 `GET /api/storage-health` adds `physical_drives` even when the root collector is
-missing, and expands `zfs` with this pool/dataset/snapshot information. `observed_at`
+missing. I/O include/exclude rules do not hide physical health. Reports that cannot
+be associated with current inventory remain separate `collector_only: true` rows;
+they do not inherit current device rates or supply current temperature descriptors.
+The raw collector `drives` remain available. `zfs` includes the existing evaluated
+`alarms` and `expected` pool evidence as well as pool/dataset/snapshot information.
+`observed_at`
 is the capture time; health, capacity, datasets and snapshots have independent
 availability. Alarm rows/events can carry `severity: "warning" | "critical"`.
 `GET /api/4/fs` keeps Glances-compatible keys but ZFS `size` and `percent` are null:
 dataset available space is not the pool's hardware capacity. New clients should use
 the resource ID rather than a mount path as a series key.
+Filesystem selectors and labels accept the reported source or its canonical device
+alias consistently in live and recorded data. Live queries use a separate ZFS rate
+baseline, so they do not change recorded measurement intervals. A malformed Glances
+filesystem response returns 502 with an empty list; it is not a successful empty
+observation.

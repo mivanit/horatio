@@ -350,7 +350,7 @@ def zfs_findings(
 ) -> tuple[Findings, dict[str, Any]]:
     """(findings, a summary for the API: {status, error?, pools}). See the module
     docstring for what counts as expected and what alarms."""
-    now = time.time() if now is None else now
+    capture_start = time.time() if now is None else now
     max_days: float = (
         float(scrub_max_days)
         if isinstance(scrub_max_days, (int, float))
@@ -372,7 +372,12 @@ def zfs_findings(
     if zpool is None and not expected and not module_loaded:
         expected |= labels()
         if not expected:
-            return Findings(), {"status": "absent", "pools": []}
+            return Findings(), {
+                "status": "absent",
+                "pools": [],
+                "expected": False,
+                "observed_at": capture_start,
+            }
     else:
         expected |= labels()
     found: Findings = Findings(checked=["zfs/unreadable", "zfs/json-unsupported"])
@@ -390,7 +395,13 @@ def zfs_findings(
         else:
             found.notes.append(f"zfs: cannot read pool state ({why})")
         # The pools' own alarms are held, not cleared: nothing was looked at.
-        return found, {"status": "error", "error": why, "pools": []}
+        return found, {
+            "status": "error",
+            "error": why,
+            "pools": [],
+            "expected": bool(expected),
+            "observed_at": capture_start,
+        }
 
     if zpool is None:
         return unreadable("zpool is not installed")
@@ -405,6 +416,9 @@ def zfs_findings(
         found, summary = _health_only(zpool, run, found, why)
         if summary["status"] == "ok":
             _remember_pools(found, summary["pools"], expected, seen, seen_file)
+        summary.update(
+            expected=bool(expected or summary["pools"]), observed_at=capture_start
+        )
         return found, summary
     if rc != 0:
         return unreadable(why)
@@ -423,9 +437,12 @@ def zfs_findings(
     except (ValueError, AttributeError) as e:
         return unreadable(f"unparseable zpool output: {e}")
     summary: list[dict[str, Any]] = []
+    # Events can complete while the command runs. A supplied `now` is a fixed
+    # observation time for callers replaying evidence; live reads use their end.
+    observed_now = time.time() if now is None else now
     name: str
     for name, pool in pools.items():
-        found = found.merge(pool_findings(name, pool, now, max_days))
+        found = found.merge(pool_findings(name, pool, observed_now, max_days))
         scan: Any = pool.get("scan_stats")
         errors, errors_complete = vdev_errors(pool)
         summary.append(
@@ -443,7 +460,13 @@ def zfs_findings(
             }
         )
     _remember_pools(found, summary, expected, seen, seen_file)
-    return found, {"status": "ok", "pools": summary, "partial": found.partial}
+    return found, {
+        "status": "ok",
+        "pools": summary,
+        "partial": found.partial,
+        "expected": bool(expected or summary),
+        "observed_at": capture_start,
+    }
 
 
 def _remember_pools(
@@ -597,11 +620,11 @@ def storage_details(
     """
     import fnmatch
 
-    now = time.time() if now is None else now
+    capture_start = time.time() if now is None else now
     found = Findings()
     result = {
         **summary,
-        "observed_at": now,
+        "observed_at": summary.get("observed_at", capture_start),
         "pools": [dict(p) for p in summary.get("pools", [])],
         "datasets": [],
         "snapshots": [],
@@ -610,9 +633,7 @@ def storage_details(
     }
     zpool = zpool if zpool is not None else shutil.which("zpool")
     zfs = zfs if zfs is not None else shutil.which("zfs")
-    expected = bool(
-        result["pools"] or config["snapshots"] or summary.get("status") == "error"
-    )
+    expected = bool(summary.get("expected") or result["pools"] or config["snapshots"])
     if not expected and summary.get("status") == "absent":
         result.update(capacity_status="absent", datasets_status="absent")
         return found, result
@@ -748,6 +769,7 @@ def storage_details(
     snapshot_error = None
     newest: dict[str, tuple[str, int]] = {}
     invalid: set[str] = set()
+    observed_now = capture_start
     try:
         # Roots avoid listing the same descendant twice when policies overlap.
         available_policies = [
@@ -780,6 +802,7 @@ def storage_details(
             if roots
             else []
         )
+        observed_now = time.time() if now is None else now
         for name, created in rows:
             dataset, sep, short = name.partition("@")
             if not sep:
@@ -789,7 +812,7 @@ def storage_details(
             ):
                 continue
             timestamp = _counter(created)
-            if timestamp is None or timestamp > now:
+            if timestamp is None or timestamp > observed_now:
                 invalid.add(dataset)
             elif dataset not in newest or timestamp > newest[dataset][1]:
                 newest[dataset] = (name, timestamp)
@@ -798,7 +821,7 @@ def storage_details(
     known = {d["name"] for d in result["datasets"]}
     for dataset, policy in policies.items():
         name, created = newest.get(dataset, (None, None))
-        age = now - created if created is not None else None
+        age = observed_now - created if created is not None else None
         status = (
             "unavailable"
             if snapshot_error

@@ -367,8 +367,7 @@ def test_mail_cache_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_shape_fs_unit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """_shape_fs resolves device symlinks only when asked, and applies the
-    hidden-mount filter and inode usage through the module's own helpers."""
+    """Live and recorded filesystems preserve the same source and inode data."""
     import server
 
     device: Path = tmp_path / "sda1"
@@ -383,8 +382,10 @@ def test_shape_fs_unit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             {"device_name": str(link), "mnt_point": "/tmp", "size": 100, "used": 10},
         ]
 
-    kept: list[dict[str, Any]] = server._shape_fs(rows(), False)
+    kept: list[dict[str, Any]] = server._shape_fs(
+        rows(), server._recorded_dataset_rates
+    )
     assert [r["mnt_point"] for r in kept] == ["/"], "duplicate device views collapse"
     assert kept[0]["device_name"] == str(link), "left as Glances reported it"
     assert "inodes_used" in kept[0] and "inodes_percent" in kept[0]
-    assert server._shape_fs(rows(), True)[0]["device_name"] == str(device)
+    assert server._shape_fs(rows(), server._live_dataset_rates) == kept

@@ -360,11 +360,20 @@ def load_config():
     smart_baseline = config.get("smart_baseline", {})
     journal_ignore = config.get("journal_ignore", [])
     policy = config.get("smart_selftests", {"max_days": 7, "drives": {}})
+    if policy is None or policy is False or policy == 0:
+        policy = {"max_days": None}
     if not isinstance(policy, dict) or set(policy) - {"max_days", "drives"} or not isinstance(policy.get("drives", {}), dict):
         raise ValueError("smart_selftests accepts max_days and serial-keyed drives")
-    if any(not number(v) or v <= 0 for v in [policy.get("max_days", 7), *policy.get("drives", {}).values()]):
-        raise ValueError("smart_selftests ages must be positive days")
-    selftest_policy = policy
+    def days(value):
+        if value is None or value is False or value == 0:
+            return None
+        if not number(value) or value <= 0:
+            raise ValueError("smart_selftests ages must be positive days or null/false/0 to disable")
+        return value
+    selftest_policy = {
+        "max_days": days(policy.get("max_days", 7)),
+        "drives": {serial: days(value) for serial, value in policy.get("drives", {}).items()},
+    }
 part(load_config)
 
 # ---- SEL, memory events ------------------------------------------------------
@@ -591,14 +600,12 @@ def self_tests(s, rc, name, did):
     then = success.get("lifetime_hours") if success else None
     age = poh - then if number(poh) and number(then) and 0 <= then <= poh and (isinstance(nvme, dict) or poh < 65536) else None
     max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 7))
-    if not number(max_days) or max_days <= 0:
-        raise ValueError("smart_selftests max_days and serial overrides must be positive numbers")
-    overdue = age > max_days * 24 if age is not None else None
+    overdue = False if max_days is None else age > max_days * 24 if age is not None else None
     if overdue:
         alarm(f"{did}/long-test-overdue", f"{name}: successful long test at least {age / 24:.1f} powered days ago (limit {max_days:g}d)")
-    # A new successful long test is positive evidence for recovery. A missing or
+    # Disabling this rule deliberately clears it. Otherwise a missing or
     # unreadable log cannot clear an overdue finding.
-    if complete and success and age is not None:
+    if max_days is None or (complete and success and age is not None):
         check(f"{did}/long-test-overdue")
     if empty:
         info.append(f"{name}: no self-test on record")

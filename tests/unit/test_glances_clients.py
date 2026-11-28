@@ -148,6 +148,81 @@ def test_bad_filesystem_rows_preserve_other_metrics(
     assert record["collection"]["failed"] == ({"fs": 1} if rows else {})
 
 
+def test_live_filesystem_rejects_malformed_upstream_as_unavailable(
+    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json=[None])
+            )
+        ) as client:
+            monkeypatch.setattr(sampler, "_glances_client_shared", client)
+            response = await sampler.proxy_fs(
+                sampler.Request({"type": "http", "app": sampler.APP})
+            )
+        assert response.status_code == 502
+        assert response.body == b"[]"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("boot", ["boot", None])
+def test_replaced_drive_has_same_evidence_live_and_recorded(
+    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, boot: str | None
+) -> None:
+    import json
+
+    import storage
+
+    health = {
+        "status": "ok",
+        "boot_id": "boot",
+        "ts": 1000,
+        "drives": [
+            {"device": "sda", "serial": "old", "temperature_c": 75, "passed": False},
+        ],
+    }
+    inventory = storage.Inventory(
+        {
+            "sda": {
+                "device": "sda",
+                "id": "serial:new",
+                "serial": "new",
+                "size_bytes": 1000,
+                "identity_scope": "hardware",
+            }
+        },
+        {"sda"},
+        [],
+    )
+    monkeypatch.setattr(sampler, "_BOOT_ID", boot)
+    monkeypatch.setattr(sampler, "_disk_inventory", lambda: inventory)
+    monkeypatch.setattr(sampler, "_get_storage_health", lambda *args: health)
+    monkeypatch.setattr(sampler, "_collector_expected", lambda *args: True)
+    monkeypatch.setattr(
+        sampler,
+        "server_findings",
+        lambda *args: {
+            "alarms": [],
+            "alarm_items": [],
+            "notes": [],
+            "zfs": {},
+        },
+    )
+    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    live = json.loads(asyncio.run(sampler.storage_health()).body)
+    assert not record.get("temps") and live["measurements"] == []
+    for rows in (record["physical_drives"], live["physical_drives"]):
+        current, evidence = rows
+        assert current["serial"] == "new" and current["passed"] is None
+        assert evidence["collector_only"] and evidence["serial"] == "old"
+        assert evidence["passed"] is False
+        assert evidence["health_status"] == "ok", (
+            "unknown host boot is not evidence of an old snapshot"
+        )
+
+
 @pytest.mark.parametrize("bad", [None, {}, {"interface_name": 12}])
 def test_network_completeness_is_per_sample_and_direction(
     sampler: ModuleType,

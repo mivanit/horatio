@@ -315,7 +315,10 @@ def filesystem_rows(
             name=config["labels"].get(
                 identity,
                 config["labels"].get(
-                    source, config["labels"].get(mount, mount or source)
+                    source,
+                    config["labels"].get(
+                        canonical, config["labels"].get(mount, mount or source)
+                    ),
                 ),
             ),
             mounts=[mount] if mount else [],
@@ -337,7 +340,8 @@ def filesystem_rows(
 
         def match(pattern: str) -> bool:
             return any(
-                fnmatch.fnmatchcase(v, pattern) for v in (identity, source, mount)
+                fnmatch.fnmatchcase(v, pattern)
+                for v in (identity, source, canonical, mount)
             )
 
         if not any(match(p) for p in config["include"]) or any(
@@ -360,53 +364,96 @@ def filesystem_rows(
 
 
 def physical_rows(
-    inventory: Inventory, config: dict[str, Any], health: dict[str, Any]
+    inventory: Inventory,
+    config: dict[str, Any],
+    health: dict[str, Any],
+    *,
+    boot: str = "",
 ) -> list[dict[str, Any]]:
-    """Hardware capacity/health, never sums of the filesystems a disk holds."""
-    selected = sample([], inventory, config, lambda *_: None)["drives"]
+    """Associate collector evidence once, independently of I/O selection.
+
+    Matching serials establish identity; otherwise same-boot device names are a
+    weaker association that cannot detect an unobserved same-boot replacement.
+    Conflicting serials or boots reject the association. Unassociated reports
+    remain visible as collector evidence, never attached to current device rates
+    or temperature readings.
+    """
     by_device = {
         d["device"]: d
         for d in (health.get("drives") or [])
         if isinstance(d, dict) and d.get("device")
     }
-    fresh = health.get("status") == "ok"
-    result = []
-    for d in selected:
+    snapshot_boot = health.get("boot_id")
+    wrong_boot = bool(boot and snapshot_boot and snapshot_boot != boot)
+    status = "stale" if wrong_boot else health.get("status", "missing")
+    fresh = status == "ok"
+    pairs = []
+    for name, descriptor in sorted(inventory.devices.items()):
+        d = {
+            **descriptor,
+            "name": config["labels"].get(
+                descriptor["id"], config["labels"].get(name, name)
+            ),
+        }
         report = by_device.get(d["device"], {})
-        # A replaced device must not inherit a prior snapshot's serial/health.
-        if d.get("serial") and report.get("serial") and d["serial"] != report["serial"]:
+        serials = bool(d.get("serial") and report.get("serial"))
+        if (
+            wrong_boot
+            or (serials and d["serial"] != report["serial"])
+            or not (serials or (boot and snapshot_boot == boot))
+        ):
             report = {}
-        result.append(
-            {
-                **d,
-                "model": d.get("model") or report.get("model"),
-                "serial": d.get("serial") or report.get("serial"),
-                "size_bytes": d.get("size_bytes") or report.get("size_bytes"),
-                "health_status": health.get("status", "missing")
-                if report
-                else "missing",
-                "passed": report.get("passed") if fresh else None,
-                "temperature_c": report.get("temperature_c") if fresh else None,
-                "standby": report.get("standby", False),
-                "error": report.get("error"),
-                "holds": report.get("holds", []),
-                "zfs_pools": report.get("zfs_pools", []),
-                "self_tests": report.get("self_tests") if fresh else None,
-                "observed_at": health.get("ts"),
-                "kind": report.get("kind"),
-                "grown_defect_list": report.get("grown_defect_list"),
-                "grown_defect_baseline": report.get("grown_defect_baseline"),
-            }
+        elif report:
+            by_device.pop(d["device"])
+        pairs.append((d, report))
+    for report in by_device.values():
+        serial = report.get("serial")
+        pairs.append(
+            (
+                {
+                    "device": report["device"],
+                    "id": f"collector:serial:{serial}"
+                    if serial
+                    else f"collector:boot:{snapshot_boot or 'unknown'}:{report['device']}",
+                    "identity_scope": "hardware" if serial else "boot",
+                    "name": "Collector report",
+                    "collector_only": True,
+                },
+                report,
+            )
         )
-    return result
+    return [
+        {
+            **d,
+            "model": d.get("model") or report.get("model"),
+            "serial": d.get("serial") or report.get("serial"),
+            "size_bytes": d.get("size_bytes") or report.get("size_bytes"),
+            "health_status": status if report else "missing",
+            "passed": report.get("passed") if fresh else None,
+            "temperature_c": report.get("temperature_c")
+            if fresh and not d.get("collector_only")
+            else None,
+            "drive_trip_c": report.get("drive_trip_c"),
+            "standby": report.get("standby", False),
+            "error": report.get("error"),
+            "holds": report.get("holds", []),
+            "zfs_pools": report.get("zfs_pools", []),
+            "self_tests": report.get("self_tests") if fresh else None,
+            "observed_at": health.get("ts"),
+            "kind": report.get("kind"),
+            "grown_defect_list": report.get("grown_defect_list"),
+            "grown_defect_baseline": report.get("grown_defect_baseline"),
+        }
+        for d, report in pairs
+    ]
 
 
 class DatasetRates:
     """Rates from OpenZFS objset byte counters, never from pool/device counters.
 
-    First observations, counter resets and missing kstats are unknown. A short
-    shared cache prevents concurrent live/history readers from manufacturing idle
-    samples from the same counters. No dependency on a dataset's mount path.
+    First observations, counter resets and missing kstats are unknown. Each
+    consumer owns its baseline and short cache: live requests must not advance
+    the recorder's measurement interval. No dependency on a dataset's mount path.
     """
 
     def __init__(self) -> None:

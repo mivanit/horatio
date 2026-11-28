@@ -763,7 +763,7 @@ do
             and h.max_file_bytes == 16 * 1048576, "a non-numeric max_file_mb means the default")
     h.init({history = {max_file_mb = "8"}}, metrics_stub(), base .. "/mb", base .. "/mb")
     check(h.max_file_bytes == 8 * 1048576, "a quoted max_file_mb is read as its number")
-    for i, case in ipairs({{"600", 600}, {"30", 30}, {"abc", 600}, {true, 600}, {0, 600}, {-1, 600}, {0.5, 600}, {math.huge, 600}}) do
+    for i, case in ipairs({{"600", 600}, {"30", 30}, {"abc", 600}, {true, 600}}) do
         local dir, m = base .. "/interval-" .. i, metrics_stub()
         local h = assert(loadfile(script_dir .. "/history.lua"))()
         h.init({history = {record_interval = case[1]}}, m, dir, dir)

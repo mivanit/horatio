@@ -11,6 +11,7 @@
   ],
   "grown_defect_baseline": {},
   "smart_baseline": {},
+  "smart_selftests": { "max_days": 7, "drives": {} },
   "journal_ignore": [],
   "fan_rpm_alarm_above": null,
   "gpu_temp_alarm_margin_c": 3,

@@ -114,10 +114,13 @@ For the independent power-meter bars:
 | `thresholds.power_warn_fraction` | Orange threshold as a fraction of the PSU rating. |
 
 Meters may overlap: CPU estimates, RAPL domains, GPU board power and PSU inputs
-are independent observations. They are never added or stacked, and no remainder
-or lower bound is inferred. The headline uses one available whole-machine meter
-(BMC preferred), or says **Total unavailable**. Only that measured total drives
-the PSU warning. History plots each meter separately, including older records;
+are displayed independently. The headline uses one available whole-machine meter
+(BMC preferred), or says **Total unavailable**. Without a whole-machine meter,
+the PSU warning uses the measured CPU packages and discrete GPU boards as a lower
+bound. Duplicate meters for a component use the larger reading; DRAM domains,
+PSU inputs and unidentified components are excluded to avoid overlap. This
+fallback does not create a total reading in the display or history.
+History plots each meter separately, including older records;
 old recorded totals are labelled legacy because their accounting is unverified.
 
 ## Sensors
@@ -353,6 +356,14 @@ powered age does not prove a recent calendar date. `completed_at` remains null;
 no dates are invented. Missing logs and ambiguous/wrapped clocks keep age unknown.
 SCSI's absent entries do not establish that no tests ever ran. NVMe failures are
 parsed even when smartctl does not set the ATA self-test error exit bit.
+
+Set `smart_selftests` to `null`, `false`, or `0` to disable overdue warnings on
+all drives. The same values work for `max_days` and individual serial overrides:
+`{"max_days": 7, "drives": {"DRIVE_SERIAL": null}}` disables only that drive's
+overdue warning. A positive serial override can enable the warning when
+`max_days` is disabled. Disabling deliberately clears an existing overdue
+finding; test results, successful-test ages, and self-test failure alarms are
+still reported. Horatio never schedules or starts tests.
 
 Physical metadata/test evidence, filesystem space/rates, pool capacity and selected
 snapshot ages are recorded in separate history fields. Existing history is retained

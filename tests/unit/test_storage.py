@@ -290,6 +290,7 @@ def test_filesystem_sources_preserve_zfs_names(
 
     monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows: rows)
     monkeypatch.setattr(server, "_add_inode_usage", lambda rows: None)
+    monkeypatch.setattr(server, "ZFS_KSTAT_ROOT", tmp_path / "zfs")
     filesystems = [
         {
             "device_name": "tank",
@@ -306,7 +307,10 @@ def test_filesystem_sources_preserve_zfs_names(
             "used": 1,
         },
     ]
-    assert [d["device_name"] for d in server._shape_fs(filesystems, True)] == [
+    assert [
+        d["device_name"]
+        for d in server._shape_fs(filesystems, server.storage.DatasetRates())
+    ] == [
         "tank",
         "tank/library",
     ]
@@ -443,6 +447,156 @@ def test_physical_capacity_is_never_filesystem_usage() -> None:
     assert result[0]["size_bytes"] == 8000
     assert result[0]["passed"] is None and result[0]["health_status"] == "missing"
     assert "percent" not in result[0]
+
+
+@pytest.mark.parametrize("serial", ["serial-a", ""])
+def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
+    import measurements
+    import storage
+
+    inv = inventory()
+    inv.devices["sda"]["serial"] = serial
+    health = {
+        "status": "ok",
+        "boot_id": "current",
+        "ts": 123,
+        "drives": [
+            {
+                "device": "sda",
+                "serial": "serial-a",
+                "passed": False,
+                "temperature_c": 48,
+                "drive_trip_c": 70,
+            }
+        ],
+    }
+    rows = storage.physical_rows(
+        inv, storage.settings({"exclude": ["sda"]}), health, boot="current"
+    )
+    assert {d["device"] for d in rows} == set(inv.devices)
+    assert rows[0]["passed"] is False
+    readings = measurements.drives(rows, "current")
+    assert len(readings) == 1
+    assert (readings[0]["value"], readings[0]["warning"], readings[0]["critical"]) == (
+        48,
+        65,
+        70,
+    )
+    assert readings[0]["observed_at"] == 123
+    assert measurements.record(readings, "capture")["temps"] == {readings[0]["id"]: 48}
+
+
+@pytest.mark.parametrize(
+    ("live_serial", "snapshot_boot", "empty_inventory"),
+    [
+        ("replacement", "current", False),
+        ("serial-a", "previous", False),
+        ("", "previous", False),
+        ("", None, False),
+        ("", "current", True),
+    ],
+)
+def test_unassociated_smart_evidence_is_preserved_without_current_readings(
+    live_serial: str, snapshot_boot: str | None, empty_inventory: bool
+) -> None:
+    import measurements
+    import storage
+
+    inv = (
+        storage.Inventory({}, set(), ["Unavailable"])
+        if empty_inventory
+        else inventory()
+    )
+    if not empty_inventory:
+        inv.devices["sda"]["serial"] = live_serial
+    report = {
+        "device": "sda",
+        "serial": "serial-a",
+        "passed": False,
+        "temperature_c": 48,
+    }
+    health = {"status": "ok", "boot_id": snapshot_boot, "drives": [report]}
+    rows = storage.physical_rows(inv, storage.settings({}), health, boot="current")
+    evidence = [d for d in rows if d.get("collector_only")]
+    assert len(evidence) == 1
+    assert evidence[0]["serial"] == "serial-a"
+    assert evidence[0]["name"] == "Collector report"
+    assert evidence[0]["id"] not in {d["id"] for d in inv.devices.values()}
+    assert evidence[0]["temperature_c"] is None
+    if snapshot_boot == "previous":
+        assert evidence[0]["health_status"] == "stale"
+    else:
+        assert evidence[0]["passed"] is False
+    assert not measurements.drives(rows, "current")
+    assert health["drives"] == [report] and report["temperature_c"] == 48
+
+
+def test_matching_serial_can_associate_legacy_snapshot_without_boot() -> None:
+    import storage
+
+    inv = inventory()
+    inv.devices["sda"]["serial"] = "serial-a"
+    rows = storage.physical_rows(
+        inv,
+        storage.settings({}),
+        {
+            "status": "ok",
+            "drives": [{"device": "sda", "serial": "serial-a", "passed": True}],
+        },
+        boot="current",
+    )
+    assert rows[0]["passed"] is True
+    assert not any(d.get("collector_only") for d in rows)
+
+
+def test_filesystem_selectors_and_labels_accept_reported_and_canonical_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import storage
+
+    source = tmp_path / "mapper/data"
+    source.parent.mkdir()
+    target = tmp_path / "dm-0"
+    target.touch()
+    source.symlink_to(target)
+    boot = tmp_path / "boot"
+    boot.write_text("fixture")
+    monkeypatch.setattr(storage, "MOUNTINFO_PATH", tmp_path / "missing-mountinfo")
+    rows = [{"device_name": str(source), "mnt_point": "/data", "fs_type": "ext4"}]
+    for selector in (str(source), str(target)):
+        config = storage.settings({"include": [selector], "labels": {selector: "Data"}})
+        result = storage.filesystem_rows(rows, config, [], tmp_path / "uuid", boot)
+        assert len(result) == 1 and result[0]["name"] == "Data"
+        assert result[0]["device_name"] == str(source)
+        config["exclude"] = [selector]
+        assert storage.filesystem_rows(rows, config, [], tmp_path / "uuid", boot) == []
+
+
+@pytest.mark.parametrize("live_polls", [[], [20], [14, 20, 26]])
+def test_live_dataset_reads_do_not_change_recorder_interval(
+    tmp_path: Path, live_polls: list[int]
+) -> None:
+    import storage
+
+    path = tmp_path / "tank/objset-0x1"
+    path.parent.mkdir()
+
+    def write(value: int) -> None:
+        path.write_text(
+            f"dataset_name 7 tank/library\nnread 4 {value}\nnwritten 4 {2 * value}\n"
+        )
+
+    recorder, live = storage.DatasetRates(), storage.DatasetRates()
+    write(0)
+    recorder.read(tmp_path, 10)
+    live.read(tmp_path, 10)
+    # A burst followed by idle time must remain in the recorded average even
+    # when a dashboard samples it between recorder observations.
+    write(20_000_000)
+    for now in live_polls:
+        live.read(tmp_path, now)
+    rates = recorder.read(tmp_path, 30)["tank/library"]
+    assert (rates["read_mbps"], rates["write_mbps"]) == (1, 2)
 
 
 def test_same_type_overmount_uses_source_identity() -> None:

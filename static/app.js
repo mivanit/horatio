@@ -1414,6 +1414,21 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
   return rows;
 }
 
+// Only known CPU packages and discrete GPU boards contribute to the fallback.
+// Duplicate meters for one component use the larger reading, never their sum.
+function powerWarningWatts(rows, total) {
+  if (total) return total.value;
+  const parts = new Map();
+  for (const row of rows) {
+    if (!Number.isFinite(row.value) || row.value < 0 || row.role !== 'reading') continue;
+    const cpu = ['rapl', 'hwmon'].includes(row.source) && /^CPU(?:\s+(\d+))?(?:\s*\([^)]*\))?$/.exec(row.label);
+    const gpu = row.source === 'nvidia' && /^GPU\s+(\d+)$/.exec(row.label);
+    const key = cpu ? `cpu:${cpu[1] || '0'}` : gpu ? `gpu:${row.gpu_index ?? gpu[1]}` : null;
+    if (key) parts.set(key, Math.max(parts.get(key) || 0, row.value));
+  }
+  return [...parts.values()].reduce((sum, value) => sum + value, 0);
+}
+
 function renderPowerReadings(rows) {
   const card = document.getElementById('power-card');
   card.style.display = rows.length ? '' : 'none';
@@ -1432,7 +1447,9 @@ function renderPowerReadings(rows) {
   }).join('') + '<div class="power-meta">Readings may overlap and are not summed.</div>');
   const value = document.getElementById('power-value');
   value.textContent = total ? `${Math.round(total.value)} W${psu ? ` (${(total.value / psu * 100).toFixed(0)}%)` : ''}` : 'Total unavailable';
-  const over = total && psu && total.value >= psu * warning;
+  const warningWatts = powerWarningWatts(rows, total);
+  const over = psu && warningWatts >= psu * warning;
+  value.title = !total && psu ? `PSU warning uses measured CPU/GPU parts: at least ${Math.round(warningWatts)} W` : '';
   value.className = 'value' + (over ? ' text-warning' : '');
   updateCardWarning('power', over ? 1 : 0, 0);
   updateCardNoData('power', rows.some(row => Number.isFinite(row.value)));
@@ -1522,20 +1539,20 @@ function renderDriveHealth(data) {
     const tempReading = rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
     const temp = tempReading && Number.isFinite(tempReading.value)
       ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
-    const io = liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
-    const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
-    const usage = `<span title="Physical device activity">↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s</span>`;
+    const usage = `<span id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
     const model = [d.model, d.size_bytes ? gb(d.size_bytes) : ''].filter(Boolean).join(' · ');
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
     // and the collector's notes about this drive ("no self-test on record").
     const sub = [];
+    if (d.collector_only) sub.push('Collector report; not associated with current inventory');
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
     const tests = d.self_tests;
     if (tests) {
       const last = tests.last_long;
       const age = Number.isFinite(tests.age_powered_hours) ? `at least ${(tests.age_powered_hours / 24).toFixed(1)} powered days since successful long test` : 'successful long-test age unknown';
-      sub.push(escapeHtml(`Last long test: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (limit ${tests.max_days}d)`));
+      const policy = tests.max_days === null ? 'overdue warning disabled' : `limit ${tests.max_days}d`;
+      sub.push(escapeHtml(`Last long test: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (${policy})`));
       if (tests.in_progress) sub.push('Self-test in progress');
       if (tests.overdue) bad++;
     } else if (!d.standby) sub.push('Self-test evidence unavailable');
@@ -1583,6 +1600,17 @@ function renderDriveHealth(data) {
   // Bad drive or degraded array: red. Stale snapshot: orange.
   updateCardCritical('drive-health', bad > 0);
   updateCardWarning('drive-health', stale ? 1 : 0, 0);
+  renderDriveRates(data);
+}
+
+function renderDriveRates(data = getCache('storageHealth')) {
+  const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
+  for (const d of data?.physical_drives || data?.drives || []) {
+    const el = document.getElementById(`drive-rate-${encodeURIComponent(d.id || d.device)}`);
+    if (!el) continue;
+    const io = !d.collector_only && liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
+    el.textContent = `↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s`;
+  }
 }
 
 // Click-to-copy handler for IP addresses
@@ -1626,7 +1654,7 @@ function renderZfs(data) {
     const scan = p.scan ? `${p.scan.function || 'scan'} ${p.scan.state || 'unknown'}` : 'scrub evidence unavailable';
     return `<div class="drive-usage-item"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.state || 'unknown')}</span></div>`
       + `<div class="${severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : ''}">${bytes(p.used_bytes)} allocated / ${bytes(p.size_bytes)} · ${percent}</div>`
-      + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)}</div></div>`;
+      + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)} · device errors ${Number.isFinite(p.errors) ? p.errors : '--'} · data errors ${Number.isFinite(p.data_errors) ? p.data_errors : '--'}</div></div>`;
   });
   const snapshots = (data?.snapshots || []).map(s => {
     const age = Number.isFinite(s.age_seconds) ? `${(s.age_seconds / 3600).toFixed(1)} h ago` : 'age unknown';
@@ -1636,10 +1664,12 @@ function renderZfs(data) {
   const state = data?.status || 'pending';
   const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
   const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(data?.partial ? 'partial' : state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
-  setHtml(content, note + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
+  const alarms = data?.alarms;
+  const findings = (alarms || []).map(row => hwRow(row.severity === 'warning' ? 'text-warning' : 'text-error', row.text)).join('');
+  setHtml(content, note + findings + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
   updateCardNoData('zfs', !!data);
-  updateCardCritical('zfs', (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
-  updateCardWarning('zfs', unknown || (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok') ? 1 : 0, 0);
+  updateCardCritical('zfs', Array.isArray(alarms) ? alarms.some(row => row.severity !== 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
+  updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
 }
 
 function renderDrives(data) {
@@ -2477,8 +2507,7 @@ function renderDiskActivity(sample) {
   });
   charts.diskDrives.update();
   updateCardNoData('disk-drives', useful);
-  const health = getFreshCache('storageHealth', 10000);
-  if (health) renderDriveHealth(health);
+  renderDriveRates();
 }
 async function fetchDataOnce() {
   // Build fetch promises - skip cached endpoints

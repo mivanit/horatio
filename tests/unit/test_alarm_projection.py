@@ -62,6 +62,28 @@ def test_returning_source_uses_current_evidence() -> None:
     assert result["active"][0]["since"] == 1000
 
 
+@pytest.mark.parametrize("status", ["pending", "error", "stale"])
+def test_partial_dashboard_keeps_supplied_faults(status: str) -> None:
+    import server
+
+    memory: dict[str, Any] = {}
+    result = server.alarms_snapshot(
+        1200,
+        {"status": "missing"},
+        {"status": "missing"},
+        [{"key": "fans/cpu", "text": "CPU fan stopped"}],
+        {"targets": [], "stale": False},
+        memory,
+        [],
+        dashboard_status=status,
+    )
+    assert result["active"] == []
+    assert result["held"] == []
+    assert result["last_known"][0]["text"] == "CPU fan stopped"
+    assert "retirement" not in result["last_known"][0]
+    assert memory == {}
+
+
 def test_persistence_errors_remain_visible_without_event_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

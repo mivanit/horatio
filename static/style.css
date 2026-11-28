@@ -828,9 +828,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 .text-bad { color: var(--text-bad); }
 
-/* Power card: one stacked bar of the whole-machine reading (or the measured parts),
-   scaled to thresholds.power_max_watts or the reading, with a marker at
-   thresholds.power_psu_watts when that is set */
+/* Independent power-meter bars. */
 .power-bar {
   position: relative;
   display: flex;
@@ -842,13 +840,6 @@ a.svc-label:hover { text-decoration: underline; }
 }
 
 .power-seg { height: 100%; min-width: 2px; cursor: help; }
-.power-seg-gpu0 { background: var(--color-gpu); }
-.power-seg-gpu1 { background: var(--color-gpu-mem); }
-.power-seg-cpu0 { background: var(--color-accent); }
-.power-seg-cpu1 { background: var(--color-download); }
-.power-seg-dram0 { background: var(--color-success); }
-.power-seg-dram1 { background: var(--color-warning); }
-.power-seg-other { background: var(--text-muted); }
 
 .power-psu {
   position: absolute;

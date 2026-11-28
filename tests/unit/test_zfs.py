@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -67,7 +68,12 @@ def keys(found: Any) -> list[str]:
 def test_no_zfs_anywhere_is_nothing_at_all() -> None:
     found, summary = check(zpool(), installed=False, loaded=False)
     assert (found.alarms, found.notes, found.checked) == ([], [], [])
-    assert summary == {"status": "absent", "pools": []}
+    assert summary == {
+        "status": "absent",
+        "pools": [],
+        "expected": False,
+        "observed_at": SCRUBBED + DAY,
+    }
 
 
 def test_a_healthy_recently_scrubbed_pool_is_quiet(tmp_path: Path) -> None:
@@ -77,6 +83,7 @@ def test_a_healthy_recently_scrubbed_pool_is_quiet(tmp_path: Path) -> None:
     assert run.calls == [["/usr/sbin/zpool", "status", "-j", "--json-int"]]
     assert {"zfs/unreadable", "zfs/tank/state", "zfs/tank/errors"} <= set(found.checked)
     assert summary["status"] == "ok" and summary["pools"][0]["name"] == "tank"
+    assert summary["expected"] is True
     # The pool is remembered, so if it later disappears that is an alarm.
     assert json.loads((tmp_path / "seen.json").read_text()) == ["tank"]
     found, _ = check(zpool(fixture("no-pools")), seen=tmp_path / "seen.json")
@@ -206,6 +213,35 @@ def test_unreadable_without_any_expected_pool_is_only_a_note() -> None:
     assert found.alarms == [] and found.notes == [
         "zfs: cannot read pool state (Permission denied)"
     ]
+
+
+@pytest.mark.parametrize(
+    "source", ["none", "config", "remembered", "member", "snapshot"]
+)
+def test_capacity_failure_uses_pool_expectation_evidence(
+    tmp_path: Path, source: str
+) -> None:
+    import zfs
+
+    seen = tmp_path / "seen.json"
+    if source == "remembered":
+        seen.write_text('["tank"]')
+    denied = zpool(rc=1, stderr="Permission denied\n")
+    _, summary = check(
+        denied,
+        pools=["tank"] if source == "config" else [],
+        seen=seen,
+        labels={"tank"} if source == "member" else set(),
+    )
+    assert summary["expected"] is (source in {"config", "remembered", "member"})
+    config = zfs.storage_settings(
+        {"snapshots": {"tank/library": {}}} if source == "snapshot" else {}
+    )
+    found, details = zfs.storage_details(
+        summary, config, now=SCRUBBED + 2 * DAY, run=denied, zpool="zpool", zfs="zfs"
+    )
+    assert ("zfs/capacity-unreadable" in keys(found)) is (source != "none")
+    assert details["observed_at"] == summary["observed_at"]
 
 
 def test_a_hung_zpool_is_an_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -340,6 +376,29 @@ def test_finished_scrub_without_a_completion_time_is_not_checked() -> None:
     assert "completion time unknown" in found.notes[0]
 
 
+@pytest.mark.parametrize("ended", [SCRUBBED, SCRUBBED + 20])
+def test_scrub_completion_is_checked_against_observation_end(
+    monkeypatch: pytest.MonkeyPatch, ended: float
+) -> None:
+    import zfs
+
+    clock = [SCRUBBED - 5]
+    monkeypatch.setattr(zfs, "time", SimpleNamespace(time=lambda: clock[0]))
+    pool = json.loads(fixture("healthy"))
+    pool["pools"]["tank"]["scan_stats"]["end_time"] = int(ended)
+
+    def run(args: list[str]) -> tuple[int, str, str]:
+        clock[0] = SCRUBBED + 5
+        return 0, json.dumps(pool), ""
+
+    found, summary = zfs.zfs_findings(
+        run=run, labels=lambda: set(), zpool="zpool", module_loaded=True
+    )
+    assert ("zfs/tank/scrub-overdue" in found.checked) is (ended <= clock[0])
+    assert found.partial is (ended > clock[0])
+    assert summary["observed_at"] == SCRUBBED - 5
+
+
 def test_incomplete_error_counters_hold_an_old_fault_but_report_known_errors() -> None:
     import server
 
@@ -413,7 +472,7 @@ def storage_check(
     percent: int = 80,
     snapshots: str = "tank/library@auto_old\t1000\n",
     failure: str = "",
-    now: float = 10000,
+    now: float | None = 10000,
 ) -> tuple[Any, dict[str, Any]]:
     import zfs
 
@@ -483,6 +542,25 @@ def test_snapshots_selection_grace_future_and_failures() -> None:
     assert summary["capacity_status"] == "unavailable"
     assert "zfs/tank/capacity" not in bad.checked
     assert "zfs/snapshot/tank/library" in bad.checked
+
+
+@pytest.mark.parametrize("created", [10010, 10021])
+def test_snapshot_created_during_collection_is_not_in_the_future(
+    monkeypatch: pytest.MonkeyPatch, created: int
+) -> None:
+    import zfs
+
+    clock = iter([10000, 10020])
+    monkeypatch.setattr(zfs, "time", SimpleNamespace(time=lambda: next(clock)))
+    found, summary = storage_check(
+        snapshots=f"tank/library@auto_new\t{created}\n", now=None
+    )
+    snapshot = summary["snapshots"][0]
+    assert snapshot["status"] == ("ok" if created <= 10020 else "invalid")
+    assert ("zfs/snapshot/tank/library" in found.checked) is (created <= 10020)
+    if created <= 10020:
+        assert snapshot["age_seconds"] == 10020 - created
+    assert summary["observed_at"] == 10000
 
 
 def test_cached_observations_do_not_advance_recovery() -> None:

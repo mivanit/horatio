@@ -45,24 +45,16 @@ end
 
 -- state_dir: where the tmpfs state files go (tests point it elsewhere).
 function M.init(cfg, metrics_module, dashboard_dir, state_dir)
-    config = type(cfg) == "table" and cfg or {}
+    config = cfg or {}
     metrics = metrics_module
     if state_dir then
         LAST_RECORD_FILE = state_dir .. "/dashboard-last-record"
         RECORD_LOCK = state_dir .. "/dashboard-history.lock"
     end
-    local hist_cfg = type(config.history) == "table" and config.history or {}
+    local hist_cfg = config.history or {}
     -- tonumber: a quoted number works, anything else falls back to the default.
     RECORD_INTERVAL = tonumber(hist_cfg.record_interval) or 600
     M.max_file_bytes = (tonumber(hist_cfg.max_file_mb) or 16) * 1048576
-    if not (RECORD_INTERVAL >= 1 and RECORD_INTERVAL < math.huge) then
-        io.stderr:write("[dashboard] invalid history.record_interval; using 600\n")
-        RECORD_INTERVAL = 600
-    end
-    if not (M.max_file_bytes > 0 and M.max_file_bytes < math.huge) then
-        io.stderr:write("[dashboard] invalid history.max_file_mb; using 16\n")
-        M.max_file_bytes = 16 * 1048576
-    end
     if dashboard_dir then
         local logs_dir = dashboard_dir .. "/logs"
         os.execute("mkdir -p " .. shell_quote(logs_dir))
