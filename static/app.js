@@ -1313,8 +1313,7 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
   }
   if (health) {
     if (Array.isArray(health.measurements)) health.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
-    else (health.drives || []).forEach(d => add({ label: d.device, value: d.temperature_c,
-      warning: d.drive_trip_c != null ? d.drive_trip_c - 5 : 50, critical: d.drive_trip_c ?? 60 }, 'temps', 'smart', 'C'));
+    else (health.drives || []).forEach(d => add(legacyDriveTemperature(d), 'temps', 'smart', 'C'));
   }
   const knownGpus = new Set();
   for (const g of gpuInfo || []) {
@@ -1447,9 +1446,14 @@ function renderDriveHealth(data) {
     else if (d.passed === false) { verdict = pill('hw-pill-bad', 'FAILED'); bad++; }
     else verdict = pill('hw-pill-muted', 'unknown');
     const holds = Array.isArray(d.holds) ? d.holds : [];
-    const tripWarn = d.drive_trip_c != null ? d.drive_trip_c - 5 : 55;
-    const temp = d.temperature_c != null
-      ? `<span class="${d.temperature_c >= tripWarn ? 'text-bad' : ''}">${d.temperature_c} °C</span>` : '';
+    // physical_rows has already excluded stale or replaced-device temperatures.
+    // Use the same descriptor and configured limit as the Temperatures card.
+    const rawTemp = Array.isArray(data.measurements)
+      ? data.measurements.find(row => row.source === 'smart' && row.metric === 'temps' && row.label === d.device)
+      : legacyDriveTemperature(d);
+    const tempReading = rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
+    const temp = tempReading && Number.isFinite(tempReading.value)
+      ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
     const io = liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
     const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
     const usage = `<span title="Physical device activity">↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s</span>`;
@@ -2688,23 +2692,13 @@ async function fetchDataOnce() {
       getFreshSnapshot('sensors', 300000), getFreshSnapshot('storageHealth', 3600000),
       getFreshCache('gpuInfo', 300000) || [],
     );
-    const temps = readings.filter(row => row.metric === 'temps' && Number.isFinite(row.value));
+    const temps = readings.filter(row => row.metric === 'temps' && Number.isFinite(row.value)).map(temperatureReading);
     const fans = readings.filter(row => row.metric === 'fans' && Number.isFinite(row.value));
     const power = readings.filter(row => row.metric === 'power');
     const sensorsAge = sensorsAgeText();
     ['fans-card', 'temps-card', 'power-card'].forEach(id => {
       const el = document.querySelector(`#${id} .cache-time`);
       if (el) el.textContent = sensorsAge;
-    });
-
-    // A sensor with its own limit in config.json (temp_thresholds) turns orange
-    // there, whatever its source said, and red 10 °C later unless the source's
-    // critical line is higher still.
-    temps.forEach(t => {
-      const own = measurementTempLimit(t);
-      if (own == null) return;
-      t.warning = own;
-      if (!(t.critical > own)) t.critical = own + 10;
     });
 
     // The per-core readings (e.g. 36 on a two-socket box) collapse into one "Cores" entry whose value
@@ -3804,8 +3798,8 @@ function powerTotalKey(record) {
 // History charts with more records than this draw no per-point markers (see createHistoryChart).
 const HISTORY_MARKER_MAX = 500;   // about 3.5 days of 10-minute records
 
-// mode: the card's modeToggle (config.js HISTORY_METRICS) when it is on, else ''. 'stack':
-// power sources filled on top of each other; 'range': the fans as one min/max band.
+// mode: the card's modeToggle (config.js HISTORY_METRICS) when it is on, else ''.
+// 'range' draws fans as one min/max band; power meters always remain independent.
 function createHistoryChart(canvasId, metric, records, unitType = 'percent', hours = 24, mode = '', range = null) {
   const ctx = document.getElementById(canvasId);
   const metricInfo = HISTORY_METRICS[metric];
@@ -4037,7 +4031,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // range mode: the same band over all fans (Fans min/max/median/mean).
       // Extract each record once (temps sorts ~40 core readings per call) and
       // index the result per dataset, instead of sensors x records extractions.
-      // Older saved stack preferences also render independent readings.
+      // Power meters remain independent even if a caller supplies an obsolete mode.
       let values = records.map(r => extractHistoryValue(r, metric));
       const entries = records.flatMap(r => sensorRecordEntries(r, metric));
       const descriptors = new Map(entries.map(row => [row.key, row]));
@@ -4395,7 +4389,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     responsive: true,
     maintainAspectRatio: false,
     // Hover picks the nearest time and lists every visible trace there (the band
-    // lines and the stacked areas have no points to hit, so a point-based hit
+    // lines have no points to hit, so a point-based hit
     // test could never show them).
     interaction: { mode: 'index', intersect: false },
     plugins: {
@@ -4448,7 +4442,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         grid: { ...CHART_GRID, offset: false }
       },
       y: {
-        min: 0, stacked: metric === 'power' && mode === 'stack',
+        min: 0, stacked: false,
         ticks: { ...CHART_TICK, callback: axisNumber },
         title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
         afterFit: scale => { scale.width = HISTORY_AXIS_WIDTH; },

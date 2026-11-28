@@ -158,6 +158,11 @@ for example `{"I350 NIC": 95}`. Use the sensor's own name or its
 are not names. The sensor turns orange at this limit instead of its source's limit
 or `thresholds.temp_celsius`.
 
+Physical Drives uses the same SMART temperature warning limit and configured
+override as Temperatures: normally 5°C below the reported drive trip limit, or
+50°C when no limit is reported. The physical card marks readings at that warning
+limit; this does not change the collector's hardware-alarm policy.
+
 In Python's `/text`, the Temperatures line's `max` is coloured by the sensor nearest
 its own limit, and a GPU row's temperature by `GPU N`'s limit. The history `MaxT`
 row still uses `thresholds.temp_celsius`.

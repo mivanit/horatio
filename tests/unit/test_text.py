@@ -130,8 +130,8 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
         patch.dict(server.TEMP_LABELS, {"loc1": "I350 NIC"}),
         patch.dict(server.TEMP_THRESHOLDS, {"I350 NIC": 95}),
     ):
-        assert server._temp_limit("loc1", 65) == 95
-        assert server._temp_limit("Tctl", 65) == 65
+        assert server._record_temp_limit({}, "loc1", 65) == 95
+        assert server._record_temp_limit({}, "Tctl", 65) == 65
         # loc1 is 43 under its own limit, Tctl 20 under the global one.
         assert server._worst_temp(record, 65) == 45.0
         assert server._temp_key(server._worst_temp(record, 55), 55) == "temp_mid", (
@@ -140,7 +140,9 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
         hot: dict[str, Any] = {"temps": {"loc1": 96.0, "Tctl": 30.0}}
         assert server._temp_key(server._worst_temp(hot, 65), 65) == "error"
     with patch.dict(server.TEMP_THRESHOLDS, {"loc1": 95}):
-        assert server._temp_limit("loc1", 65) == 95, "the sensor's own name works too"
+        assert server._record_temp_limit({}, "loc1", 65) == 95, (
+            "the sensor's own name works too"
+        )
     assert server._worst_temp({}, 65) is None
 
 

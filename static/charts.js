@@ -522,11 +522,30 @@ function measurementDisplayLabel(row) {
 }
 function measurementTempLimit(row) {
   const limits = dashboardConfig.temp_thresholds;
-  for (const key of [row.id, row.selector, row.label].filter(Boolean)) {
+  const original = !row.id || row.legacy ? sensorOriginalLabel(row.label) : null;
+  for (const key of [row.id, row.selector, row.label, original].filter(Boolean)) {
     const alias = dashboardConfig.sensor_labels?.[key] || dashboardConfig.temp_labels?.[key];
     for (const name of [key, alias]) if (name && Number.isFinite(limits?.[name])) return limits[name];
   }
   return null;
+}
+
+// Apply display overrides without mutating cached source descriptors.
+function temperatureReading(row) {
+  const result = { ...row, warning: row.warning ?? thresholds.temp_celsius, critical: row.critical ?? 90 };
+  const own = measurementTempLimit(row);
+  if (own != null) {
+    result.warning = own;
+    if (!(result.critical > own)) result.critical = own + 10;
+  }
+  return result;
+}
+
+// Compatibility for older servers with no normalized SMART descriptors.
+function legacyDriveTemperature(drive) {
+  return { label: drive.device, value: drive.temperature_c, source: 'smart', metric: 'temps', unit: 'C',
+    warning: Number.isFinite(drive.drive_trip_c) ? drive.drive_trip_c - 5 : 50,
+    critical: drive.drive_trip_c ?? 60 };
 }
 
 function sensorOriginalLabel(label) {
@@ -565,16 +584,6 @@ function historySensorLabels(keys, metadata = {}) {
     const display = replaced.has(label) ? label : tempDisplayLabel(label, typeof recorded === 'string' && recorded ? recorded : undefined);
     return reserved && !unit && display === label ? display + ' (sensor)' : display;
   });
-}
-
-// config.json temp_thresholds: a sensor's own limit in °C, by its own name or
-// its temp_labels name. null when it has none.
-function tempLimitFor(label) {
-  const limits = dashboardConfig.temp_thresholds;
-  const valid = v => typeof v === 'number' && Number.isFinite(v);
-  // A junk entry under one name must not hide a valid one under the other.
-  const own = [limits?.[label], limits?.[sensorOriginalLabel(label)], limits?.[tempDisplayLabel(label)]].find(valid);
-  return own ?? null;
 }
 
 function abbreviateSensorLabel(label) {

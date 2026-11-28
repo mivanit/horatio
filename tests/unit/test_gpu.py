@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 
 def test_gpu_info_partial_unit() -> None:
     """Unsupported nvidia-smi fields must not hide usable GPU metadata."""
@@ -78,6 +80,65 @@ def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
     assert rows[0]["uuid"] == "GPU-one"
     assert rows[0]["temperature_memory"] is None
     assert "temperature.memory" not in run.call_args.args[0][1]
+
+
+@pytest.mark.parametrize("counter_first", [False, True])
+def test_recording_retries_optional_fields_without_losing_basic_data(
+    counter_first: bool,
+) -> None:
+    import server
+
+    fields = ["temperature.memory", "clocks_event_reasons_counters.sw_thermal_slowdown"]
+    if counter_first:
+        fields.reverse()
+    responses = [
+        subprocess.CompletedProcess(
+            [], 2, f'Field "{field}" is not a valid field to query.', ""
+        )
+        for field in fields
+    ]
+    # After both optional groups are removed, UUID/name must still occupy the
+    # right columns. Zero utilization is valid; nonfinite power is unavailable.
+    responses.append(
+        subprocess.CompletedProcess(
+            [], 0, "0, 0, 4096, 24576, 53, nan, 40, GPU-one, Tesla P40", ""
+        )
+    )
+    with patch.object(server.subprocess, "run", side_effect=responses) as run:
+        rows = server.get_gpu_stats()
+    assert run.call_count == 3
+    assert rows[0]["uuid"] == "GPU-one" and rows[0]["name"] == "Tesla P40"
+    assert rows[0]["util_percent"] == 0 and rows[0]["temperature"] == 53
+    assert rows[0]["fan_percent"] == 40 and rows[0]["memory_used_mb"] == 4096
+    assert rows[0]["temperature_memory"] is None and rows[0]["power_draw"] is None
+    assert (
+        rows[0]["throttle_sw_thermal_us"] is None
+        and rows[0]["throttle_hw_thermal_us"] is None
+    )
+    assert json.loads(json.dumps(rows, allow_nan=False)) == rows
+
+
+def test_recording_keeps_counters_when_only_memory_temperature_is_unsupported() -> None:
+    import server
+
+    responses = [
+        subprocess.CompletedProcess(
+            [], 2, "", 'Field "temperature.memory" is not a valid field to query.'
+        ),
+        subprocess.CompletedProcess(
+            [],
+            0,
+            "0, 1, 4096, 24576, 53, 123, 40, 2500000, 1000000, GPU-one, Tesla P40",
+            "",
+        ),
+    ]
+    with patch.object(server.subprocess, "run", side_effect=responses) as run:
+        rows = server.get_gpu_stats()
+    assert run.call_count == 2
+    assert rows[0]["temperature_memory"] is None
+    assert rows[0]["throttle_sw_thermal_us"] == 2500000
+    assert rows[0]["throttle_hw_thermal_us"] == 1000000
+    assert rows[0]["uuid"] == "GPU-one"
 
 
 def test_gpu_stats_compatibility_unit() -> None:

@@ -679,6 +679,8 @@ GPU_STAT_KEYS: Final[dict[str, str]] = {
     "fan.speed": "fan_percent",
     "uuid": "uuid",
     "name": "name",
+    "power.limit": "power_limit",
+    "driver_version": "driver_version",
 }
 # The order of the older queries, for a caller that does not say.
 GPU_STAT_FIELDS: Final[tuple[str, ...]] = tuple(GPU_STAT_KEYS)[:9]
@@ -698,7 +700,7 @@ def _parse_gpu_stats(
 
     def _f(s: str) -> float | None:
         try:
-            return float(s)
+            return _num(float(s))
         except (ValueError, TypeError):
             return None
 
@@ -722,18 +724,16 @@ def _parse_gpu_stats(
         for name, part in zip(fields, parts):
             gpu[GPU_STAT_KEYS[name]] = (
                 part
-                if name == "name" or (name == "uuid" and part.startswith("GPU-"))
+                if name in ("name", "driver_version")
+                or (name == "uuid" and part.startswith("GPU-"))
                 else None
                 if name == "uuid"
                 else _f(part)
             )
         gpu["index"] = index
-        if "uuid" not in fields:
-            del gpu["uuid"]
-        if "name" not in fields:
-            del gpu["name"]
-        if "fan.speed" not in fields:
-            del gpu["fan_percent"]  # not asked for: absent, not unreadable
+        for optional in ("uuid", "name", "fan.speed", "power.limit", "driver_version"):
+            if optional not in fields:
+                del gpu[GPU_STAT_KEYS[optional]]  # not requested, not unreadable
         gpus.append(gpu)
     return gpus
 
@@ -756,70 +756,77 @@ def _log_nvidia_failure(result: subprocess.CompletedProcess[str]) -> None:
     logger.warning("nvidia-smi failed (exit %d): %s", result.returncode, message)
 
 
-def get_gpu_stats() -> list[dict[str, Any]]:
-    """GPU utilization, memory, and temperature from nvidia-smi (driver-native).
-
-    History sources GPU metrics from nvidia-smi rather than Glances because
-    Glances' pynvml binding returns all-null for some datacenter GPUs (e.g. the
-    Tesla P40) while the driver's own CLI reads them fine. Per-field
-    None-preserving; empty list on failure (nvidia-smi missing/timeout/error).
-    """
-    basic: list[str] = [
-        "index",
-        "utilization.gpu",
-        "memory.used",
-        "memory.total",
-        "temperature.gpu",
-        "power.draw",
-        "temperature.memory",
-        "fan.speed",
-    ]
-    counters: tuple[str, str] = (
+# Retry only recognized optional-field rejections. Both consumers use this policy;
+# counters are a pair because older drivers reject both names independently.
+GPU_OPTIONAL_GROUPS: Final[tuple[tuple[str, ...], ...]] = (
+    ("temperature.memory",),
+    (
         "clocks_event_reasons_counters.sw_thermal_slowdown",
         "clocks_event_reasons_counters.hw_thermal_slowdown",
-    )
-    basic_fields: str = ",".join(basic)
-    fields: list[str] = [*basic, *counters, "uuid", "name"]
-    command: list[str] = [
-        "nvidia-smi",
-        "--query-gpu=" + basic_fields + "," + ",".join(counters) + ",uuid,name",
-        "--format=csv,noheader,nounits",
-    ]
-    e: Exception
+    ),
+)
+
+
+def _query_gpu(fields: Sequence[str]) -> list[dict[str, Any]]:
+    """One parser and optional-field fallback for live and recorded GPU data."""
+    requested = list(fields)
     try:
-        result: subprocess.CompletedProcess[str] = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        # Pre-575 nvidia-smi rejects the entire query for these newer counters.
-        # Retry only that diagnostic; keep valid memory/temperature/power data.
-        diagnostic: str = result.stdout + result.stderr
-        if result.returncode != 0 and any(
-            f'Field "{field}" is not a valid field to query' in diagnostic
-            for field in counters
-        ):
-            command = [
-                "nvidia-smi",
-                "--query-gpu=" + basic_fields + ",uuid,name",
-                "--format=csv,noheader,nounits",
-            ]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=5)
-            fields = [*basic, "uuid", "name"]
-        if result.returncode != 0:
-            _log_nvidia_failure(result)
-            return []
-        return _parse_gpu_stats(result.stdout, fields)
+        while True:
+            result = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=" + ",".join(requested),
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if result.returncode == 0:
+                return _parse_gpu_stats(result.stdout, requested)
+            diagnostic = result.stdout + result.stderr
+            rejected = next(
+                (
+                    group
+                    for group in GPU_OPTIONAL_GROUPS
+                    if any(
+                        field in requested
+                        and f'Field "{field}" is not a valid field to query'
+                        in diagnostic
+                        for field in group
+                    )
+                ),
+                None,
+            )
+            if rejected is None:
+                _log_nvidia_failure(result)
+                return []
+            requested = [field for field in requested if field not in rejected]
     except FileNotFoundError:
         logger.debug("nvidia-smi not found")
-        return []
-    except subprocess.TimeoutExpired:
-        logger.warning("nvidia-smi timed out")
-        return []
-    except Exception as e:
-        logger.warning("nvidia-smi error: %s", e)
-        return []
+    except (subprocess.TimeoutExpired, OSError) as error:
+        logger.warning("nvidia-smi error: %s", error)
+    return []
+
+
+def get_gpu_stats() -> list[dict[str, Any]]:
+    """Driver-native history readings; missing/unsupported values stay unknown."""
+    return _query_gpu(
+        [
+            "index",
+            "utilization.gpu",
+            "memory.used",
+            "memory.total",
+            "temperature.gpu",
+            "power.draw",
+            "temperature.memory",
+            "fan.speed",
+            "clocks_event_reasons_counters.sw_thermal_slowdown",
+            "clocks_event_reasons_counters.hw_thermal_slowdown",
+            "uuid",
+            "name",
+        ]
+    )
 
 
 # ============================================================================
@@ -1461,32 +1468,6 @@ def build_gpu_records(
                 }
             )
     return gpus
-
-
-def gpu_temps(
-    gpu_stats: list[dict[str, Any]], gpu_data: list[dict[str, Any]]
-) -> dict[str, float | None]:
-    """{'GPU N': temperature|None, 'GPU N mem': temperature} — nvidia-smi primary, Glances fallback.
-
-    Emits the core key even when temperature is None so the temps chart shows a
-    gap for that GPU rather than dropping the series. 'GPU N mem' (memory/HBM,
-    nvidia-smi only) is emitted only when readable: a GDDR card (the P40) never
-    has one, and a permanent all-gap series would be noise.
-    """
-    temps: dict[str, float | None] = {}
-    if gpu_stats:
-        st: dict[str, Any]
-        for st in gpu_stats:
-            idx: Any = st.get("index")
-            if idx is not None:
-                temps[f"GPU {idx}"] = _round(st.get("temperature"), 1)
-                if st.get("temperature_memory") is not None:
-                    temps[f"GPU {idx} mem"] = _round(st.get("temperature_memory"), 1)
-    elif gpu_data:
-        gpu: dict[str, Any]
-        for gpu in gpu_data:
-            temps[f"GPU {_parse_gpu_index(gpu)}"] = _round(gpu.get("temperature"), 1)
-    return temps
 
 
 def aggregate_ping(
@@ -3746,43 +3727,23 @@ def _get_gpu_info() -> list[dict[str, int | float | str | None]]:
     metric fields stay None so, for example, unavailable MIG utilization does
     not hide the GPU's usable memory totals from the live charts.
     """
-    e: subprocess.TimeoutExpired | OSError
-    fields = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,driver_version,fan.speed,uuid"
-    try:
-        result: subprocess.CompletedProcess[str] = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=" + fields + ",temperature.memory",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        diagnostic = result.stderr + result.stdout
-        if (
-            result.returncode
-            and "temperature.memory" in diagnostic
-            and "not a valid field" in diagnostic
-        ):
-            result = subprocess.run(
-                [
-                    "nvidia-smi",
-                    "--query-gpu=" + fields,
-                    "--format=csv,noheader,nounits",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-    except FileNotFoundError:
-        logger.debug("nvidia-smi not found")
-        return []
-    except (subprocess.TimeoutExpired, OSError) as e:
-        logger.warning("nvidia-smi error: %s", e)
-        return []
-    if result.returncode != 0:
-        _log_nvidia_failure(result)
+    gpus = _query_gpu(
+        [
+            "index",
+            "name",
+            "utilization.gpu",
+            "memory.used",
+            "memory.total",
+            "temperature.gpu",
+            "power.draw",
+            "power.limit",
+            "driver_version",
+            "fan.speed",
+            "uuid",
+            "temperature.memory",
+        ]
+    )
+    if not gpus:
         return []
 
     # Get CUDA version from nvidia-smi header. It changes only with the driver,
@@ -3810,46 +3771,28 @@ def _get_gpu_info() -> list[dict[str, int | float | str | None]]:
         except Exception:
             pass  # CUDA version is optional — GPU data still valid
 
-    def metric(value: str) -> float | None:
-        try:
-            return _num(float(value))
-        except ValueError:
-            return None
-
-    gpus: list[dict[str, int | float | str | None]] = []
-    for line in result.stdout.strip().split("\n"):
-        if not line.strip():
-            continue
-        parts: list[str] = [p.strip() for p in line.split(",")]
-        if len(parts) >= 9:
-            try:
-                gpus.append(
-                    {
-                        "index": int(parts[0]),
-                        "name": parts[1],
-                        "utilization": metric(parts[2]),  # %
-                        "memory_used": metric(parts[3]),  # MiB
-                        "memory_total": metric(parts[4]),  # MiB
-                        "temperature": metric(parts[5]),  # °C
-                        "power_draw": metric(parts[6]),  # W
-                        "power_limit": metric(parts[7]),  # W
-                        "driver_version": parts[8],
-                        "cuda_version": cuda_version,
-                        # % of the fan's maximum; None on a passive card ([N/A]).
-                        "fan_percent": metric(parts[9]) if len(parts) > 9 else None,
-                        "temperature_memory": metric(parts[11])
-                        if len(parts) > 11
-                        else None,
-                        "uuid": parts[10]
-                        if len(parts) > 10 and parts[10].startswith("GPU-")
-                        else None,
-                    }
-                )
-            except (ValueError, TypeError, IndexError):
-                logger.warning("Skipping malformed nvidia-smi line: %s", line)
-                continue
-
-    return gpus
+    # Preserve the public endpoint's names; the recorder uses its existing shape.
+    projection = {
+        "index": "index",
+        "name": "name",
+        "utilization": "util_percent",
+        "memory_used": "memory_used_mb",
+        "memory_total": "memory_total_mb",
+        "temperature": "temperature",
+        "temperature_memory": "temperature_memory",
+        "power_draw": "power_draw",
+        "power_limit": "power_limit",
+        "driver_version": "driver_version",
+        "fan_percent": "fan_percent",
+        "uuid": "uuid",
+    }
+    return [
+        {
+            **{key: g.get(field) for key, field in projection.items()},
+            "cuda_version": cuda_version,
+        }
+        for g in gpus
+    ]
 
 
 @APP.get("/api/gpu-info")
@@ -6868,16 +6811,6 @@ TEMP_LABELS: Final[dict[str, str]] = {
 TEMP_THRESHOLDS: Final[dict[str, float]] = _str_map("temp_thresholds", (int, float))
 # config.json sensor_hide, read at startup like the other sensor keys.
 _SENSOR_HIDE = _sensor_hide_patterns()
-
-
-def _temp_limit(label: str, default: float) -> float:
-    """The sensor's own limit (temp_thresholds, by its own name or its
-    sensor_labels / temp_labels name), else ``default``."""
-    name: str | None
-    for name in (label, TEMP_LABELS.get(label)):
-        if name is not None and name in TEMP_THRESHOLDS:
-            return float(TEMP_THRESHOLDS[name])
-    return default
 
 
 def _default_temp_limit(value: object) -> float:

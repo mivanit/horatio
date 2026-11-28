@@ -135,12 +135,19 @@ def test_null_metrics_unit() -> None:
     ), (
         f"build_gpu_records: thermal slowdown counters us -> s, None kept: {describe(recs)}"
     )
-    assert server.gpu_temps(stats, []) == {
+    import measurements
+
+    temps = {
+        row["label"]: row["value"]
+        for row in measurements.gpu(stats, "boot")
+        if row["metric"] == "temps"
+    }
+    assert temps == {
         "GPU 0": 22.0,
         "GPU 1": 79.0,
         "GPU 1 mem": 86.0,
     }, (
-        f"gpu_temps: 'GPU N mem' when readable, no key for the P40's N/A: {describe(server.gpu_temps(stats, []))}"
+        f"measurements.gpu: 'GPU N mem' when readable, no key for the P40's N/A: {describe(temps)}"
     )
 
     # build_gpu_records: nvidia-smi with all metric fields [N/A] (P40-via-nvidia
@@ -208,12 +215,10 @@ def test_null_metrics_unit() -> None:
         f"build_gpu_records(Glances only) -> util from proc, memory None: {describe(recs[0])}"
     )
 
-    # gpu_temps: nvidia-smi primary; key emitted even when temp is None (a gap)
-    assert server.gpu_temps([{"index": 0, "temperature": 23.0}], []) == {
-        "GPU 0": 23.0
-    } and server.gpu_temps([{"index": 0, "temperature": None}], []) == {
-        "GPU 0": None
-    }, "gpu_temps: value or None-but-present key"
+    # The production normalizer keeps an unavailable core as a gap.
+    for value in (23.0, None):
+        row = measurements.gpu([{"index": 0, "temperature": value}], "boot")[0]
+        assert row["label"] == "GPU 0" and row["value"] == value
 
     # aggregate_ping: loss fraction + stats; full outage -> null stats, loss 1.0
     pings: dict[str, Any] = server.aggregate_ping(

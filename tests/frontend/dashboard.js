@@ -130,6 +130,22 @@ function testStorageCards() {
   assert(physicalHtml.includes('ZFS pool tank') && physicalHtml.includes('↑2.00 ↓3.00 MB/s'));
   assert(physicalHtml.includes('OVERDUE') && physicalHtml.includes('aborted'));
   assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
+  const smart = { id: 'smart:A', source: 'smart', metric: 'temps', label: 'sda', unit: 'C', value: 52, warning: 50, critical: 60 };
+  const withTemperature = { ...physical, temperature_c: 52 };
+  const renderTemperature = (measurements, drive = withTemperature) => {
+    context.renderDriveHealth({ status: 'ok', physical_drives: [drive], measurements });
+    return context.elements.get('drive-health-content').innerHTML;
+  };
+  assert(renderTemperature([smart]).includes('class="text-bad">52 °C'), 'physical card uses the SMART descriptor warning');
+  assert(!renderTemperature([{ ...smart, warning: 60, critical: 65 }]).includes('class="text-bad">52 °C'), 'device-specific trip limits survive the physical projection');
+  context.dashboardConfig.temp_thresholds = { 'smart:A': 55 };
+  assert(!renderTemperature([smart]).includes('class="text-bad">52 °C'), 'physical card honors the same identity override as Temperatures');
+  assert.equal(context.temperatureReading(smart).warning, 55);
+  assert.equal(smart.warning, 50, 'display overrides never modify cached descriptors');
+  context.dashboardConfig.temp_thresholds = {};
+  assert(!renderTemperature([smart], { ...withTemperature, temperature_c: null }).includes('52 °C'), 'a replaced or stale drive cannot inherit the sensor temperature');
+  assert(!renderTemperature([]).includes('52 °C'), 'an empty normalized source is authoritative');
+  assert(renderTemperature(undefined).includes('class="text-bad">52 °C'), 'old-server fallback uses the same 50°C warning');
   context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, health_status: 'missing', self_tests: null }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('health missing'), 'hardware remains visible without the root collector');
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
@@ -616,9 +632,9 @@ function testTempLabelsAndLimits() {
   assert.equal(context.abbreviateSensorLabel(composite), 'NVMe');
   assert.equal(context.abbreviateSensorLabel('Package id 0 [platform/coretemp.0/temp1]'), 'Pkg');
   context.dashboardConfig.temp_thresholds.Composite = 65;
-  assert.equal(context.tempLimitFor(composite), 65, 'qualified history keys retain plain-name thresholds');
+  assert.equal(context.measurementTempLimit({ label: composite }), 65, 'qualified history keys retain plain-name thresholds');
   context.dashboardConfig.temp_thresholds[composite] = 75;
-  assert.equal(context.tempLimitFor(composite), 75, 'an identity-specific threshold takes precedence');
+  assert.equal(context.measurementTempLimit({ label: composite }), 75, 'an identity-specific threshold takes precedence');
   const otherComposite = composite.replace('01:00.0', '02:00.0');
   assert.deepEqual(plain(context.historySensorLabels([composite, otherComposite])),
     ['Composite', 'Composite'], 'physical keys stay out of display labels');
@@ -2148,6 +2164,7 @@ async function testPowerHistoryPerRecord() {
   const column = (chart, index) => plain(Object.fromEntries(chart.data.datasets
     .filter(d => d.data[index] != null).map(d => [d.label, d.data[index]])));
   const old = { ...record({ 'Pwr Consumption': 200, 'System (ACPI)': 200, 'CPU 0': 50 }), power_total: 'Pwr Consumption' };
+  assert.equal(plot([old]).options.scales.y.stacked, false, 'obsolete stack mode never adds independent meters');
   assert.deepEqual(column(plot([old]), 0), old.power, 'old records retain both meters as independent lines');
   const legacyPsu = { ...old, power: { ...old.power, 'PS1 Input Power': 100, 'PS2 Input Power': 100 } };
   assert.deepEqual(column(plot([legacyPsu]), 0), legacyPsu.power, 'legacy PSU inputs remain individual readings');

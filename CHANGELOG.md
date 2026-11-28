@@ -5,6 +5,15 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Share NVIDIA query parsing and optional-field fallback between live and recorded
+  readings. Drivers without memory-temperature queries retain their other history
+  measurements, including UUIDs; nonfinite values stay unavailable.
+- Physical Drives uses the same SMART temperature limits and configured overrides
+  as Temperatures. Its default warning is now 50°C, matching the shared descriptor,
+  instead of a separate 55°C fallback; explicit device limits are preserved.
+- Remove superseded sensor helpers and dormant power-stacking logic; regression
+  fixtures now exercise the production normalization and threshold paths.
+
 - Normalize Python temperature, fan and power readings with source-qualified IDs,
   explicit units and recorded descriptors shared by live APIs, history and text.
   Duplicate names no longer overwrite other sources. GPU UUIDs identify sensor
