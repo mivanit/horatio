@@ -226,10 +226,13 @@ def test_cut_off_download_changes_nothing(router: Router) -> None:
     assert router.unchanged()
 
 
-def test_leftover_download_of_a_killed_update_is_removed(router: Router) -> None:
-    (router.box / ".update.dEaD01").mkdir()
-    (router.box / ".update.dEaD01/r.tgz").write_text("partial")
+def test_leftover_download_of_a_killed_update_is_preserved(router: Router) -> None:
+    leftover = router.box / ".update.dEaD01"
+    leftover.mkdir()
+    (leftover / "r.tgz").write_text("partial")
     router.release("0.2.0")
     result: subprocess.CompletedProcess[str] = router.update()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not list(router.box.glob(".update.*"))
+    assert list(router.box.glob(".update.*")) == [leftover]
+    assert (leftover / "r.tgz").read_text() == "partial"
+    assert not (router.box / ".update-lock").exists()

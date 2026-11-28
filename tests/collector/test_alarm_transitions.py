@@ -235,7 +235,22 @@ def test_unreadable_selftest_log_holds_previous_failure(
         data = dict(report)
         if errors is not None:
             data["ata_smart_self_test_log"] = {
-                "standard": {"count": 1, "error_count_total": errors}
+                "standard": {
+                    "count": 1,
+                    "error_count_total": errors,
+                    "table": [
+                        {
+                            "type": {"value": 2, "string": "Extended offline"},
+                            "status": {
+                                "value": 0x70 if errors else 0,
+                                "string": "Completed: read failure"
+                                if errors
+                                else "Completed without error",
+                            },
+                            "lifetime_hours": 100,
+                        }
+                    ],
+                }
             }
         return collect(stage, {**smart(stage, "sda", rc, data)})[0]
 

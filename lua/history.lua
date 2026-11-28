@@ -632,7 +632,7 @@ function M.get(hours)
 end
 
 local function history_storage()
-    local fs = require("nixio.fs")
+    local fs = require("nixio").fs
     local directory, basename = HISTORY_FILE:match("^(.*)/([^/]+)$")
     local storage = {bytes = 0, files = 0}
     local entries = fs.dir(directory)

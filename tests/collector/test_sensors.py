@@ -652,6 +652,7 @@ def test_power_rows_say_their_unit_and_which_is_the_total(tmp_path: Path) -> Non
         "101.0\n/sys/class/powercap/intel-rapl:0 package-0 51000000 262143328850\n"
     )
     files: dict[str, str] = {
+        "capture-start": f"{int(time.time())}\n",
         "fan.txt": "",
         "temp.txt": "",
         "power.txt": power,

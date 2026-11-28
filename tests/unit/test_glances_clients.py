@@ -154,8 +154,10 @@ def test_network_completeness_is_per_sample_and_direction(
     monkeypatch: pytest.MonkeyPatch,
     bad: Any,
 ) -> None:
-    monkeypatch.setattr(sampler.APP.state, "history_sample_count", 3)
-    monkeypatch.setattr(sampler.APP.state, "history_sample_duration", 0)
+    # Assigned, not monkeypatched: the fixture already patched these, and a second
+    # patch of a Starlette State attribute is undone as a second delete.
+    sampler.APP.state.history_sample_count = 3
+    sampler.APP.state.history_sample_duration = 0
     valid = healthy_reply("network")[0]
     rounds = iter([[bad, valid], [valid], [{**valid, "bytes_recv_rate_per_sec": None}]])
     record = collect_reply(

@@ -207,7 +207,7 @@ local function busy(result)
 end
 
 do
-    local h, m = fixture("sensor-identities")
+    local h, m, path, dir = fixture("sensor-identities")
     m.sensors = function() return {
         {type = "temperature_core", label = "Composite", key = "Composite [device-a/temp1]", value = 41},
         {type = "temperature_core", label = "Composite", key = "Composite [device-b/temp1]", value = 42},
@@ -223,6 +223,14 @@ do
     local settings = h.get_settings()
     check(settings.editable == false and settings.detail:find("www/config.json", 1, true),
         "Lua advertises settings as read-only with configuration instructions")
+    local original = contents(path)
+    write(dir .. "/logs/history-old.jsonl.gz", "archive")
+    write(dir .. "/logs/unrelated", "ignored")
+    settings = h.get_settings()
+    check(settings.storage.files == 2 and settings.storage.bytes == #original + 7
+        and contents(path) == original
+        and contents(dir .. "/logs/history-old.jsonl.gz") == "archive",
+        "history storage counts current and archived files without changing them")
 end
 local function in_child(fn)
     -- Flush before fork so a child's normal exit cannot duplicate prior output.

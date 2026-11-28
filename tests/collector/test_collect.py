@@ -51,7 +51,9 @@ def collect(
     and return (state.json, exit status, stderr)."""
     path: str
     text: str | None
-    for path, text in {**CAPTURES, **(files or {})}.items():
+    # The bash stage stamps every capture; the snapshot's `ts` is read from it.
+    stamp: dict[str, str] = {"tmp/capture-start": f"{int(time.time())}\n"}
+    for path, text in {**CAPTURES, **stamp, **(files or {})}.items():
         if text is None:
             continue
         (stage / path).parent.mkdir(parents=True, exist_ok=True)

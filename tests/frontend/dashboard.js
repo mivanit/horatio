@@ -2153,7 +2153,7 @@ function testHardwareIndependentSources() {
 async function testPowerHistoryPerRecord() {
   const context = liveContext([]);
   Object.assign(context, {
-    HISTORY_METRICS: { gpu: { perDevice: true, unit: '%' }, 'gpu-mem': { perDevice: true, unit: '%' }, network: { dual: true, unit: ' MB/s' }, power: { perDevice: true, unit: ' W' }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
+    HISTORY_METRICS: { gpu: { perDevice: true, unit: '%' }, 'gpu-mem': { perDevice: true, unit: '%' }, network: { dual: true, unit: ' MB/s', colors: ['--color-download', '--color-upload'] }, power: { perDevice: true, unit: ' W' }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
     CHART_TICK: {}, CHART_GRID: {}, CHART_FONT_SIZE: 16, HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     axisNumber: v => v,
     Chart: class {

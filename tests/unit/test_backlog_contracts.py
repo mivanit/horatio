@@ -71,11 +71,14 @@ def test_history_storage_counts_archives_without_changing_files(
         "config.json": b"unrelated",
         "zfs-pools.json": b"[]",
     }
+    # A directory of its own: tmp_path also holds the disposable app copy.
+    logs = tmp_path / "logs"
+    logs.mkdir()
     for name, data in files.items():
-        (tmp_path / name).write_bytes(data)
-    monkeypatch.setattr(server, "LOGS_DIR", tmp_path)
+        (logs / name).write_bytes(data)
+    monkeypatch.setattr(server, "LOGS_DIR", logs)
     assert server._history_storage() == {"bytes": 11, "files": 3}
-    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == files
+    assert {p.name: p.read_bytes() for p in logs.iterdir()} == files
 
 
 def test_service_history_keeps_startup_uncertainty(
