@@ -1110,8 +1110,13 @@ function servicesGridHTML(d, hours, width) {
       return `<span class="svc-cell ${cls}"${style} title="${escapeHtml(`${name}, ${when(from)} to ${when(from + d.bucket_sec)}: ${what}`)}"></span>`;
     }).join('');
     const u = uptimeText({ up, checks });
-    return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${label(name)}${u.text}</span>` +
-      `<span class="svc-cells"><span class="svc-track" style="${track}">${cells}</span></span>`;
+    // The name sits ON the bar, on purpose. The left column is exactly
+    // HISTORY_AXIS_WIDTH wide so that the cells line up with the time axes of
+    // the other history cards, and that is too narrow for a name. Do not move
+    // the name into that column or widen it: the bar would stop lining up.
+    return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${u.text}</span>` +
+      `<span class="svc-cells"><span class="svc-track" style="${track}">${cells}</span>` +
+      label(name) + '</span>';
   }).join('');
   const ticks = historyTicks(from * 1000, to * 1000, width).map(tick =>
     `<span style="left:${((tick.value / 1000 - from) / (to - from) * 100).toFixed(3)}%">${tick.label}</span>`).join('');

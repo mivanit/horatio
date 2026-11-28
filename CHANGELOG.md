@@ -24,7 +24,7 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   dashboard; incomplete or truncated evidence remains unreviewable.
 - Use GPU UUIDs for utilization/memory history, show recorded temperature limits and
   rate caps in tooltips, and report retained history storage size in settings.
-  Preserve alarm disclosure/dialog focus and keep Services names off history cells.
+  Preserve alarm disclosure/dialog focus.
 - Validate router history/ping settings and scrub-age limits. Router history now
   reports its time window; mail cache entries publish coherent keys and results.
 - Follow fetched named branches during Linux updates. Serialize router updates,

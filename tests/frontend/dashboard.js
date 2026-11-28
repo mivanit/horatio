@@ -1976,6 +1976,8 @@ function testServicesCard() {
     hour.includes('title="http://pages.test/&lt;x>">&lt;pages></a>'), 'the name links to its address');
   assert(grid.includes('<span class="svc-label">pages</span>'), 'no address known: plain text');
   assert(hour.includes('grid-template-columns:84px '));
+  // The name is on the bar, not in the 84 px column: an owner's decision (see servicesGridHTML).
+  assert(/<span class="svc-num[^>]*>[\d.]+%<\/span><span class="svc-cells">.*?<\/span><a class="svc-label"/.test(hour), 'name on the bar');
   const ticks = hour.match(/<span style="left:[0-9.]+%">\d\d:\d\d<\/span>/g) || [];
   assert(ticks.length >= 5, 'the charts\' time ticks under the cells');
   const clamped = context.servicesGridHTML({start: 660, bucket_sec: 60, count: 60, now: 4200, cutoff: 600,
