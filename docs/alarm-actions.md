@@ -10,6 +10,7 @@ Both paths re-check the occurrence before changing it and preserve event history
 | Situation | Action | Result |
 |---|---|---|
 | A device's old alarm is in `held`, and you have investigated its repair, replacement or removal | `retire` (the UI calls this **Close unchecked alarm**) | Removes that held occurrence and appends a `retired` event. Future faults can raise again. |
+| A removed pool's missing alarm advertises `retirement: "pool"` | `retire` (**Retire removed pool**) | Removes the remembered expectation and closes that occurrence. Configuration, imported pools, and discovered member labels take precedence. |
 | A journal or BMC/SEL alarm is in `active`, and you have investigated its recorded evidence | `review` (**Mark reviewed**) | Moves that evidence out of current concerns into `reviewed`; appends a `reviewed` event. |
 | A live fan, disk, temperature or other condition is still reported | Investigate the condition | Neither action is a general mute or an assertion that the machine is healthy. |
 
@@ -63,7 +64,8 @@ curl --fail --silent --show-error 'http://localhost:8080/api/alarms/history?hour
 ```
 
 Check `sources[source].status`: anything other than `ok` means its current state
-is unknown, not clear. `active`, `held`, and `reviewed` are separate lists.
+is unknown, not clear. `active`, `held`, `reviewed`, and `last_known` are separate lists.
+Last-known rows preserve old evidence; being stale alone does not authorize an action.
 `retirement` and `review` advertise `{supported, password_configured}`; these
 capabilities do not mean every row is eligible. Service outages use the separate
 [services API](api.md#service-checks), not these actions.
@@ -74,7 +76,7 @@ Copy fields exactly from the selected row:
 |---|---|
 | `source`, `key` | Identify the alarm, independently of its changing display text. |
 | `since` | Epoch seconds identifying this occurrence. Preserve the number without rounding or converting it to a date string. A recurrence can have the same key and a different `since`. |
-| `unchecked_since` | Required for closure; copy it from the selected `held` row. |
+| `unchecked_since` | Required for held-alarm closure; copy it from the selected `held` row. Not required for an explicitly advertised pool retirement. |
 | `evidence` | Required for review; copy the full current array of opaque tokens. Do not use the display text, count, or an older review's tokens. |
 | `initial` | If true, the fault was already present when tracking began; `since` is not its known physical onset. Not an action parameter. |
 
@@ -93,6 +95,18 @@ evidence, and `expired` means a held alarm aged out without a re-check. The
 reads, and event fields. An empty history range is not an all-clear signal.
 
 ## Act through the API
+
+For a removed pool, select the current `active` row with `retirement: "pool"`
+and submit `source`, `key`, `since`, `password`, and optional `note` to the existing
+retire endpoint. The examples below demonstrate ordinary held-alarm retirement
+and evidence review. Pool retirement is also available through the local-file
+interface with the same fields except the password.
+
+Retirement rechecks pool discovery. If the pool is still configured, imported,
+or named by member disks, the action refuses with a reason. It never edits ZFS
+itself. A partial persistence failure can leave the expectation removed while the
+alarm occurrence remains; the response identifies this case. Refresh and retry
+the same occurrence if it remains eligible. No history is removed.
 
 Send JSON to the selected endpoint. Passwords belong in the JSON body, not a
 query parameter or authentication header for these two endpoints.

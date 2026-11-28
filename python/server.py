@@ -5438,6 +5438,10 @@ def observe_alarms(
     return [{"timestamp": stamp, "source": source, **e} for e in events + changes]
 
 
+# Read-loss stays visible for this process; a later save cannot recover lost evidence.
+_alarm_io_errors: dict[str, str] = {}
+
+
 def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
     """What the tracker knew when it last ran (sync). A missing or unreadable file
     is an empty memory: every current alarm is then ``initial`` again."""
@@ -5447,6 +5451,9 @@ def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
+        _alarm_io_errors["memory_read"] = (
+            f"Alarm memory could not be read; previous evidence may be lost: {e}"
+        )
         logger.error("Alarm history: cannot read %s (%s); starting over", path, e)
         return {}
 
@@ -5486,19 +5493,37 @@ def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
                 else None,
                 "alarms": {k: a for k, a in seen["alarms"].items() if sound(k, a)},
             }
+    if (
+        not isinstance(memory, dict)
+        or len(out) != len(memory)
+        or any(
+            len(out[source]["alarms"]) != len(memory[source]["alarms"])
+            for source in out
+        )
+    ):
+        _alarm_io_errors["memory_read"] = (
+            "Invalid alarm memory entries were skipped; previous evidence may be lost"
+        )
     return out
 
 
 def _save_alarm_memory(memory: dict[str, Any], path: Path = ALARM_MEMORY_FILE) -> None:
     """Replace the memory file (sync): written beside it, then renamed."""
-    path.parent.mkdir(exist_ok=True)
-    tmp: Path = path.with_name(path.name + ".tmp")
-    f: BinaryIO
-    with open(tmp, "wb") as f:
-        f.write(json.dumps(memory).encode())
-        f.flush()
-        os.fsync(f.fileno())  # an empty file after a power cut would forget every start
-    os.replace(tmp, path)
+    try:
+        path.parent.mkdir(exist_ok=True)
+        tmp: Path = path.with_name(path.name + ".tmp")
+        f: BinaryIO
+        with open(tmp, "wb") as f:
+            f.write(json.dumps(memory).encode())
+            f.flush()
+            os.fsync(
+                f.fileno()
+            )  # an empty file after a power cut would forget every start
+        os.replace(tmp, path)
+    except OSError as error:
+        _alarm_io_errors["memory_write"] = str(error)
+        raise
+    _alarm_io_errors.pop("memory_write", None)
 
 
 def _collector_alarms(snapshot: dict[str, Any]) -> tuple[list[Any], list[str]] | None:
@@ -5524,16 +5549,21 @@ def _append_events(events: list[dict[str, Any]], path: Path = EVENTS_FILE) -> No
     if not events:
         return
     lines: bytes = b"".join(json.dumps(e).encode("utf-8") + b"\n" for e in events)
-    path.parent.mkdir(exist_ok=True)
-    f: BinaryIO
-    with _history_write_lock, open(path, "a+b") as f:
-        if f.seek(0, os.SEEK_END):
-            f.seek(-1, os.SEEK_END)
-            if f.read(1) != b"\n":  # a torn line from an earlier failed write
-                lines = b"\n" + lines
-        f.seek(0, os.SEEK_END)
-        f.write(lines)
-        f.flush()
+    try:
+        path.parent.mkdir(exist_ok=True)
+        f: BinaryIO
+        with _history_write_lock, open(path, "a+b") as f:
+            if f.seek(0, os.SEEK_END):
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":  # a torn line from an earlier failed write
+                    lines = b"\n" + lines
+            f.seek(0, os.SEEK_END)
+            f.write(lines)
+            f.flush()
+    except OSError as error:
+        _alarm_io_errors["events_write"] = str(error)
+        raise
+    _alarm_io_errors.pop("events_write", None)
 
 
 def _server_findings_or_none() -> dict[str, Any] | None:
@@ -5692,8 +5722,12 @@ def _read_events(
             start: int = max(0, size - max_bytes)
             f.seek(start)
             lines: list[bytes] = f.read().split(b"\n")
-    except OSError:
+    except FileNotFoundError:
         return []
+    except OSError as error:
+        _alarm_io_errors["events_read"] = str(error)
+        return []
+    _alarm_io_errors.pop("events_read", None)
     if start > 0:
         lines = lines[1:]  # the read began mid-line
     events: list[dict[str, Any]] = []
@@ -5906,66 +5940,93 @@ def alarms_snapshot(
     services: dict[str, Any],
     memory: dict[str, Any],
     events: list[dict[str, Any]],
+    dashboard_status: str = "ok",
 ) -> dict[str, Any]:
-    """Everything wrong right now, from the four places that know.
+    """One presentation of current, held, reviewed and last-known evidence.
 
-    ``active`` follows the Hardware card's rule: the 15-min snapshot's alarms
-    count whenever it can be read (``sources.state.status`` says if it is
-    stale), the 60 s snapshot's only while it is fresh, the server's own always,
-    a service only while the checks are running. So a source that is not ``ok``
-    means "unknown", never "clear". ``held`` are alarms a collector could not
-    re-check (a failing drive that is asleep). ``recent`` is the tail of the
-    event log."""
-    active: list[dict[str, Any]] = alarm_rows(
-        "state", state.get("alarm_items"), memory, state.get("alarms")
-    )
-    held: list[dict[str, Any]] = held_rows("state", state, memory)
-    if sensors.get("status") == "ok":
-        active += alarm_rows(
-            "sensors", sensors.get("alarm_items"), memory, sensors.get("alarms")
+    Source loss changes presentation, not stored occurrences or action eligibility.
+    """
+    active: list[dict[str, Any]] = []
+    held: list[dict[str, Any]] = []
+    last_known: list[dict[str, Any]] = []
+    sources = {}
+    snapshots = {
+        "state": state,
+        "sensors": sensors,
+        "dashboard": {"status": dashboard_status, "alarm_items": dashboard},
+    }
+    for source, snapshot in snapshots.items():
+        sources[source] = {
+            k: snapshot[k]
+            for k in ("status", "age_sec", "expected", "detail", "path", "ts")
+            if k in snapshot
+        }
+        rows = alarm_rows(
+            source, snapshot.get("alarm_items"), memory, snapshot.get("alarms")
         )
-        held += held_rows("sensors", sensors, memory)
-    active += alarm_rows("dashboard", dashboard, memory)
-    held += held_rows("dashboard", None, memory)
-    # This one diagnosis can be observed directly by the collector and enriched
-    # by the host check. Prefer the latter only while it actually exists.
-    if any(item.get("key") == "gpu/driver-mismatch" for item in dashboard):
+        if snapshot.get("status") == "ok":
+            active.extend(rows)
+            held.extend(
+                held_rows(source, None if source == "dashboard" else snapshot, memory)
+            )
+        else:
+            # Retained evidence is useful even when the snapshot cannot be read.
+            remembered = memory.get(source, {})
+            known = {
+                key: {"source": source, **entry}
+                for key, entry in remembered.get("alarms", {}).items()
+            }
+            if snapshot.get("status") == "stale":
+                known.update({row.get("key") or row["text"]: row for row in rows})
+            last_known.extend(
+                {
+                    **row,
+                    "last_observed": snapshot.get("ts")
+                    if snapshot.get("status") == "stale"
+                    else remembered.get("ts"),
+                }
+                for row in known.values()
+            )
+    # The host's richer diagnosis supersedes the same collector finding.
+    if any(
+        row.get("source") == "dashboard" and row.get("key") == "gpu/driver-mismatch"
+        for row in active
+    ):
         active = [
             row
             for row in active
-            if row["key"] != "gpu/driver-mismatch" or row["source"] == "dashboard"
+            if row.get("key") != "gpu/driver-mismatch" or row["source"] == "dashboard"
         ]
-        held = [row for row in held if row["key"] != "gpu/driver-mismatch"]
-    target: dict[str, Any]
-    for target in [] if services["stale"] else services["targets"]:
+        held = [row for row in held if row.get("key") != "gpu/driver-mismatch"]
+        last_known = [
+            row for row in last_known if row.get("key") != "gpu/driver-mismatch"
+        ]
+    for target in services["targets"]:
         if target["ok"] is False:
-            active.append(
-                {
-                    "source": "services",
-                    "key": f"service/{target['name']}",
-                    "text": f"{target['name']}: down ({target['error']})",
-                    "value": None,
-                    "since": target["down_since"],
-                    "initial": None,
-                }
-            )
+            row = {
+                "source": "services",
+                "key": f"service/{target['name']}",
+                "text": f"{target['name']}: down ({target['error']})",
+                "value": None,
+                "since": target["down_since"],
+                "initial": None,
+            }
+            if services["stale"]:
+                last_known.append({**row, "last_observed": target.get("checked")})
+            else:
+                active.append(row)
+    sources["services"] = {
+        "status": "stale" if services["stale"] else "ok",
+        "targets": len(services["targets"]),
+    }
     return {
+        "schema": 1,
         "now": now,
-        "sources": {
-            "state": {"status": state.get("status"), "age_sec": state.get("age_sec")},
-            "sensors": {
-                "status": sensors.get("status"),
-                "age_sec": sensors.get("age_sec"),
-            },
-            "dashboard": {"status": "ok"},
-            "services": {
-                "status": "stale" if services["stale"] else "ok",
-                "targets": len(services["targets"]),
-            },
-        },
+        "sources": sources,
         "active": [row for row in active if "reviewed" not in row],
         "reviewed": [row for row in active if "reviewed" in row],
         "held": held,
+        "last_known": last_known,
         "recent": events,
     }
 
@@ -5985,6 +6046,10 @@ async def alarms() -> Response:
         asyncio.to_thread(server_findings, False),
         asyncio.to_thread(_read_events),
     )
+    state["expected"], sensors["expected"] = await asyncio.gather(
+        asyncio.to_thread(_collector_expected, "state", state),
+        asyncio.to_thread(_collector_expected, "sensors", sensors),
+    )
     now: float = time.time()
     body: dict[str, Any] = alarms_snapshot(
         now,
@@ -5994,17 +6059,122 @@ async def alarms() -> Response:
         await services_snapshot(now),
         _alarm_memory,
         events,
+        hw.get("status", "ok"),
     )
     # The server's own notes (setup hints, a reboot pending under a week, a scrub
     # running): not alarms, but what a login script or an agent should see too.
-    body["notes"] = hw["notes"]
+    body["notes"] = [
+        *hw["notes"],
+        *(state.get("info") or []),
+        *(sensors.get("info") or []),
+    ]
+    body["persistence"] = {**_alarm_io_errors, **zfs.persistence_errors}
     body["sources"]["dashboard"]["status"] = hw.get("status", "ok")
     body["retirement"] = {
         "supported": True,
         "password_configured": PASSWORD_FILE.exists(),
     }
     body["review"] = dict(body["retirement"])
+    for row in body["active"]:
+        if row["source"] == "dashboard" and _missing_pool_name(row.get("key", "")):
+            row["retirement"] = "pool"
     return Response(content=json.dumps(body), media_type="application/json")
+
+
+def _persist_alarm_action(memory: dict[str, Any], event: dict[str, Any]) -> None:
+    """Append evidence before replacing state; the caller owns the action lock."""
+    try:
+        _append_events([event])
+        with EVENTS_FILE.open("rb") as log:
+            os.fsync(log.fileno())
+        _save_alarm_memory(memory)
+    except OSError as error:
+        _alarm_io_errors["action"] = str(error)
+        raise
+    _alarm_io_errors.pop("action", None)
+
+
+def _missing_pool_name(key: str) -> str | None:
+    match = re.fullmatch(r"zfs/([^/]+)/missing", key)
+    return match[1] if match else None
+
+
+def _persist_pool_retirement(
+    pool: str, memory: dict[str, Any], event: dict[str, Any]
+) -> None:
+    """Recheck discovery and remove one expectation under the existing ZFS lock.
+
+    Expectation removal precedes occurrence closure. A failed closure can be
+    retried with the same occurrence; this is deliberately not a multi-file transaction.
+    """
+    with _zfs_lock:
+        configured = _CONFIG.get("zfs_pools") or []
+        if pool in configured:
+            raise ValueError(
+                "Pool is still explicitly configured; remove it from zfs_pools and restart first"
+            )
+        labels = zfs.zfs_member_labels(strict=True)
+        if pool in labels:
+            raise ValueError("Discovered ZFS member disks still expect this pool")
+        seen = zfs._read_seen(ZFS_SEEN_FILE, strict=True)
+        _, summary = zfs.zfs_findings(
+            configured,
+            _CONFIG.get("zfs_scrub_max_days"),
+            ZFS_SEEN_FILE,
+            labels=lambda: labels,
+        )
+        if summary.get("status") != "ok":
+            raise OSError(
+                "Cannot verify current imported pools; retirement was not applied"
+            )
+        if any(p.get("name") == pool for p in summary.get("pools", [])):
+            raise ValueError("Pool is currently imported")
+        # Preserve other pools discovered by the fresh check.
+        seen |= zfs._read_seen(ZFS_SEEN_FILE, strict=True)
+        seen |= {p["name"] for p in summary.get("pools", [])}
+        zfs._write_seen(ZFS_SEEN_FILE, seen - {pool}, strict=True)
+        _zfs_cache.update(at=-math.inf, data=None)
+        try:
+            _persist_alarm_action(memory, event)
+        except OSError as error:
+            raise OSError(
+                "Pool expectation was removed, but alarm retirement could not be saved. Refresh and retry the same action"
+            ) from error
+
+
+async def _retire_pool_alarm(
+    key: str, since: float, note: str, action_id: str | None
+) -> Response:
+    global _alarm_memory, _alarm_memory_saved
+    pool = _missing_pool_name(key)
+    assert pool is not None
+    async with _alarm_update_lock:
+        entry = _alarm_memory.get("dashboard", {}).get("alarms", {}).get(key, {})
+        if entry.get("since") != since:
+            return _alarm_response(409, error="Alarm changed; refresh and try again")
+        memory = json.loads(json.dumps(_alarm_memory))
+        del memory["dashboard"]["alarms"][key]
+        now = time.time()
+        event = {
+            "timestamp": _iso(now),
+            "source": "dashboard",
+            "event": "retired",
+            **{field: entry[field] for field in _ALARM_FIELDS if field in entry},
+            "reason": "pool_removed",
+            **({"note": note} if note else {}),
+            **({"action_id": action_id} if action_id else {}),
+        }
+        try:
+            await asyncio.to_thread(_persist_pool_retirement, pool, memory, event)
+        except ValueError as error:
+            return _alarm_response(409, error=str(error))
+        except OSError as error:
+            _alarm_io_errors["pool_action"] = str(error)
+            return _alarm_response(503, error=str(error))
+        _alarm_io_errors.pop("pool_action", None)
+        _alarm_memory = memory
+        _alarm_memory_saved = now
+        return _alarm_response(status="retired", source="dashboard", key=key)
 
 
 async def _retire_held_alarm(
@@ -6083,16 +6253,8 @@ async def _retire_held_alarm(
             **({"action_id": action_id} if action_id else {}),
         }
 
-        def persist() -> None:
-            # Like the tracker, log before replacing memory: a retry can duplicate
-            # an event after a failed save, but cannot silently lose its history.
-            _append_events([event])
-            with EVENTS_FILE.open("rb") as log:
-                os.fsync(log.fileno())
-            _save_alarm_memory(memory)
-
         try:
-            await asyncio.to_thread(persist)
+            await asyncio.to_thread(_persist_alarm_action, memory, event)
         except OSError:
             logger.exception("Alarm retirement could not be saved")
             return Response(
@@ -6173,14 +6335,8 @@ async def _review_alarm(
             **({"action_id": action_id} if action_id else {}),
         }
 
-        def persist() -> None:
-            _append_events([event])
-            with EVENTS_FILE.open("rb") as log:
-                os.fsync(log.fileno())
-            _save_alarm_memory(memory)
-
         try:
-            await asyncio.to_thread(persist)
+            await asyncio.to_thread(_persist_alarm_action, memory, event)
         except OSError:
             logger.exception("Alarm review could not be saved")
             return _alarm_response(
@@ -6215,6 +6371,8 @@ async def _apply_alarm_action(
         )
     note = note.strip()
     if action == "retire":
+        if source == "dashboard" and _missing_pool_name(key):
+            return await _retire_pool_alarm(key, since, note, action_id)
         unchecked_since = body.get("unchecked_since")
         if not _epoch(unchecked_since):
             return _alarm_response(

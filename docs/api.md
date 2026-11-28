@@ -130,11 +130,14 @@ Current concerns and when they began:
 
 | Field | Meaning |
 |---|---|
+| `schema` | `1` identifies the normalized alarm presentation used by the dashboard. |
 | `now` | Server time in epoch seconds when this response was assembled; individual sources have their own observation times. |
 | `active` | `{source, key, text, value, since, initial}` rows from the sources below. |
-| `sources` | Each source's `status`. A status other than `ok` means unknown, never clear. |
+| `sources` | Each source's `status`, with available `ts`, `age_sec`, collector `expected`, `detail`, and `path`. A status other than `ok` means unknown, never clear; `missing` with `expected: false` means not configured. |
 | `held` | Previously observed alarms that could not be re-checked, such as a failing drive that is asleep. |
 | `reviewed` | Journal or BMC event evidence already reviewed by an operator. New evidence returns it to `active`. |
+| `last_known` | Faults from unavailable/stale sources, with `last_observed` when known. These are retained evidence, not current confirmation or permission to retire/review. |
+| `persistence` | Named read/write error messages for alarm memory, events, or remembered pools. Read-loss warnings remain visible for the server process even after later writes succeed. |
 | `notes` | The server's setup hints and other notes, such as a reboot pending under a week or a scrub in progress. |
 | `recent` | Up to 50 parsed events from the last 256 KiB of `logs/events.jsonl`, in file order. An unreadable or missing log returns an empty list; use `/api/alarms/history` for explicit read errors and completeness flags. |
 | `retirement` | Metadata advertising whether retirement is supported and a password is configured. |
@@ -151,8 +154,11 @@ tokens. Both capability objects contain `supported` and `password_configured`
 booleans. Availability does not guarantee an individual row is actionable.
 
 The sources are `state` (the 15-minute snapshot), `sensors` (the 60-second
-snapshot, counted only while fresh), `dashboard` (fan rules and host checks), and
+snapshot), `dashboard` (fan rules and host checks), and
 `services` (a down target, counted while the checks are fresh).
+Fresh sources supply `active`/`held`/`reviewed`; unavailable sources supply
+`last_known` from retained evidence. Source loss does not mutate alarm occurrences
+or emit recovery events. The Hardware card and alarm history use this same response.
 
 `since` is epoch seconds from the server's alarm history; for a service outage it
 is the first failed check. `initial: true` means an alarm was already present when
@@ -163,6 +169,18 @@ See [alarms](operations.md#alarms) for the host checks, lifecycle, and interpret
 of stale or held findings; [configuration](configuration.md) owns the configurable rules.
 
 ### `POST /api/alarms/retire`
+
+An active missing-pool row can advertise `retirement: "pool"`. For that row,
+send `{source: "dashboard", key: "zfs/<pool>/missing", since, password, note?}`
+to this same endpoint; `unchecked_since` is not required. The server rechecks
+configuration, imported pools and disk labels, then removes the automatically
+remembered expectation and closes the occurrence. Explicitly configured,
+imported, or member-labelled pools cannot be retired this way. Later discoveries
+are monitored again; no permanent ignore rule is created.
+
+Pool expectation removal and alarm persistence are separate writes. On partial
+failure the error says if the expectation was already removed; refresh before
+retrying. A successful pool retirement records `reason: "pool_removed"`.
 
 Close a held occurrence with a JSON body containing
 `{source, key, since, unchecked_since, password, note?}`. The optional `note` is a
@@ -226,7 +244,7 @@ review becoming inapplicable because complete evidence is unavailable
 | `raised` | First recorded observation of this occurrence; `initial` distinguishes an already-present finding. |
 | `changed` | Updated reading (`value`, with previous `was`) or new underlying entries (`reason: "new_evidence"`). |
 | `cleared` | No longer reported after the required checks; `active_for_s` is observed elapsed time, not proof of an uninterrupted fault. |
-| `retired` | Explicit closure, with `unchecked_since` and optional operator `note`. |
+| `retired` | Explicit closure, with `unchecked_since` for held alarms or `reason: "pool_removed"` for pool retirement, and optional operator `note`. |
 | `expired` | Held too long without a re-check; includes `unchecked_since`. |
 | `reviewed` | Operator reviewed this `evidence`, with optional `note`. |
 | `reopened` | Review no longer applies; `reason` is `new_evidence` or `evidence_unavailable`. |

@@ -265,10 +265,23 @@ After deliberately removing, replacing or repairing hardware, use **Close unchec
 held alarm on the Hardware card. It requires the dashboard password set with
 `uv run python python/server.py --set-password`. Retirement removes that occurrence
 from current concerns and preserves its event history; a new observation of the
-fault raises a new alarm. Active alarms cannot be retired. If the alarm changes
+fault raises a new alarm. Ordinary active faults cannot be retired. If the alarm changes
 while the dialog is open, refresh and review it again. This also handles obsolete
 label/index alarm keys from upgrades without guessing which current device they
 belonged to.
+
+For an intentionally removed ZFS pool, **Retire removed pool** uses the same alarm
+workflow. It forgets the automatically remembered expectation, preserving history.
+The server refuses if configuration, imported pools, or discovered member disks
+still expect the pool. It never destroys, exports, or relabels ZFS storage, and a
+pool discovered again is monitored again. Expectation removal and alarm closure
+are separate writes; a partial failure is reported explicitly and can be retried.
+
+When a source becomes stale or unavailable, its previous faults remain visible as
+**last known; not rechecked**, separate from confirmed current faults. This does
+not clear or retire them. Alarm-memory, event-log, and remembered-pool persistence
+errors appear as degraded history. A successful later write cannot recover evidence
+lost during a failed read; that warning remains for the server process.
 
 Held alarms also expire after 30 days without a check and at least three
 unchecked snapshots. Expiry records missing evidence, not recovery.

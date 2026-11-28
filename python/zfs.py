@@ -92,8 +92,8 @@ def run_zpool(
     return proc.returncode, out.get("stdout", ""), out.get("stderr", "")
 
 
-def zfs_member_labels(run: Any = subprocess.run) -> set[str]:
-    """Pool names from disk labels (lsblk; no root needed). Empty on any failure."""
+def zfs_member_labels(run: Any = subprocess.run, *, strict: bool = False) -> set[str]:
+    """Pool labels; action validation uses strict mode so failed discovery is unknown."""
     try:
         result: subprocess.CompletedProcess[str] = run(
             ["lsblk", "-J", "-o", "NAME,FSTYPE,LABEL"],
@@ -101,12 +101,20 @@ def zfs_member_labels(run: Any = subprocess.run) -> set[str]:
             text=True,
             timeout=5,
         )
-        devices: Any = json.loads(result.stdout).get("blockdevices", [])
-    except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError):
+        devices: Any = json.loads(result.stdout).get("blockdevices")
+        if result.returncode or not isinstance(devices, list):
+            raise ValueError("Cannot read ZFS member inventory")
+    except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError) as error:
+        if strict:
+            raise OSError("Cannot verify ZFS member labels") from error
         return set()
     names: set[str] = set()
 
     def walk(nodes: Any) -> None:
+        if strict and (
+            not isinstance(nodes, list) or any(not isinstance(n, dict) for n in nodes)
+        ):
+            raise OSError("Malformed ZFS member inventory")
         node: Any
         for node in nodes if isinstance(nodes, list) else []:
             if isinstance(node, dict):
@@ -114,32 +122,52 @@ def zfs_member_labels(run: Any = subprocess.run) -> set[str]:
                     node.get("label"), str
                 ):
                     names.add(node["label"])
-                walk(node.get("children"))
+                walk(node.get("children", []))
 
     walk(devices)
     return names
 
 
-def _read_seen(path: Path | None) -> set[str]:
+# Persistence loss is visible to the server even if the file cannot be written.
+persistence_errors: dict[str, str] = {}
+
+
+def _read_seen(path: Path | None, *, strict: bool = False) -> set[str]:
     if path is None:
         return set()
     try:
-        data: Any = json.loads(path.read_text())
-    except (OSError, ValueError):
+        data = json.loads(path.read_text())
+        if not isinstance(data, list) or any(not isinstance(p, str) for p in data):
+            raise ValueError("Invalid remembered-pool list")
+        return {p for p in data if isinstance(p, str)}
+    except FileNotFoundError:
         return set()
-    return {p for p in data if isinstance(p, str)} if isinstance(data, list) else set()
+    except (OSError, ValueError) as error:
+        persistence_errors["pools_read"] = (
+            f"Remembered pools could not be read; expectations may be lost: {error}"
+        )
+        if strict:
+            raise OSError("Cannot read remembered pools") from error
+        return set()
 
 
-def _write_seen(path: Path | None, pools: set[str]) -> None:
+def _write_seen(path: Path | None, pools: set[str], *, strict: bool = False) -> None:
     if path is None:
         return
     try:
         path.parent.mkdir(exist_ok=True)
-        tmp: Path = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(sorted(pools)))
+        tmp = path.with_name(path.name + ".tmp")
+        with tmp.open("w") as stream:
+            json.dump(sorted(pools), stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(tmp, path)
-    except OSError:
-        pass
+    except OSError as error:
+        persistence_errors["pools_write"] = str(error)
+        if strict:
+            raise
+    else:
+        persistence_errors.pop("pools_write", None)
 
 
 def _int(value: Any) -> int:

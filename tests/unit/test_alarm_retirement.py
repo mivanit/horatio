@@ -421,3 +421,121 @@ def test_failure_is_observed_when_cancellation_arrives_after_operation_finishes(
 
     asyncio.run(interrupted())
     assert "completed save failed" in caplog.text
+
+
+@pytest.fixture
+def pool_payload(
+    payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    import server
+    import zfs
+
+    key = "zfs/tank/missing"
+    server.observe_alarms(
+        server._alarm_memory,
+        "dashboard",
+        [{"key": key, "text": "tank missing"}],
+        [key],
+        STAMP,
+    )
+    server._save_alarm_memory(server._alarm_memory)
+    server.ZFS_SEEN_FILE.write_text('["tank", "other"]')
+    monkeypatch.setitem(server._CONFIG, "zfs_pools", [])
+    monkeypatch.setattr(zfs, "zfs_member_labels", lambda **kwargs: set())
+    monkeypatch.setattr(
+        zfs,
+        "zfs_findings",
+        lambda *a, **kw: (server.hostcheck.Findings(), {"status": "ok", "pools": []}),
+    )
+    return {
+        "source": "dashboard",
+        "key": key,
+        "since": STAMP,
+        "password": "correct",
+        "note": "Removed disk",
+    }
+
+
+def test_pool_retirement_uses_existing_action_and_preserves_recurrence(
+    pool_payload: dict[str, Any],
+) -> None:
+    import server
+
+    before = server.EVENTS_FILE.read_bytes()
+    server._zfs_cache.update(at=1, data="old observation")
+    response = asyncio.run(server.retire_alarm(request(pool_payload)))
+    assert response.status_code == 200
+    assert json.loads(server.ZFS_SEEN_FILE.read_text()) == ["other"]
+    assert pool_payload["key"] not in server._alarm_memory["dashboard"]["alarms"]
+    assert server._zfs_cache["data"] is None
+    assert server.EVENTS_FILE.read_bytes().startswith(before)
+    assert server._read_events()[-1]["reason"] == "pool_removed"
+    events = server.observe_alarms(
+        server._alarm_memory,
+        "dashboard",
+        [{"key": pool_payload["key"], "text": "Missing again"}],
+        [pool_payload["key"]],
+        STAMP + 100,
+    )
+    assert events[0]["event"] == "raised"
+
+
+@pytest.mark.parametrize(
+    "reason", ["configured", "labels", "imported", "unknown", "label_error", "changed"]
+)
+def test_pool_retirement_rechecks_expectations(
+    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    import server
+    import zfs
+
+    if reason == "configured":
+        monkeypatch.setitem(server._CONFIG, "zfs_pools", ["tank"])
+    elif reason == "labels":
+        monkeypatch.setattr(zfs, "zfs_member_labels", lambda **kw: {"tank"})
+    elif reason in ("imported", "unknown"):
+        monkeypatch.setattr(
+            zfs,
+            "zfs_findings",
+            lambda *a, **kw: (
+                None,
+                {
+                    "status": "ok" if reason == "imported" else "error",
+                    "pools": [{"name": "tank"}],
+                },
+            ),
+        )
+    elif reason == "label_error":
+
+        def failed(**kwargs: Any) -> set[str]:
+            raise OSError("lsblk unavailable")
+
+        monkeypatch.setattr(zfs, "zfs_member_labels", failed)
+    else:
+        pool_payload["since"] = STAMP - 1
+    before = server.ZFS_SEEN_FILE.read_bytes()
+    response = asyncio.run(server.retire_alarm(request(pool_payload)))
+    assert response.status_code in (409, 503)
+    assert server.ZFS_SEEN_FILE.read_bytes() == before
+    assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
+
+
+def test_pool_retirement_reports_partial_failure_and_can_retry(
+    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+
+    save = server._save_alarm_memory
+
+    def failed(*args: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(server, "_save_alarm_memory", failed)
+    response = asyncio.run(server.retire_alarm(request(pool_payload)))
+    assert response.status_code == 503
+    assert "expectation was removed" in json.loads(bytes(response.body))["error"]
+    assert "tank" not in json.loads(server.ZFS_SEEN_FILE.read_text())
+    assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
+    monkeypatch.setattr(server, "_save_alarm_memory", save)
+    assert asyncio.run(server.retire_alarm(request(pool_payload))).status_code == 200
+    assert "pool_action" not in server._alarm_io_errors

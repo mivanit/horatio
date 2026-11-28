@@ -1,0 +1,103 @@
+"""Alarm presentation reuses retained evidence without changing its lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+
+def test_source_loss_retains_evidence_without_granting_actions() -> None:
+    import server
+
+    memory: dict[str, Any] = {}
+    item = {"key": "journal/x", "text": "I/O failure", "evidence": ["one"]}
+    server.observe_alarms(memory, "state", [item], ["journal"], 1000)
+    memory["state"]["alarms"]["journal/x"]["reviewed"] = {
+        "timestamp": 1010,
+        "note": "Checked",
+        "evidence": ["one"],
+    }
+    before = json.dumps(memory, sort_keys=True)
+    result = server.alarms_snapshot(
+        1100,
+        {"status": "error", "expected": True, "detail": "bad JSON"},
+        {"status": "missing", "expected": False},
+        [],
+        {"targets": [], "stale": False},
+        memory,
+        [],
+    )
+    assert result["active"] == [] and result["held"] == []
+    last = result["last_known"][0]
+    assert last["text"] == "I/O failure" and last["last_observed"] == 1000
+    assert last["reviewed"]["note"] == "Checked"
+    assert "unchecked_since" not in last and "retirement" not in last
+    assert result["sources"]["state"]["expected"] is True
+    assert result["sources"]["sensors"]["expected"] is False
+    assert json.dumps(memory, sort_keys=True) == before
+
+
+def test_returning_source_uses_current_evidence() -> None:
+    import server
+
+    memory: dict[str, Any] = {}
+    server.observe_alarms(
+        memory, "sensors", [{"key": "fan/a", "text": "Old fault"}], [], 1000
+    )
+    result = server.alarms_snapshot(
+        1200,
+        {"status": "missing"},
+        {"status": "ok", "alarm_items": [{"key": "fan/a", "text": "Current fault"}]},
+        [],
+        {"targets": [], "stale": False},
+        memory,
+        [],
+    )
+    assert result["last_known"] == []
+    assert result["active"][0]["text"] == "Current fault"
+    assert result["active"][0]["since"] == 1000
+
+
+def test_persistence_errors_remain_visible_without_event_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server
+    import zfs
+
+    broken = tmp_path / "memory.json"
+    broken.write_text('{"broken":')
+    assert server._load_alarm_memory(broken) == {}
+    server._save_alarm_memory({}, broken)
+    assert (
+        "memory_read" in server._alarm_io_errors
+    )  # a later save cannot restore lost evidence
+    blocked = tmp_path / "not-a-directory"
+    blocked.write_text("file")
+    with pytest.raises(OSError):
+        server._save_alarm_memory({}, blocked / "state.json")
+    assert "memory_write" in server._alarm_io_errors
+    with pytest.raises(OSError):
+        server._append_events([{"event": "raised"}], blocked / "events.jsonl")
+    assert "events_write" in server._alarm_io_errors
+    zfs._write_seen(blocked / "pools.json", {"tank"})
+    assert "pools_write" in zfs.persistence_errors
+    monkeypatch.setattr(server, "_get_storage_health", lambda *a: {"status": "missing"})
+    monkeypatch.setattr(server, "_collector_expected", lambda *a: False)
+    monkeypatch.setattr(
+        server, "server_findings", lambda *a: {"alarm_items": [], "notes": []}
+    )
+    monkeypatch.setattr(server, "_read_events", lambda: [])
+    result = json.loads(bytes(asyncio.run(server.alarms()).body))
+    assert set(result["persistence"]) >= {
+        "memory_read",
+        "memory_write",
+        "events_write",
+        "pools_write",
+    }
+    server._save_alarm_memory({}, broken)
+    assert "memory_write" not in server._alarm_io_errors
+    assert "memory_read" in server._alarm_io_errors

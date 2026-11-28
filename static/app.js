@@ -584,17 +584,9 @@ function renderMail(data) {
 // The 60 s sensors snapshot's `alarms` (fans, BMC thresholds, GPU thermals;
 // collector/health-sensors.sh) are printed and counted with them, read from the
 // sensors cache that fetchSlowData fills just before this runs.
-function renderHardware(data) {
-  const content = document.getElementById('hardware-content');
-  const collector = 'horatio-collect.timer';
-
+function legacyHardwareAlarms(data) {
   data ??= {};
   const stateKnown = data.status === 'ok' || data.status === 'stale';
-  const stateAbsent = data.status === 'missing' && data.expected === false;
-  const stateUnknown = !stateKnown && !stateAbsent;
-  const stale = data.status === 'stale';
-  const serverUnknown = data.sensor_status != null && data.sensor_status !== 'ok';
-  const ageText = stateKnown ? snapshotAgeText(data) : '';
   // Each source contributes independently, even before the main collector is
   // installed or while its snapshot is unreadable.
   const serverAlarms = Array.isArray(data.sensor_alarms) ? data.sensor_alarms : [];
@@ -604,8 +596,6 @@ function renderHardware(data) {
   // its alarm list is unknown, not clear: flagged like a stale state.json.
   const sen = getFreshSnapshot('sensors', 300000);
   const sensorResponse = getFreshCache('sensors', 300000);
-  const sensorsAbsent = sensorResponse?.status === 'missing' && sensorResponse.expected === false;
-  const sensorsUnknown = sen?.status !== 'ok' && !sensorsAbsent;
   // Each alarm with its entry: `alarm_items` runs parallel to `alarms`, and the
   // server adds since when from its alarm history. A collector that gives its
   // alarms no keys leaves the text alone.
@@ -623,7 +613,6 @@ function renderHardware(data) {
   const snapshots = [...(stateKnown ? [data] : []), ...(sen ? [sen] : [])];
   const rows = [...snapshots.flatMap(snap => withItems(snap).map(row => ({ ...row, source: snap === data ? 'state' : 'sensors' }))).filter(keepDiagnosis),
     ...serverRows.map(row => ({ ...row, source: 'dashboard' }))];
-  const alarms = rows.map(r => r.text);
   // Retained faults that could not be checked are never treated as clear.
   const unchecked = snapshots.flatMap(snap => (Array.isArray(snap.alarm_held) ? snap.alarm_held : [])
     .map(h => ({ ...h, source: snap === data ? 'state' : 'sensors' })))
@@ -635,15 +624,56 @@ function renderHardware(data) {
   const reviewed = Array.isArray(data.alarm_reviewed) ? data.alarm_reviewed :
     Array.isArray(cachedAlarms?.reviewed) ? cachedAlarms.reviewed : [];
 
+  return { state: data, sensor: sen || (sensorResponse ? { ...sensorResponse, status: sensorResponse.status === 'ok' ? 'stale' : sensorResponse.status } : {}), serverStatus: data.sensor_status || 'ok',
+    rows, unchecked, info, reviewed, lastKnown: [], persistence: [] };
+}
+
+function hardwareAlarms(data) {
+  const current = getCache('alarms');
+  if (current?.schema !== 1) return legacyHardwareAlarms(data);
+  const fresh = !!getFreshCache('alarms', 300000);
+  const hardware = rows => (rows || []).filter(row => row.source !== 'services');
+  const state = { ...current.sources.state }, sensor = { ...current.sources.sensors };
+  if (!fresh) {
+    if (state.status === 'ok') state.status = 'stale';
+    if (sensor.status === 'ok') sensor.status = 'stale';
+  }
+  return { state, sensor, serverStatus: fresh ? current.sources.dashboard.status : 'stale',
+    rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
+    unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
+    lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
+      ({ ...row, last_observed: current.sources[row.source]?.ts ?? current.now })) : [])]),
+    info: current.notes || [], persistence: Object.values(current.persistence || {}) };
+}
+
+function renderHardware(data) {
+  const content = document.getElementById('hardware-content');
+  const collector = 'horatio-collect.timer';
+
+  data ??= {};
+  const view = hardwareAlarms(data);
+  const { state, sensor, rows, unchecked, info, reviewed, lastKnown, persistence } = view;
+  const stateKnown = state.status === 'ok' || state.status === 'stale';
+  const stateAbsent = state.status === 'missing' && state.expected === false;
+  const stateUnknown = !stateKnown && !stateAbsent;
+  const stale = state.status === 'stale';
+  const serverUnknown = view.serverStatus !== 'ok';
+  const sensorsAbsent = sensor.status === 'missing' && sensor.expected === false;
+  const sensorsUnknown = sensor.status !== 'ok' && !sensorsAbsent;
+  const ageText = stateKnown ? snapshotAgeText(state) : '';
+  const alarms = rows.map(row => row.text);
+  const uncertain = lastKnown.length || persistence.length;
+
   // Header: the verdict, and the snapshot's OWN age (not when it was fetched).
   const valueEl = document.getElementById('hardware-value');
   valueEl.textContent = alarms.length ? `${alarms.length} issue${alarms.length === 1 ? '' : 's'}` :
     unchecked.length ? `${unchecked.length} unchecked` : stateUnknown ? 'snapshot unavailable' :
-    stale ? 'stale' : serverUnknown ? `checks ${data.sensor_status}` : sensorsUnknown ? 'sensors stale' :
+    uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
+    stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
     reviewed.length ? `${reviewed.length} reviewed` :
     stateAbsent || sensorsAbsent ? 'no detected issues' : 'all clear';
   valueEl.className = 'value ' + (alarms.length ? 'text-error' :
-    stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length ? 'text-warning' :
+    stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 'text-warning' :
     stateAbsent || sensorsAbsent || reviewed.length ? '' : 'text-success');
   document.querySelector('#hardware-card .cache-time').textContent = ageText;
 
@@ -651,18 +681,19 @@ function renderHardware(data) {
   // snapshot means the alarm list is unknown, not clear: never say "no alarms".
   // Drive-specific notes ("sdb: no self-test on record") are on Drive Health.
   const issues = [], diagnostics = [];
-  const review = getFreshCache('alarms', 300000)?.review;
+  const cachedCurrent = getFreshCache('alarms', 300000);
+  const current = cachedCurrent ? { ...cachedCurrent, sources: cachedCurrent.sources || { state, sensors: sensor, dashboard: { status: view.serverStatus } } } : null;
   if (stateUnknown) {
-    const text = data.status === 'missing'
-      ? `No health snapshot yet (${data.path || ''}); is ${collector} installed?`
-      : `Cannot read the ${collector} snapshot${data.detail ? ': ' + data.detail : ''}`;
+    const text = state.status === 'missing'
+      ? `No health snapshot yet (${state.path || ''}); is ${collector} installed?`
+      : `Cannot read the ${collector} snapshot${state.detail ? ': ' + state.detail : ''}`;
     issues.push(hwRow('text-warning', text));
   }
   if (stateAbsent) issues.push(hwRow('hw-note', 'Hardware collector not configured.'));
   if (sensorsAbsent) issues.push(hwRow('hw-note', 'Sensors collector not configured.'));
   if (stale) issues.push(hwRow('text-warning', `${ageText} (stale); is ${collector} running?`));
   if (sensorsUnknown) {
-    const why = sen ? `sensors snapshot ${sen.status}${sen.age_sec != null ? ` (${Math.round(sen.age_sec / 60)} min old)` : ''}` : 'no fresh sensors snapshot';
+    const why = `sensors snapshot ${sensor.status || 'unavailable'}${sensor.age_sec != null ? ` (${Math.round(sensor.age_sec / 60)} min old)` : ''}`;
     issues.push(hwRow('text-warning', `${why}: fan / GPU alarms unknown; is horatio-sensors.timer running?`));
   }
   rows.forEach(({ text, item }, i) => {
@@ -670,18 +701,12 @@ function renderHardware(data) {
     // `initial`: already there when the server's alarm history began, so it may be older.
     const since = sinceText(item?.since);
     if (since) issues.push(hwRow('hw-note', `${item.initial ? 'seen since' : 'since'} ${since}`));
-    if (review?.supported && alarmReviewable({ ...item, source: rows[i].source })) {
-      const enabled = data.status === 'ok' && review.password_configured === true;
-      const title = data.status !== 'ok' ? 'Fresh evidence is required to review this alarm' :
-        review.password_configured ? 'Mark this evidence reviewed; new evidence will appear again' : 'Configure the settings password to review evidence';
-      issues.push(`<button class="history-settings-btn" data-review-alarm="${i}" ${enabled ? '' : 'disabled'}
-        title="${title}">Mark reviewed</button>`);
-    }
+    const action = alarmAction({ ...item, source: rows[i].source, kind: 'active' }, current);
+    if (action) issues.push(`<button class="history-settings-btn" data-review-alarm="${i}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
     // Several lines of one kind in a row (journal messages) share one hint, after the last.
     const hint = hwHint(text, data);
     if (hint && hint !== (i + 1 < rows.length ? hwHint(rows[i + 1].text, data) : null)) diagnostics.push(hwRow('hw-note', `check: ${hint}`));
   });
-  const retirement = getFreshCache('alarms', 300000)?.retirement;
   unchecked.forEach((h, index) => {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
@@ -691,13 +716,16 @@ function renderHardware(data) {
       issues.push(hwRow('hw-note', 'Previously reviewed'));
       if (h.reviewed.note) issues.push(hwRow('hw-note', h.reviewed.note));
     }
-    if (retirement?.supported && typeof h.key === 'string' && Number.isFinite(h.since) && Number.isFinite(h.unchecked_since)) {
-      const enabled = retirement.password_configured === true;
-      issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" ${enabled ? '' : 'disabled'}
-        title="${enabled ? 'Close an unchecked alarm while keeping its history' : 'Configure the settings password to close alarms'}">Close unchecked</button>`);
-    }
+    const action = alarmAction({ ...h, kind: 'held' }, current);
+    if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
   });
-  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && alarms.length === 0 && unchecked.length === 0) {
+  lastKnown.forEach(row => {
+    issues.push(hwRow('text-warning', `${row.text} — last known; not rechecked`));
+    if (Number.isFinite(row.last_observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(row.last_observed)}`));
+    if (row.reviewed) issues.push(hwRow('hw-note', 'Previously reviewed' + (row.reviewed.note ? ': ' + row.reviewed.note : '')));
+  });
+  persistence.forEach(error => issues.push(hwRow('text-warning', `Alarm history degraded: ${error}`)));
+  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && alarms.length === 0 && unchecked.length === 0 && !uncertain) {
     issues.push(reviewed.length ? hwRow('hw-note', 'No unreviewed issues') : hwRow('text-success', 'no alarms'));
   }
   info.filter(i => !/^(sd[a-z]+|nvme\d+n\d+):/.test(i)).forEach(i => issues.push(hwRow('hw-note', i)));
@@ -734,7 +762,11 @@ function renderHardware(data) {
     const reviewButton = event.target.closest('[data-review-alarm]');
     if (reviewButton && !reviewButton.disabled) {
       const row = rows[Number(reviewButton.dataset.reviewAlarm)];
-      if (row?.item) openAlarmReview({ ...row.item, source: row.source });
+      if (row?.item) {
+        const alarm = { ...row.item, source: row.source, kind: 'active' };
+        const action = alarmAction(alarm, current);
+        if (action) openAlarmRetirement(alarm, action.action);
+      }
       return;
     }
     const button = event.target.closest('[data-retire-alarm]');
@@ -748,7 +780,7 @@ function renderHardware(data) {
   updateCardNoData('hardware', true);
   // Any alarm is red; a stale snapshot (alarms unknown, not clear) is orange.
   updateCardCritical('hardware', alarms.length > 0);
-  updateCardWarning('hardware', stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length ? 1 : 0, 0);
+  updateCardWarning('hardware', stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
 }
 
 // Explicit retirement is for intentionally removed devices, not temporary
@@ -759,12 +791,25 @@ function alarmReviewable(row) {
   return row?.source === 'state' && (row.key?.startsWith('journal/') || ['sel/memory', 'sel/hardware'].includes(row.key)) &&
     Array.isArray(row.evidence) && row.evidence.length > 0 && Number.isFinite(row.since);
 }
+// Shared UI eligibility; the server rechecks evidence and occurrence identity.
+function alarmAction(row, current, stale = false) {
+  if (!row || row.kind === 'last_known') return null;
+  const pool = row.source === 'dashboard' && row.retirement === 'pool';
+  const action = row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
+  const capability = current?.[action === 'retire' ? 'retirement' : 'review'];
+  if (!action || !capability?.supported || !Number.isFinite(row.since)) return null;
+  const fresh = action === 'retire' && !pool || current.sources?.[row.source]?.status === 'ok';
+  return { action, enabled: !stale && fresh && capability.password_configured === true,
+    label: pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
+    title: !fresh ? 'Fresh evidence is required for this action' : !capability.password_configured ? 'Configure the settings password to make changes' : 'Requires the settings password' };
+}
 function openAlarmReview(alarm) { openAlarmRetirement(alarm, 'review'); }
 
 function openAlarmRetirement(alarm, action = 'retire') {
   closeAlarmRetirement();
   const review = action === 'review';
-  const title = review ? 'Mark evidence reviewed' : 'Close unchecked alarm';
+  const pool = alarm.retirement === 'pool';
+  const title = review ? 'Mark evidence reviewed' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
   const popup = document.createElement('div');
   popup.className = 'history-settings-popup alarm-action-popup';
   popup.returnFocus = document.activeElement;
@@ -779,7 +824,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
     <div class="hw-note" id="ar-alarm"></div>
     <div class="hw-note">${review
       ? 'Move this evidence to reviewed. New evidence will bring it back.'
-      : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
+      : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
     <label class="history-settings-row">Note (optional)
       <textarea id="ar-note" maxlength="2000" rows="3" placeholder="What did you check or change?"></textarea>
     </label>
@@ -815,19 +860,23 @@ function closeAlarmRetirement(popup = alarmRetirementPopup) {
   }
 }
 
+// Caller owns the slow-refresh queue. Apply dependencies before rendering Hardware.
+async function refreshAlarmSources() {
+  const [alarms, sensors, storage] = await Promise.all([
+    safeFetch('/api/alarms', {}), safeFetch('/api/sensors', {}), safeFetch('/api/storage-health', {})
+  ]);
+  applyAlarms(alarms);
+  if (sensors.ok) updateCache('sensors', sensors.data);
+  applyStorageHealth(storage);
+  return [alarms, sensors, storage].every(result => result.ok);
+}
 async function refreshAlarmViews() {
-  const requests = [['alarms', '/api/alarms'], ['sensors', '/api/sensors'], ['storageHealth', '/api/storage-health']];
-  const results = await Promise.all(requests.map(async ([key, url]) => {
-    const result = await safeFetch(url, {});
-    if (result.ok) updateCache(key, result.data);
-    return result;
-  }));
-  if (results[2].ok) renderHardware(results[2].data);
+  const ok = await queueSlowRefresh(refreshAlarmSources);
   if (typeof historyCards !== 'undefined' && historyCards.has('alarms')) {
     const entry = historyCards.get('alarms');
     await loadHistoryData('alarms', Number(entry.card.querySelector('.history-range-input').value) || defaultHistoryHours);
   }
-  return results.every(result => result.ok);
+  return ok;
 }
 
 async function submitAlarmRetirement(popup = alarmRetirementPopup) {
@@ -1101,7 +1150,7 @@ function alarmHistoryGroups(data, current) {
     const group = add(event);
     if (group) { group.events.push(event); group.text = event.text; }
   }
-  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['reviewed', 'Reviewed']]) {
+  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not rechecked']]) {
     for (const row of Array.isArray(current?.[field]) ? current[field] : []) {
       if (row.source === 'services') continue; // Services have their own history.
       const group = add(row);
@@ -1133,9 +1182,10 @@ function alarmHistoryHTML(entry, width) {
   const notice = [];
   if (entry.alarmHistoryError) notice.push('History refresh failed. Showing saved events.');
   if (entry.alarmCurrentStale) notice.push('Current concerns are stale. Refresh to make changes.');
+  Object.values(current?.persistence || {}).forEach(error => notice.push(`Alarm history degraded: ${error}`));
   if (data.truncated) notice.push('History is incomplete for this range.');
   if (data.skipped) notice.push(`${data.skipped} unreadable event record${data.skipped === 1 ? '' : 's'} skipped.`);
-  const unknown = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.status !== 'ok');
+  const unknown = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.status !== 'ok' && !(value?.status === 'missing' && value.expected === false));
   if (unknown.length) notice.push(`Checks unavailable or stale: ${unknown.map(([source]) => source).join(', ')}.`);
   // Unkeyed findings are real concerns, but cannot be linked across snapshots
   // or acted on. Show them without inventing a timeline identity.
@@ -1165,12 +1215,8 @@ function alarmHistoryHTML(entry, width) {
   let details = '<p class="hw-note">Select an alarm for details.</p>';
   if (selected) {
     const row = selected.current;
-    const capability = row?.kind === 'held' ? current?.retirement : current?.review;
-    const action = row?.kind === 'held' ? 'retire' : row?.kind === 'active' && alarmReviewable(row) ? 'review' : null;
-    const evidenceFresh = action !== 'review' || current?.sources?.[row.source]?.status === 'ok';
-    const enabled = !entry.alarmCurrentStale && evidenceFresh && capability?.password_configured === true;
-    const button = action && capability?.supported ? `<button class="history-settings-btn" data-alarm-action="${action}" ${enabled ? '' : 'disabled'}
-      title="${!evidenceFresh ? 'Fresh evidence is required to review this alarm' : enabled ? 'Requires the settings password' : 'Refresh current concerns and configure the settings password to make changes'}">${action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm'}</button>` : '';
+    const action = alarmAction(row, current, entry.alarmCurrentStale);
+    const button = action ? `<button class="history-settings-btn" data-alarm-action="${action.action}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>` : '';
     const events = [...selected.events].reverse().map(event => {
       const observed = Number.isFinite(event.since) ? `<span>First observed: ${escapeHtml(alarmTime(event.since))}${event.since < from ? ' (before this range)' : ''}</span>` : '';
       const interval = Number.isFinite(event.active_for_s) && event.active_for_s >= 0 ? `<span>Observed interval: ${alarmInterval(event.active_for_s)}</span>` : '';
@@ -1186,7 +1232,8 @@ function alarmHistoryHTML(entry, width) {
       ${events ? `<ol class="alarm-events">${events}</ol>` : '<p class="hw-note">No events in this range.</p>'}
       <details data-alarm-identity><summary>Technical details</summary><code>${escapeHtml(selected.source)} · ${escapeHtml(selected.key)}</code>
         ${Number.isFinite(row?.since) ? `<div>First observed: ${escapeHtml(alarmTime(row.since))}</div>` : ''}
-        ${Number.isFinite(row?.unchecked_since) ? `<div>Not re-checked since: ${escapeHtml(alarmTime(row.unchecked_since))}</div>` : ''}</details>`;
+        ${Number.isFinite(row?.unchecked_since) ? `<div>Not re-checked since: ${escapeHtml(alarmTime(row.unchecked_since))}</div>` : ''}
+        ${Number.isFinite(row?.last_observed) ? `<div>Last source observation: ${escapeHtml(alarmTime(row.last_observed))}</div>` : ''}</details>`;
   }
   const contextEvents = (Array.isArray(data.events) ? data.events : []).filter(e => ['boot', 'gap'].includes(e?.event) && Number.isFinite(Date.parse(e.timestamp)));
   const context = contextEvents.length ? `<details><summary>Monitoring events (${contextEvents.length})</summary>${contextEvents.map(e =>
@@ -2041,6 +2088,124 @@ function queueSlowRefresh(work) {
   slowRefreshTail = pending.catch(() => {});
   return pending;
 }
+function applyAlarms(result) {
+  if (result.ok) {
+    if (!result.cached) updateCache('alarms', result.data);
+  } else if (dataCache.alarms) {
+    dataCache.alarms.lastUpdate = 0;
+  }
+}
+// Shared slow-response handlers: scheduled, manual, and post-action refreshes.
+function applyGpuInfo(gpuInfo) {
+  guard('gpu-info', () => {
+    if (gpuInfo.ok && !gpuInfo.cached) {
+      updateCache('gpuInfo', gpuInfo.data);
+      renderGpuInfo(gpuInfo.data);
+    } else if (!gpuInfo.ok && !getCache('gpuInfo')) {
+      document.getElementById('gpu-info-content').innerHTML = '<div class="info-item text-error">Error loading GPU info</div>';
+      updateCardNoData('gpu-info', false);
+    }
+  });
+}
+function applyCpuInfo(cpuInfo) {
+  guard('cpu-info', () => {
+    if (cpuInfo.ok) {
+      if (!cpuInfo.cached) {
+        updateCache('cpuInfo', cpuInfo.data);
+        renderCpuInfo(cpuInfo.data);
+      }
+    } else {
+      document.getElementById('cpu-info-content').innerHTML = '<div class="info-item text-error">Error loading CPU info</div>';
+      updateCardNoData('cpu-info', false);
+    }
+  });
+}
+function applySystemInfo(systemInfo, uptime) {
+  guard('system-info', () => {
+    if (systemInfo.ok) {
+      if (!systemInfo.cached) updateCache('systemInfo', systemInfo.data);
+      if (!systemInfo.cached || (uptime.ok && uptime.data)) {
+        renderSystemInfo(systemInfo.data, uptime.ok && uptime.data ? uptime.data.replace(/"/g, '') : '--');
+      }
+    } else {
+      document.getElementById('system-info-content').innerHTML = '<div class="info-item text-error">Error loading system info</div>';
+      updateCardNoData('system-info', false);
+    }
+  });
+}
+function applyIpInfo(ipInfo) {
+  guard('ip-info', () => {
+  if (ipInfo.ok) {
+    if (!ipInfo.cached) {
+      updateCache('ipInfo', ipInfo.data);
+    }
+    renderIpInfo(ipInfo.data);
+  } else {
+    const ipContent = document.getElementById('ip-info-content');
+    ipContent.innerHTML = '<div class="info-item text-error">Error loading IP info</div>';
+    updateCardNoData('ip-info', false);
+  }
+  });
+}
+function applyDrives(fs) {
+  // Handle drives
+  if (fs.ok && Array.isArray(fs.data)) {
+    if (!fs.cached) {
+      updateCache('drives', fs.data);
+    }
+    guard('drive-usage', () => renderDrives(fs.data));   // an empty list hides the card (Glances could not read the mounts)
+  } else if (!fs.ok) {
+    const driveUsageContent = document.getElementById('drive-usage-content');
+    driveUsageContent.innerHTML = '<div class="drive-usage-item text-error">Error loading drive info</div>';
+    document.getElementById('drive-usage-card').style.display = '';   // an empty list hid it; show the error
+    updateCardNoData('drive-usage', false);
+  }
+}
+function applyMail(mail) {
+  // Handle mail ('unavailable' means the backend lacks the endpoint and the
+  // card is hidden, so there is nothing to report)
+  if (mail.ok) {
+    if (!mail.cached) {
+      updateCache('mail', mail.data);
+    }
+    guard('mail', () => renderMail(mail.data));
+  } else if (mail.errorType !== 'unavailable') {
+    const mailContent = document.getElementById('mail-content');
+    mailContent.innerHTML = '<div class="info-item text-error">Error loading mail</div>';
+    updateCardNoData('mail', false);
+  }
+}
+function applyStorageHealth(storageHealth) {
+  // Handle the hardware snapshot (same 'unavailable' rule as mail)
+  if (storageHealth.ok) {
+    if (!storageHealth.cached) {
+      updateCache('storageHealth', storageHealth.data);
+    }
+    guard('hardware', () => renderHardware(storageHealth.data));
+    guard('drive-health', () => renderDriveHealth(storageHealth.data));
+    guard('zfs', () => renderZfs(storageHealth.data?.zfs));
+  } else if (storageHealth.errorType !== 'unavailable') {
+    updateCache('storageHealth', null);
+    guard('zfs', () => renderZfs({ status: 'error', error: 'Cannot fetch storage observations' }));
+    guard('hardware', () => getCache('alarms')?.schema === 1 ? renderHardware({ status: 'error' }) : renderHardwareError());
+    guard('drive-health', () => {
+      setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
+      updateCardNoData('drive-health', false);
+    });
+  }
+}
+function applyServices(services) {
+  // Handle the service checks (same 'unavailable' rule as mail)
+  if (services.ok) {
+    if (!services.cached) updateCache('services', services.data);
+    guard('services', () => renderServices(services.data));
+  } else if (services.errorType !== 'unavailable') {
+    setHtml(document.getElementById('services-content'), '<div class="info-item text-error">Error loading services</div>');
+    resetServicesHeader();
+    updateCardNoData('services', false);
+  }
+}
+
 async function fetchSlowDataOnce() {
   // Taken before any await: the capture stamps below must not drift with how
   // long this tick's other fetches (the public-IP lookup) took.
@@ -2097,115 +2262,27 @@ async function fetchSlowDataOnce() {
   const infoPromise = Promise.all([
     gpuInfoPromise, cpuInfoPromise, systemInfoPromise, safeFetch(API_BASE + '/uptime', '')
   ]).then(([gpuInfo, cpuInfo, systemInfo, uptime]) => {
-    guard('gpu-info', () => {
-      if (gpuInfo.ok && !gpuInfo.cached) {
-        updateCache('gpuInfo', gpuInfo.data);
-        renderGpuInfo(gpuInfo.data);
-      } else if (!gpuInfo.ok && !getCache('gpuInfo')) {
-        document.getElementById('gpu-info-content').innerHTML = '<div class="info-item text-error">Error loading GPU info</div>';
-        updateCardNoData('gpu-info', false);
-      }
-    });
-
-    guard('cpu-info', () => {
-      if (cpuInfo.ok) {
-        if (!cpuInfo.cached) {
-          updateCache('cpuInfo', cpuInfo.data);
-          renderCpuInfo(cpuInfo.data);
-        }
-      } else {
-        document.getElementById('cpu-info-content').innerHTML = '<div class="info-item text-error">Error loading CPU info</div>';
-        updateCardNoData('cpu-info', false);
-      }
-    });
-
-    guard('system-info', () => {
-      if (systemInfo.ok) {
-        if (!systemInfo.cached) updateCache('systemInfo', systemInfo.data);
-        if (!systemInfo.cached || (uptime.ok && uptime.data)) {
-          renderSystemInfo(systemInfo.data, uptime.ok && uptime.data ? uptime.data.replace(/"/g, '') : '--');
-        }
-      } else {
-        document.getElementById('system-info-content').innerHTML = '<div class="info-item text-error">Error loading system info</div>';
-        updateCardNoData('system-info', false);
-      }
-    });
+    applyGpuInfo(gpuInfo);
+    applyCpuInfo(cpuInfo);
+    applySystemInfo(systemInfo, uptime);
   });
 
   // Not awaited with the rest: the public-IP lookup can take its whole timeout
   // when the WAN is down, and nothing below depends on it.
-  const ipRender = ipPromise.then(ipInfo => guard('ip-info', () => {
-    if (ipInfo.ok) {
-      if (!ipInfo.cached) {
-        updateCache('ipInfo', ipInfo.data);
-      }
-      renderIpInfo(ipInfo.data);
-    } else {
-      const ipContent = document.getElementById('ip-info-content');
-      ipContent.innerHTML = '<div class="info-item text-error">Error loading IP info</div>';
-      updateCardNoData('ip-info', false);
-    }
-  }));
+  const ipRender = ipPromise.then(applyIpInfo);
 
   const [fs, mail, storageHealth, sensorsSnap, services, alarmsLog] = await Promise.all([
     drivesPromise, mailPromise, storageHealthPromise, sensorsPromise, servicesPromise, alarmsPromise, infoPromise
   ]);
   if (sensorsSnap.ok && !sensorsSnap.cached) updateCache('sensors', sensorsSnap.data);
-  if (alarmsLog.ok && !alarmsLog.cached) updateCache('alarms', alarmsLog.data);
+  applyAlarms(alarmsLog);
 
   // === PROCESS FAST RESULTS IMMEDIATELY ===
 
-  // Handle drives
-  if (fs.ok && Array.isArray(fs.data)) {
-    if (!fs.cached) {
-      updateCache('drives', fs.data);
-    }
-    guard('drive-usage', () => renderDrives(fs.data));   // an empty list hides the card (Glances could not read the mounts)
-  } else if (!fs.ok) {
-    const driveUsageContent = document.getElementById('drive-usage-content');
-    driveUsageContent.innerHTML = '<div class="drive-usage-item text-error">Error loading drive info</div>';
-    document.getElementById('drive-usage-card').style.display = '';   // an empty list hid it; show the error
-    updateCardNoData('drive-usage', false);
-  }
-
-  // Handle mail ('unavailable' means the backend lacks the endpoint and the
-  // card is hidden, so there is nothing to report)
-  if (mail.ok) {
-    if (!mail.cached) {
-      updateCache('mail', mail.data);
-    }
-    guard('mail', () => renderMail(mail.data));
-  } else if (mail.errorType !== 'unavailable') {
-    const mailContent = document.getElementById('mail-content');
-    mailContent.innerHTML = '<div class="info-item text-error">Error loading mail</div>';
-    updateCardNoData('mail', false);
-  }
-
-  // Handle the hardware snapshot (same 'unavailable' rule as mail)
-  if (storageHealth.ok) {
-    if (!storageHealth.cached) {
-      updateCache('storageHealth', storageHealth.data);
-    }
-    guard('hardware', () => renderHardware(storageHealth.data));
-    guard('drive-health', () => renderDriveHealth(storageHealth.data));
-    guard('zfs', () => renderZfs(storageHealth.data?.zfs));
-  } else if (storageHealth.errorType !== 'unavailable') {
-    updateCache('storageHealth', null);
-    guard('zfs', () => renderZfs({ status: 'error', error: 'Cannot fetch storage observations' }));
-    renderHardwareError();
-    setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
-    updateCardNoData('drive-health', false);
-  }
-
-  // Handle the service checks (same 'unavailable' rule as mail)
-  if (services.ok) {
-    if (!services.cached) updateCache('services', services.data);
-    guard('services', () => renderServices(services.data));
-  } else if (services.errorType !== 'unavailable') {
-    setHtml(document.getElementById('services-content'), '<div class="info-item text-error">Error loading services</div>');
-    resetServicesHeader();
-    updateCardNoData('services', false);
-  }
+  applyDrives(fs);
+  applyMail(mail);
+  applyStorageHealth(storageHealth);
+  applyServices(services);
 
   // === DISK CAPTURE - runs independently, doesn't block above ===
   const useDiskCache = isCacheValid('diskProcesses');
@@ -3317,115 +3394,32 @@ historyLengthBtn.addEventListener('click', () => {
 async function refreshData(cacheKey, btn) {
   if (manualRefreshPending.has(cacheKey)) return manualRefreshPending.get(cacheKey);
   btn.classList.add('refreshing');
-  const pending = queueSlowRefresh(() => refreshDataOnce(cacheKey, btn));
+  const pending = queueSlowRefresh(() => refreshDataOnce(cacheKey));
   manualRefreshPending.set(cacheKey, pending);
   try { await pending; } finally {
     manualRefreshPending.delete(cacheKey);
     btn.classList.remove('refreshing');
   }
 }
-async function refreshDataOnce(cacheKey, btn) {
-  btn.classList.add('refreshing');
-  // The cache is NOT cleared first: the fetch below is unconditional anyway, and
-  // the fast poll draws fans/power/drive temps from the cache, so a cleared one
-  // made those cards flash for a tick. updateCache on success replaces it.
-
-  try {
-    switch (cacheKey) {
-      case 'gpuInfo':
-        const gpuInfo = await safeFetch('/api/gpu-info', []);
-        if (gpuInfo.ok) {
-          updateCache('gpuInfo', gpuInfo.data);
-          renderGpuInfo(gpuInfo.data);
-        }
-        break;
-
-      case 'cpuInfo':
-        const cpuInfo = await safeFetch('/api/cpu-info', {});
-        if (cpuInfo.ok) {
-          updateCache('cpuInfo', cpuInfo.data);
-          renderCpuInfo(cpuInfo.data);
-        }
-        break;
-
-      case 'systemInfo':
-        const [sysInfo, uptime] = await Promise.all([
-          safeFetch(API_BASE + '/system', {}),
-          safeFetch(API_BASE + '/uptime', '')
-        ]);
-        if (sysInfo.ok) {
-          updateCache('systemInfo', sysInfo.data);
-          const uptimeStr = uptime.ok && uptime.data ? uptime.data.replace(/"/g, '') : '--';
-          renderSystemInfo(sysInfo.data, uptimeStr);
-        }
-        break;
-
-      case 'drives':
-        const fs = await safeFetch(API_BASE + '/fs', []);
-        if (fs.ok && Array.isArray(fs.data)) {
-          updateCache('drives', fs.data);
-          renderDrives(fs.data);
-        }
-        break;
-
-      case 'ipInfo':
-        const ipInfo = await safeFetch('/api/ip-info', {}, IP_INFO_TIMEOUT_MS);
-        if (ipInfo.ok) {
-          updateCache('ipInfo', ipInfo.data);
-          renderIpInfo(ipInfo.data);
-        }
-        break;
-
-      case 'mail':
-        const mail = await safeFetch('/api/mail', {});
-        if (mail.ok) {
-          updateCache('mail', mail.data);
-          renderMail(mail.data);
-        } else if (mail.errorType !== 'unavailable') {
-          document.getElementById('mail-content').innerHTML =
-            '<div class="info-item text-error">Error loading mail</div>';
-          updateCardNoData('mail', false);
-        }
-        break;
-
-      case 'storageHealth':
-        const storageHealth = await safeFetch('/api/storage-health', {});
-        if (storageHealth.ok) {
-          updateCache('storageHealth', storageHealth.data);
-          renderHardware(storageHealth.data);
-          renderDriveHealth(storageHealth.data);
-          renderZfs(storageHealth.data?.zfs);
-        } else if (storageHealth.errorType !== 'unavailable') {
-          updateCache('storageHealth', null);
-          renderZfs({ status: 'error', error: 'Cannot fetch storage observations' });
-          renderHardwareError();
-          setHtml(document.getElementById('drive-health-content'),
-            '<div class="info-item text-error">Error loading drive health</div>');
-          updateCardNoData('drive-health', false);
-        }
-        break;
-
-      case 'services': {
-        const services = await safeFetch('/api/services', {});
-        if (services.ok) {
-          updateCache('services', services.data);
-          renderServices(services.data);
-        } else if (services.errorType !== 'unavailable') {
-          setHtml(document.getElementById('services-content'),
-            '<div class="info-item text-error">Error loading services</div>');
-          resetServicesHeader();
-          updateCardNoData('services', false);
-        }
-        break;
-      }
-
-      case 'sensors': {
-        // The fans / temps / power cards read the cache on the next fast poll.
-        const sensorsSnap = await safeFetch('/api/sensors', {});
-        if (sensorsSnap.ok) updateCache('sensors', sensorsSnap.data);
-        break;
-      }
-
+async function refreshDataOnce(cacheKey) {
+  // Keep prior data while fetching; fast sensor cards consume this cache.
+  switch (cacheKey) {
+    case 'gpuInfo': applyGpuInfo(await safeFetch('/api/gpu-info', [])); break;
+    case 'cpuInfo': applyCpuInfo(await safeFetch('/api/cpu-info', {})); break;
+    case 'systemInfo': {
+      const [system, uptime] = await Promise.all([safeFetch(API_BASE + '/system', {}), safeFetch(API_BASE + '/uptime', '')]);
+      applySystemInfo(system, uptime); break;
+    }
+    case 'drives': applyDrives(await safeFetch(API_BASE + '/fs', [])); break;
+    case 'ipInfo': applyIpInfo(await safeFetch('/api/ip-info', {}, IP_INFO_TIMEOUT_MS)); break;
+    case 'mail': applyMail(await safeFetch('/api/mail', {})); break;
+    case 'storageHealth': await refreshAlarmSources(); break;
+    case 'services': applyServices(await safeFetch('/api/services', {})); break;
+    case 'sensors': {
+      const sensors = await safeFetch('/api/sensors', {});
+      if (sensors.ok) updateCache('sensors', sensors.data);
+      break;
+    }
       case 'processes':
         // Fetch all process data sources for unified table
         const [procs, gpuProcs] = await Promise.all([
@@ -3441,9 +3435,6 @@ async function refreshDataOnce(cacheKey, btn) {
         }
         renderUnifiedProcesses();
         break;
-    }
-  } finally {
-    btn.classList.remove('refreshing');
   }
 }
 

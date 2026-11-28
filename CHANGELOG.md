@@ -5,6 +5,16 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Hardware and alarm history share normalized current and last-known fault rows.
+  Stale sources retain visible evidence without implying recovery or granting
+  action eligibility; alarm/pool persistence failures are visible as degraded history.
+- Retire removed, automatically remembered ZFS pools through the existing password-
+  protected alarm workflow. Configuration, imported pools and member labels are
+  rechecked; history is preserved and partial persistence failures are explicit.
+- Scheduled, manual and post-action refreshes share response handling. Post-action
+  reads use the existing queue, preventing older polls from overwriting newer
+  alarm state and refreshing all storage cards consistently.
+
 - Share NVIDIA query parsing and optional-field fallback between live and recorded
   readings. Drivers without memory-temperature queries retain their other history
   measurements, including UUIDs; nonfinite values stay unavailable.

@@ -612,8 +612,9 @@
     const services = servicesSnapshot(t).targets;
     const alarms = demoAlarmState();
     return {
-      now: t,
-      sources: { state: { status: 'ok', age_sec: Math.round(t % 900) }, sensors: { status: 'ok', age_sec: Math.round(t % 60) },
+      schema: 1, now: t, last_known: [], persistence: {},
+      notes: [...(storageHealth(t).info || []), ...(sensorsSnapshot(t).info || [])],
+      sources: { state: { status: 'ok', expected: true, age_sec: Math.round(t % 900) }, sensors: { status: 'ok', expected: true, age_sec: Math.round(t % 60) },
                  dashboard: { status: 'ok' }, services: { status: 'ok', targets: services.length } },
       active: [...alarms.active, ...services.filter(s => s.ok === false).map(s => ({
         source: 'services', key: 'service/' + s.name, text: `${s.name}: down (${s.error})`, value: null, since: s.down_since, initial: null }))],

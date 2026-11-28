@@ -662,8 +662,8 @@ def test_alarms_snapshot_merges_the_four_sources() -> None:
     )
     assert out["now"] == 2000 and out["recent"] == events
     assert out["sources"] == {
-        "state": {"status": "ok", "age_sec": 1},
-        "sensors": {"status": "ok", "age_sec": 1},
+        "state": {"status": "ok", "age_sec": 1, "ts": 1900},
+        "sensors": {"status": "ok", "age_sec": 1, "ts": 1960},
         "dashboard": {"status": "ok"},
         "services": {"status": "ok", "targets": 3},
     }
@@ -728,10 +728,8 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
         (None, None),
         ("service/Immich", 1.0),
     ]
-    # The card's rule: a stale 15-min snapshot still shows what it last saw (and
-    # says it is stale); a stale 60 s one and stale checks are unknown.
+    # Old faults remain visible as last-known evidence, never current confirmation.
     assert texts({**state, "status": "stale"}, hot, down) == [
-        "md0: DEGRADED (1 missing)",
         "GPU 0: retired pages pending",
         "Immich: down (timeout)",
     ]
@@ -739,6 +737,10 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
         state, {**hot, "status": "stale"}, {**down, "stale": True}
     )
     assert [a["text"] for a in stale["active"]] == ["md0: DEGRADED (1 missing)"]
+    assert [a["text"] for a in stale["last_known"]] == [
+        "GPU 0: retired pages pending",
+        "Immich: down (timeout)",
+    ]
     assert stale["sources"]["sensors"]["status"] == "stale"
     assert stale["sources"]["services"]["status"] == "stale"
     # No collector installed at all.

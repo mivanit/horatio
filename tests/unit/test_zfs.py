@@ -261,6 +261,7 @@ def test_lsblk_labels_name_the_pools(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
     class Result:
+        returncode = 0
         stdout: str = json.dumps(tree)
 
     assert zfs.zfs_member_labels(lambda *a, **k: Result()) == {"tank"}

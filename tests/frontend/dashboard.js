@@ -379,6 +379,7 @@ async function testIpInfoTimeout() {
       between(app, 'function renderIpInfo', '// System Mail card') +
       between(app, 'async function fetchSlowData', '// One poll at a time') +
       between(app, 'function guard', 'async function fetchDataOnce') +
+      between(app, '// Caller owns the slow-refresh queue.', 'async function submitAlarmRetirement') +
       between(app, 'async function refreshData', '// Set up refresh button handlers') +
       "Object.keys(dataCache).filter(key => key !== 'ipInfo').forEach(key => updateCache(key, []));");
     return context;
@@ -724,7 +725,7 @@ function testSensorFreshness() {
   context.document.querySelector = () => context.elements.get('snapshot-age');
   evaluate(context,
     between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
-    between(app, 'function renderHardware', '// Hardware diagnostic hints') +
+    between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
     'function tickTemps() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
   const snapshot = { status: 'ok', age_sec: 299, alarms: [],
     temps: [{ label: 'BMC Board', value: 42 }], fans: [{ label: 'Fan1', value: 1200 }],
@@ -776,7 +777,7 @@ function testHardwareSince() {
   context.updateCardCritical = (id, bad) => { context.statuses.critical = bad; };
   context.updateCardWarning = (id, value) => { context.statuses.warning = value > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
   const html = () => context.elements.get('hardware-content').innerHTML;
   const header = () => context.elements.get('hardware-value').textContent;
   const t = Math.floor(now / 1000);
@@ -893,7 +894,7 @@ function testHardwareMemoryRows() {
   context.hwHint = () => '';
   context.updateCardCritical = () => {};
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
   const html = data => {
     context.renderHardware({ status: 'ok', age_sec: 30, alarms: [], info: [], ...data });
     return context.elements.get('hardware-content').innerHTML;
@@ -1027,7 +1028,7 @@ function testHardwareShowsServerSensorAlarms() {
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
   context.dataCache.sensors = { lastUpdate: 100000000, data: { status: 'ok', age_sec: 0, alarms: [] } };
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'missing', path: '/var/lib/horatio/state.json',
     sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
@@ -1285,7 +1286,8 @@ async function testStaticInfoRecovery() {
     between(config, 'const dataCache =', '// The CPU core temperatures') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
     between(app, 'function guard', 'async function fetchDataOnce') +
-    between(app, 'async function refreshData', '// Set up refresh button handlers') +
+    between(app, '// Caller owns the slow-refresh queue.', 'async function submitAlarmRetirement') +
+      between(app, 'async function refreshData', '// Set up refresh button handlers') +
     "Object.keys(dataCache).filter(key => !['cpuInfo', 'systemInfo'].includes(key)).forEach(key => { dataCache[key].ttl = Infinity; updateCache(key, []); });");
   await context.fetchSlowData();
   assert.deepEqual(statuses, { 'cpu-info': false, 'system-info': false });
@@ -1988,7 +1990,7 @@ function testHardwareErrorKeepsServerFindings() {
   const critical = [];
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'error', detail: 'ts missing', sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
   const html = context.elements.get('hardware-content').innerHTML;
@@ -2007,7 +2009,7 @@ function testHardwareIndependentSources() {
   context.updateCardCritical = (id, on) => { context.statuses.critical = on; };
   context.updateCardWarning = (id, count) => { context.statuses.warning = count > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints') +
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
     between(app, 'function backupService', '// The sensors snapshot'));
   const item = (key, text) => ({ key, text, since: ts - 3600 });
   const held = (key, text) => ({ ...item(key, text), unchecked_since: ts - 120 });
@@ -2303,7 +2305,7 @@ async function testHistoryCapabilities() {
 async function testAlarmHistory() {
   const context = liveContext([]);
   context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  evaluate(context, between(app, 'function renderHardware', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
   Object.assign(context, { HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     historyTicks: () => [{ value: 1000000, label: 'start' }, { value: 2000000, label: 'end' }] });
   const stamp = epoch => new Date(epoch * 1000).toISOString();
@@ -2531,6 +2533,66 @@ function testAlarmHistoryFocus() {
   assert.equal(event.open, false);
 }
 
+function testModernAlarmPresentation() {
+  const context = liveContext(['hardware-content', 'hardware-value', 'snapshot-age']);
+  context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  context.hwHint = () => '';
+  context.updateCardCritical = (_id, value) => { context.critical = value; };
+  context.updateCardWarning = (_id, value) => { context.warning = value; };
+  context.document.querySelector = () => context.elements.get('snapshot-age');
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
+    between(app, 'function backupService', '// The sensors snapshot'));
+  const now = Date.now(), since = now / 1000 - 60;
+  const current = { schema: 1, now: now / 1000, sources: {
+    state: { status: 'missing', expected: false }, sensors: { status: 'error', expected: true }, dashboard: { status: 'ok' } },
+    active: [], held: [], reviewed: [], last_known: [{ source: 'sensors', key: 'fan/a', text: 'Fan stopped', since, last_observed: since }],
+    notes: [], persistence: { memory_read: 'Lost <evidence>' }, retirement: { supported: true, password_configured: true } };
+  context.dataCache.alarms = { lastUpdate: now, data: current };
+  context.renderHardware({ status: 'ok', alarms: ['obsolete reconstruction must not appear'] });
+  const html = () => context.elements.get('hardware-content').innerHTML;
+  assert(html().includes('Fan stopped') && html().includes('last known; not rechecked'));
+  assert(html().includes('Lost &lt;evidence>') && !html().includes('obsolete reconstruction'));
+  assert(!html().includes('data-retire-alarm=') && !html().includes('data-review-alarm='), 'stale evidence does not grant action eligibility');
+  assert.equal(context.critical, false);
+  assert(context.warning);
+  current.active = [{ source: 'dashboard', key: 'zfs/tank/missing', text: 'Pool missing', since, retirement: 'pool' }];
+  context.renderHardware({});
+  assert(html().includes('Retire removed pool'));
+  assert.equal(context.critical, true);
+  current.reviewed = [{ source: 'state', key: 'journal/x', text: 'Reviewed', since, evidence: ['a'] }];
+  assert.equal(context.alarmAction({ ...current.reviewed[0], kind: 'reviewed' }, current), null);
+  context.dataCache.alarms.lastUpdate = 0;
+  context.renderHardware({});
+  assert(!html().includes('Retire removed pool') && html().includes('Pool missing'), 'failed refresh keeps evidence but disables actions');
+}
+
+async function testPostActionRefreshQueue() {
+  const h = historySettingsContext(), applied = [], rendered = [], errors = [];
+  Object.assign(h.context, { dataCache: {},
+    updateCache: (key, data) => applied.push([key, data]),
+    guard: (id, callback) => { try { callback(); } catch (error) { errors.push(id); } },
+    renderHardware: () => { throw new Error('one renderer failed'); },
+    renderDriveHealth: () => rendered.push('drives'), renderZfs: () => rendered.push('zfs'),
+  });
+  evaluate(h.context, between(app, 'let slowRefreshTail =', 'async function fetchSlowDataOnce') +
+    between(app, '// Caller owns the slow-refresh queue.', 'async function submitAlarmRetirement'));
+  let release;
+  const oldResponse = new Promise(resolve => { release = resolve; });
+  const old = h.context.queueSlowRefresh(async () => { await oldResponse; h.context.updateCache('alarms', 'old'); });
+  const fresh = h.context.refreshAlarmViews();
+  await new Promise(setImmediate);
+  assert.equal(h.reads.length, 0, 'post-action reads wait for the older observation to finish');
+  release(); await old; await new Promise(setImmediate);
+  assert.deepEqual(h.reads.map(r => r.url), ['/api/alarms', '/api/sensors', '/api/storage-health']);
+  await h.finishRead(0, { active: ['new'] });
+  await h.finishRead(1, { status: 'ok' });
+  await h.finishRead(2, { status: 'ok', zfs: { status: 'ok' } });
+  assert.equal(await fresh, true);
+  assert.deepEqual(plain(applied.filter(([key]) => key === 'alarms').map(([, data]) => data)), ['old', { active: ['new'] }]);
+  assert.deepEqual(rendered, ['drives', 'zfs'], 'post-action observation refreshes sibling storage cards even if Hardware throws');
+  assert.deepEqual(errors, ['hardware']);
+}
+
 async function testAlarmRetirement() {
   const h = historySettingsContext();
   const refreshed = [], rendered = [], cancelledTimers = [];
@@ -2538,8 +2600,10 @@ async function testAlarmRetirement() {
     clearTimeout: timer => cancelledTimers.push(timer),
     updateCache: (key, data) => refreshed.push([key, data]),
     renderHardware: data => rendered.push(data),
+    guard: (_id, callback) => callback(), renderDriveHealth() {}, renderZfs() {},
   });
-  evaluate(h.context, between(app, 'let alarmRetirementPopup =', '// One line of the event log'));
+  evaluate(h.context, between(app, 'let slowRefreshTail =', 'async function fetchSlowDataOnce') +
+    between(app, 'let alarmRetirementPopup =', '// One line of the event log'));
   const current = () => evaluate(h.context, 'alarmRetirementPopup');
   const alarm = { source: 'dashboard', key: 'fan/@platform/removed/chip/fan1', since: 1000,
     unchecked_since: 2000, text: 'Removed fan <name>' };
@@ -2637,7 +2701,7 @@ function testFansHeader() {
 }
 
 (async () => {
-  for (const test of [testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
