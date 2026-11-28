@@ -327,7 +327,11 @@ New Python records include `collection` with actual `elapsed_sec` and
 `burst_elapsed_sec`, attempted `samples`, readable CPU/network sample counts,
 `network_complete` counts per direction, and `failed` source counts. These describe
 attempted observations, not continuous coverage between records. `duration_sec`
-retains its configured-duration meaning. Network completeness covers interfaces
+retains its configured-duration meaning. Total elapsed time includes late IP, GPU,
+snapshot, inventory and process reads, but excludes subsequent serialization and
+file writing. Burst timing ends after the sampled CPU/network/disk/ping rounds;
+the record timestamp keeps its existing position before the IP lookup.
+Network completeness covers interfaces
 returned by Glances, not proof that every host interface was discovered.
 
 Per-GPU utilization/memory history includes `gpus[].id`: UUID when available,

@@ -147,7 +147,10 @@ def test_history_survives_request_forks(server: tuple[str, Path]) -> None:
     assert (app / "logs/history.jsonl").is_file()
     status, body = request(base, "/api/history/field/temps?hours=1")
     assert status == 200
-    assert json.loads(body)["count"] == 1
+    temperatures = json.loads(body)
+    assert temperatures["count"] == 1
+    assert isinstance(temperatures["now"], (int, float))
+    assert temperatures["now"] - temperatures["cutoff"] == 3600
     status, body = request(base, "/api/history/record", "POST")
     assert status == 200
     assert json.loads(body)["status"] == "skipped"

@@ -1314,6 +1314,15 @@ def _shape_fs(
     collapsed, hidden mounts dropped, inode usage added; with ``resolve_devices``
     each device-path symlink is resolved first; dataset names are preserved.
     Sync, for a thread: every step reads the filesystem."""
+    if not isinstance(fs_entries, list) or any(
+        not isinstance(row, dict)
+        or any(
+            not isinstance(row.get(field, ""), str)
+            for field in ("mnt_point", "device_name", "fs_type")
+        )
+        for row in fs_entries
+    ):
+        raise ValueError("Invalid filesystem row or identity/path field")
     if resolve_devices:
         entry: dict[str, Any]
         for entry in fs_entries:
@@ -1853,11 +1862,17 @@ async def collect_history_sample(
 
             rates_in: list[float | None] = []
             rates_out: list[float | None] = []
+            network_rows_valid = True
             for iface in await fetch_metric("network", []):
-                if not isinstance(iface, dict):
+                if (
+                    not isinstance(iface, dict)
+                    or not isinstance(iface.get("interface_name"), str)
+                    or not iface["interface_name"]
+                ):
+                    network_rows_valid = False
                     failed("network", "Invalid interface row")
                     continue
-                name = str(iface.get("interface_name") or "")
+                name = iface["interface_name"]
                 if name.startswith("lo"):
                     continue
                 rates_in.append(
@@ -1876,11 +1891,15 @@ async def collect_history_sample(
                 )
             net_in_samples.append(_sum_known(rates_in))
             net_out_samples.append(_sum_known(rates_out))
-            network_complete["in"] += bool(rates_in) and all(
-                v is not None for v in rates_in
+            network_complete["in"] += (
+                network_rows_valid
+                and bool(rates_in)
+                and all(v is not None for v in rates_in)
             )
-            network_complete["out"] += bool(rates_out) and all(
-                v is not None for v in rates_out
+            network_complete["out"] += (
+                network_rows_valid
+                and bool(rates_out)
+                and all(v is not None for v in rates_out)
             )
             disk_data = await fetch_metric("diskio", [])
             disk_iter_samples.append(
@@ -1915,13 +1934,12 @@ async def collect_history_sample(
             fs_data = await asyncio.to_thread(
                 _shape_fs, await fetch_metric("fs", []), False
             )
-        except OSError as error:
+        except (OSError, ValueError) as error:
             failed("fs", error)
 
     # Stamped before the public-IP lookup, which takes seconds when the WAN is
     # down: exactly when the record's place on the time axis matters.
     recorded_at: str = datetime.now(timezone.utc).isoformat()
-    collection_elapsed = time.monotonic() - burst_start
 
     # Fetch IP info (point-in-time)
     ip_data: dict[str, Any] = {}
@@ -1936,7 +1954,6 @@ async def collect_history_sample(
         "timestamp": recorded_at,
         "duration_sec": sample_duration,
         "collection": {
-            "elapsed_sec": round(collection_elapsed, 3),
             "burst_elapsed_sec": round(burst_elapsed, 3),
             "samples": sample_count,
             "cpu_samples": sum(_num(v) is not None for v in cpu_samples),
@@ -2129,6 +2146,7 @@ async def collect_history_sample(
     if ip_data:
         record["ip"] = ip_data
 
+    record["collection"]["elapsed_sec"] = round(time.monotonic() - burst_start, 3)
     return record
 
 

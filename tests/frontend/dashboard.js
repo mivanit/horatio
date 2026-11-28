@@ -2174,6 +2174,15 @@ async function testPowerHistoryPerRecord() {
     assert.deepEqual(plain(chart.data.datasets.find(d => d.sensorKey === 'GPU-a').data), metric === 'gpu' ? [10, 30] : [20, 40]);
     assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-b').data[0], null, 'replacement does not inherit the old index history');
   }
+  const legacyGpu = {timestamp: '2026-11-24T11:00:00Z', gpus: [{index: 0, util_percent: 5, mem_percent: 6}]};
+  for (const metric of ['gpu', 'gpu-mem']) {
+    for (const records of [[legacyGpu, ...gpuRecords], [gpuRecords[1], legacyGpu, gpuRecords[0]]]) {
+      const chart = context.createHistoryChart('canvas', metric, records);
+      assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-a').label, 'GPU 1', 'latest timestamp determines the label');
+      assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-b').label, 'GPU 0');
+      assert(chart.data.datasets.some(d => d.label === 'GPU 0 (legacy)' && d.sensorKey === 'GPU 0'));
+    }
+  }
   const limited = warning => ({timestamp: '2026-11-24T12:00:00Z', sensor_schema: 1, temps: {probe: 50},
     sensor_meta: {temps: {probe: {label: 'Probe', source: 'hwmon', unit: 'C', warning, critical: 90}}}});
   const limits = context.createHistoryChart('canvas', 'temps', [limited(60), limited(70)]);
@@ -2184,6 +2193,20 @@ async function testPowerHistoryPerRecord() {
     network: {in_mbps: {avg: 100}, out_mbps: {avg: 0}},
     rate_capped: [{metric: 'network.in_mbps', interface: 'eth0', cap: 100, samples: 1, of: 3}]}]);
   assert(capped.options.plugins.tooltip.callbacks.afterBody([{dataIndex: 0}]).some(note => note.includes('eth0, 1/3 samples; cap 100 MB/s')));
+  const fields = ['read_mbps', 'write_mbps', 'size_gb', 'temperature_c', 'test_age_days'];
+  context.HISTORY_METRICS['physical-drives'] = {perDevice: true, fieldSelect: fields.map(key => ({key, unit: ''}))};
+  const driveRecord = {timestamp: '2026-11-24T12:00:00Z', physical_drives: [{id: 'disk-a', name: 'sda',
+    size_bytes: 1024**3, temperature_c: 30, self_tests: {age_powered_hours: 24},
+    read_mbps: {avg: 10}, write_mbps: {avg: 20}}], rate_capped: [
+      {metric: 'disk_io.read_mbps', device: 'sda', samples: 1, of: 3, cap: 10},
+      {metric: 'disk_io.write_mbps', device: 'sda', samples: 2, of: 3, cap: 20},
+    ]};
+  for (const field of fields) {
+    const chart = context.createHistoryChart('canvas', 'physical-drives', [driveRecord], field);
+    const notes = chart.options.plugins.tooltip.callbacks.afterBody([{dataIndex: 0}]);
+    assert.equal(notes.length, field.endsWith('_mbps') ? 1 : 0);
+    if (notes.length) assert(notes[0].includes(field === 'read_mbps' ? 'cap 10 MB/s' : 'cap 20 MB/s'));
+  }
   const record = power => ({ timestamp: '2026-11-24T12:00:00Z', power });
   const plot = records => context.createHistoryChart('canvas', 'power', records, 'percent', 24, 'stack');
   const column = (chart, index) => plain(Object.fromEntries(chart.data.datasets
@@ -2355,6 +2378,20 @@ async function testAlarmHistory() {
     last_known: [{ source: 'sensors', key: null, text: 'Legacy <fan> stopped', last_observed: 800 }],
     review: { supported: true, password_configured: true }, retirement: { supported: true, password_configured: true },
   } };
+  const partialEntry = {alarmHistory: {cutoff: 1000, now: 2000, events: []}, alarmCurrent: {
+    now: 1990, sources: {dashboard: {status: 'ok', partial: true}, state: {status: 'missing', expected: false}},
+    active: [], held: [], reviewed: [], last_known: [], retirement: {supported: true, password_configured: true},
+  }};
+  assert(context.alarmHistoryHTML(partialEntry, 800).includes('Checks incomplete: dashboard'));
+  assert(!context.alarmHistoryHTML(partialEntry, 800).includes('Checks unavailable or stale: state'));
+  partialEntry.alarmCurrent.active = [{source: 'dashboard', key: 'zfs/tank/missing', text: 'Pool missing', since: 900, retirement: 'pool'}];
+  const partialAlarm = context.alarmHistoryHTML(partialEntry, 800);
+  assert(partialAlarm.includes('Pool missing') && partialAlarm.includes('Checks incomplete: dashboard'));
+  assert(context.alarmAction({...partialEntry.alarmCurrent.active[0], kind: 'active'}, partialEntry.alarmCurrent).enabled, 'partial coverage does not invalidate known evidence');
+  for (const partial of [false, undefined]) {
+    partialEntry.alarmCurrent.sources.dashboard.partial = partial;
+    assert(!context.alarmHistoryHTML(partialEntry, 800).includes('Checks incomplete:'));
+  }
   let html = context.alarmHistoryHTML(entry, 800);
   const snapshotNote = `As of ${context.alarmTime(1990)}. Refresh to update.`;
   assert(html.includes(snapshotNote), 'concerns show their own fetch time, not the history range end');

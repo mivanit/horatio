@@ -5,6 +5,15 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Preserve other recorded metrics when filesystem responses are malformed; count
+  rejected network rows as incomplete and include late reads in collection timing.
+- Carry router temperature-history window bounds through its endpoint; label GPU
+  histories using the latest timestamp and show Physical Drives clipping for the
+  selected read/write direction. Alarm history now reports partial coverage, and
+  Hardware's More issues disclosure keeps keyboard focus through refresh.
+- Repair collector fixtures for shared timeout budgets and capture-start timestamps;
+  extend existing regression coverage for the corrected contracts.
+
 - Isolate recorder source failures, pace delayed samples without catch-up bursts,
   and expose actual collection timing and partial sample coverage. Preserve
   service-history startup uncertainty and show incomplete ZFS checks explicitly.

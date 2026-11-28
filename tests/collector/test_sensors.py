@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,13 @@ SHELL, PYTHON = SOURCE.split('python3 - "$tmp" "$OUT" <<\'PY\'\n', 1)
 LIMITS: str = SHELL[
     SHELL.index("read -r IPMI_TIMEOUT") : SHELL.index("if command -v ipmitool")
 ]
-GPU_CAPTURE: str = LIMITS + SHELL[SHELL.index("if command -v nvidia-smi") :]
+BOUNDS: str = SHELL[
+    SHELL.index("bounded_timeout() {") : SHELL.index(
+        "\n}\n", SHELL.index("bounded_timeout() {")
+    )
+    + 3
+]
+GPU_CAPTURE: str = BOUNDS + LIMITS + SHELL[SHELL.index("if command -v nvidia-smi") :]
 PYTHON = PYTHON.rsplit("\nPY", 1)[0]
 
 FAKE_SMI: str = """import json, os, sys
@@ -96,12 +103,17 @@ class TestGPUSensors:
         config: dict[str, Any] | None = None,
         files: dict[str, str] | None = None,
         installed: bool = True,
+        capture_start: int | None = None,
+        budget: int = 110,
     ) -> tuple[dict[str, Any], list[list[str]]]:
         """`files` are written into the stage after the real GPU capture has run,
         so a test can supply BMC tables or overwrite a capture's .err sidecar."""
         folder: str
         with tempfile.TemporaryDirectory(prefix="horatio-sensors-test-") as folder:
             stage: Path = Path(folder)
+            (stage / "capture-start").write_text(
+                str(int(time.time()) if capture_start is None else capture_start)
+            )
             name: str
             for name in ("fan", "temp", "power", "rapl1", "rapl2"):
                 (stage / f"{name}.txt").write_text("")
@@ -126,7 +138,8 @@ class TestGPUSensors:
             # Records each limit it is given, then runs the command without one.
             fake_timeout: Path = fake_bin / "timeout"
             fake_timeout.write_text(
-                f'#!/bin/bash\necho "$1" >> "{stage}/timeouts"\nshift\nexec "$@"\n'
+                '#!/bin/bash\n[ "$1" = --kill-after=2 ] || exit 99\nshift\n'
+                f'echo "$1" >> "{stage}/timeouts"\nshift\nexec "$@"\n'
             )
             fake_timeout.chmod(0o755)
             env: dict[str, str] = dict(
@@ -137,12 +150,14 @@ class TestGPUSensors:
                 HEALTH_CONFIG=str(stage / "config.json"),
                 FAKE_SMI_REPLIES=str(stage / "replies.json"),
                 FAKE_SMI_CALLS=str(stage / "calls.jsonl"),
+                CAPTURE_BUDGET=str(budget),
             )
             subprocess.run(
                 [
                     "/bin/bash",
                     "-c",
-                    'set -uo pipefail\ntmp="$1"\n' + GPU_CAPTURE,
+                    'set -uo pipefail\ntmp="$1"\ncapture_deadline=$((SECONDS + CAPTURE_BUDGET))\n'
+                    + GPU_CAPTURE,
                     "bash",
                     str(stage),
                 ],
@@ -183,6 +198,13 @@ class TestGPUSensors:
                 else []
             )
             return state, calls
+
+    def test_capture_start_and_exhausted_budget(self: TestGPUSensors) -> None:
+        state, calls = self.collect(capture_start=1790000000, budget=0)
+        assert state["ts"] == 1790000000
+        assert calls == []
+        assert any("capture budget exhausted" in alarm for alarm in state["alarms"])
+        assert not any(key.startswith("gpu/") for key in state["checked"])
 
     def test_gpu_timeout_comes_from_config(self: TestGPUSensors) -> None:
         self.collect()

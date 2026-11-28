@@ -676,6 +676,7 @@ function renderHardware(data) {
   // Drive-specific notes ("sdb: no self-test on record") are on Drive Health.
   const issues = [], diagnostics = [];
   const moreOpen = content.querySelector?.('[data-more-issues]')?.open;
+  const moreFocused = !!content.querySelector?.('[data-more-issues] > summary:focus');
   const cachedCurrent = getFreshCache('alarms', 300000);
   const current = cachedCurrent ? { ...cachedCurrent, sources: cachedCurrent.sources || { state, sensors: sensor, dashboard: { status: view.serverStatus } } } : null;
   if (stateUnknown) {
@@ -757,6 +758,7 @@ function renderHardware(data) {
   const details = hwSection('Checks', diagnostics) + hwSection('Memory', memory) + hwSection('Backup', backup);
   content.innerHTML = hwSection('Issues', issues) + hardwareAlarmHistoryHTML() + reviewedHTML +
     (details ? `<details data-hardware-details ${detailsOpen ? 'open' : ''}><summary>Hardware details</summary>${details}</details>` : '');
+  if (moreFocused) content.querySelector('[data-more-issues] > summary')?.focus({ preventScroll: true });
   content.onclick = event => {
     const reviewButton = event.target.closest('[data-review-alarm]');
     if (reviewButton && !reviewButton.disabled) {
@@ -1196,6 +1198,8 @@ function alarmHistoryHTML(entry, width) {
   if (data.skipped) notice.push(`${data.skipped} unreadable event record${data.skipped === 1 ? '' : 's'} skipped.`);
   const unknown = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.status !== 'ok' && !(value?.status === 'missing' && value.expected === false));
   if (unknown.length) notice.push(`Checks unavailable or stale: ${unknown.map(([source]) => source).join(', ')}.`);
+  const partial = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.partial);
+  if (partial.length) notice.push(`Checks incomplete: ${partial.map(([source]) => source).join(', ')}.`);
   // Unkeyed findings are real concerns, but cannot be linked across snapshots
   // or acted on. Show them without inventing a timeline identity.
   const untracked = [['active', 'Active'], ['last_known', 'Last known; not rechecked']].map(([field, label]) =>
@@ -3818,6 +3822,17 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
 
   // Extract data
   const labels = records.map(r => new Date(r.timestamp));
+  const gpuLabels = new Map();
+  if (metric === 'gpu' || metric === 'gpu-mem') {
+    records.forEach(record => {
+      const at = Date.parse(record.timestamp);
+      for (const gpu of record.gpus || []) {
+        if (gpu.id && Number.isFinite(at) && (!gpuLabels.has(gpu.id) || at >= gpuLabels.get(gpu.id).at)) {
+          gpuLabels.set(gpu.id, { at, label: 'GPU ' + gpu.index });
+        }
+      }
+    });
+  }
 
   let datasets;
   // Set when a series is in percent on a chart whose unit is not (GPU fans on
@@ -3986,10 +4001,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           return v?.[gpuName] ?? null;
         });
         return {
-          label: (() => {
-            const gpu = records.flatMap(r => r.gpus || []).find(g => g.id === gpuName);
-            return gpu ? 'GPU ' + gpu.index : gpuName + ' (legacy)';
-          })(),
+          label: gpuLabels.get(gpuName)?.label || gpuName + ' (legacy)',
           sensorKey: gpuName,
           data: data,
           borderColor: colors[i % colors.length],
@@ -4020,10 +4032,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           return g?.[unitType] ?? null;
         });
         return {
-          label: (() => {
-            const gpu = records.flatMap(r => r.gpus || []).find(g => g.id === gpuName);
-            return gpu ? 'GPU ' + gpu.index : gpuName + ' (legacy)';
-          })(),
+          label: gpuLabels.get(gpuName)?.label || gpuName + ' (legacy)',
           sensorKey: gpuName,
           data: data,
           borderColor: colors[i % colors.length],
@@ -4429,8 +4438,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
             if (metric === 'cpu' && record.collection) notes.push(`CPU samples: ${record.collection.cpu_samples}/${record.collection.samples}`);
             if (metric === 'network' && record.collection?.network_complete) notes.push(`Complete interface samples: in ${record.collection.network_complete.in}/${record.collection.samples}, out ${record.collection.network_complete.out}/${record.collection.samples}`);
             const prefix = metric === 'network' ? 'network.' : ['disk', 'disk-drives'].includes(metric) ? 'disk_io.' : null;
+            const driveRate = metric === 'physical-drives' && ['read_mbps', 'write_mbps'].includes(selectedField?.key)
+              ? 'disk_io.' + selectedField.key : null;
             for (const cap of record.rate_capped || []) {
-              if (prefix && cap.metric.startsWith(prefix)) notes.push(`Rate capped: ${cap.interface || cap.drive || cap.device || cap.metric}, ${cap.samples}/${cap.of} samples; cap ${cap.cap} MB/s`);
+              if (prefix && cap.metric.startsWith(prefix) || driveRate && cap.metric === driveRate) notes.push(`Rate capped: ${cap.interface || cap.drive || cap.device || cap.metric}, ${cap.samples}/${cap.of} samples; cap ${cap.cap} MB/s`);
             }
             return notes;
           },

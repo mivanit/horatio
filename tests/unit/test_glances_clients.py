@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from types import ModuleType
+from collections.abc import Callable
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import httpx
@@ -94,6 +95,105 @@ def test_failed_cpu_does_not_hide_independent_samples(
     assert record["collection"]["failed"] == {"cpu": 1}
     assert record["collection"]["cpu_samples"] == 0
     assert record["collection"]["network_in_samples"] == 1
+
+
+def collect_reply(
+    server: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: Callable[[str], Any],
+) -> dict[str, Any]:
+    async def run() -> dict[str, Any]:
+        def handle(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=reply(request.url.path.rsplit("/", 1)[-1]))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            monkeypatch.setattr(server, "_glances_client_recording", client)
+            return await server.collect_history_sample("http://glances.invalid")
+
+    return asyncio.run(run())
+
+
+def healthy_reply(plugin: str) -> Any:
+    return {
+        "cpu": {"total": 10},
+        "mem": {"percent": 40},
+        "memswap": {},
+        "load": {},
+        "network": [
+            {
+                "interface_name": "eth0",
+                "bytes_recv_rate_per_sec": 2e6,
+                "bytes_sent_rate_per_sec": 0,
+            }
+        ],
+    }.get(plugin, [])
+
+
+@pytest.mark.parametrize(
+    "rows", [[], [None], [{"device_name": None}], [{"mnt_point": []}]]
+)
+def test_bad_filesystem_rows_preserve_other_metrics(
+    sampler: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[Any],
+) -> None:
+    record = collect_reply(
+        sampler,
+        monkeypatch,
+        lambda plugin: rows if plugin == "fs" else healthy_reply(plugin),
+    )
+    assert record["cpu"]["avg"] == 10
+    assert record["memory"]["percent"] == 40
+    assert record["network"]["in_mbps"]["avg"] == 2
+    assert record["collection"]["failed"] == ({"fs": 1} if rows else {})
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"interface_name": 12}])
+def test_network_completeness_is_per_sample_and_direction(
+    sampler: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    bad: Any,
+) -> None:
+    monkeypatch.setattr(sampler.APP.state, "history_sample_count", 3)
+    monkeypatch.setattr(sampler.APP.state, "history_sample_duration", 0)
+    valid = healthy_reply("network")[0]
+    rounds = iter([[bad, valid], [valid], [{**valid, "bytes_recv_rate_per_sec": None}]])
+    record = collect_reply(
+        sampler,
+        monkeypatch,
+        lambda plugin: next(rounds) if plugin == "network" else healthy_reply(plugin),
+    )
+    assert record["network"]["in_mbps"]["avg"] == 2
+    assert record["network"]["out_mbps"]["avg"] == 0
+    assert record["collection"]["network_complete"] == {"in": 1, "out": 2}
+    assert record["collection"]["failed"] == {"network": 1}
+
+
+def test_elapsed_includes_late_collection_without_moving_burst(
+    sampler: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    # Replace only the server's module reference; asyncio keeps its real clock.
+    monkeypatch.setattr(
+        sampler,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock[0], time=sampler.time.time),
+    )
+
+    async def slow_ip() -> dict[str, Any]:
+        clock[0] += 3
+        return {}
+
+    def slow_gpu() -> list[Any]:
+        clock[0] += 5
+        return []
+
+    monkeypatch.setattr(sampler, "_ip_info_cached", slow_ip)
+    monkeypatch.setattr(sampler, "get_gpu_stats", slow_gpu)
+    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    assert record["collection"]["burst_elapsed_sec"] == 0
+    assert record["collection"]["elapsed_sec"] == 8
 
 
 def test_recording_and_live_samples_use_separate_persistent_clients(

@@ -121,7 +121,7 @@ const card = (hours) => {
   responder = () => ok(resp(8, recs(7), {}, 12));
   await fetchHistoryData(12, { force: true });
   assert.notStrictEqual(since(calls.at(-1)), null, 'clean window -> top-up again');
-  // 5. A backend that reports no clock (OpenWrt): always a full fetch, which replaces.
+  // 5. An older backend that reports no clock: always a full fetch, which replaces.
   responder = () => ok({ ok: true, data: { records: recs(1, 2), count: 2, skipped_lines: 0 } });
   await fetchHistoryData(6);
   responder = () => ok({ ok: true, data: { records: recs(2, 3), count: 2, skipped_lines: 0 } });
@@ -135,6 +135,15 @@ const card = (hours) => {
   // ...and a since= response without cutoff (an older server) is a full window too.
   assert.deepStrictEqual(mergeHistoryDelta({ records: recs(0) }, { records: recs(5), count: 1 }).records,
                          recs(5), 'no cutoff -> replace');
+  // Lua side-field replies provide clocks but return full windows even with since.
+  responder = () => ok(resp(30, recs(0, 10, 20), {cutoff: MS(0) / 1000}));
+  await fetchHistoryData(2, {field: 'temps'});
+  before = calls.length;
+  responder = () => ok(resp(40, recs(10, 20, 30), {cutoff: MS(10) / 1000}));
+  d = await fetchHistoryData(2, {field: 'temps'});
+  assert.strictEqual(calls.length, before + 1, 'clocked temperature cache refreshes');
+  assert(calls.at(-1).includes('/field/temps'));
+  assert.deepStrictEqual(d.records.map(r => r.timestamp), [T(10), T(20), T(30)], 'full replies deduplicate and trim');
   // 6. A truncated top-up (gap) refetches in full, without since.
   let n = 0;
   responder = (url) => { n++; return since(url)
