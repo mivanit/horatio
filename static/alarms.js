@@ -909,7 +909,7 @@ function renderPowerReadings(rows) {
   const visible = parts.filter(row => row.value > 0);
   setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
     `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
-  ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:${psu / max * 100}%" title="PSU capacity: ${psu} W"></div>` : '')
+  ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '')
     + '</div><div class="power-legend">' + visible.map((row, i) =>
     `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
   ).join('') + '</div>' + (!total ? '<div class="power-meta">Measured components · whole-machine total unavailable</div>' : ''));

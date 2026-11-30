@@ -161,7 +161,6 @@ function renderCpuCores(rows = cpuCoreRows) {
   const toggle = document.getElementById('cpu-cores-sort');
   if (toggle) {
     toggle.textContent = cpuCoresSorted ? 'Highest usage' : 'Core order';
-    toggle.setAttribute('aria-pressed', String(cpuCoresSorted));
   }
 }
 

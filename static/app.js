@@ -549,8 +549,11 @@ historyLengthBtn.addEventListener('click', () => {
 // Manual refresh handlers
 async function refreshData(cacheKey, btn) {
   if (manualRefreshPending.has(cacheKey)) return manualRefreshPending.get(cacheKey);
+  // Paused: the live charts take no samples until Reconnect.
+  if (cacheKey === 'live' && !isConnected) return;
   btn.classList.add('refreshing');
-  const pending = queueSlowRefresh(() => refreshDataOnce(cacheKey));
+  // The live poll has its own loop; it need not wait behind slow refreshes.
+  const pending = cacheKey === 'live' ? fetchData() : queueSlowRefresh(() => refreshDataOnce(cacheKey));
   manualRefreshPending.set(cacheKey, pending);
   try { await pending; } finally {
     manualRefreshPending.delete(cacheKey);
@@ -650,7 +653,8 @@ const cacheDisplayInterval = setInterval(() => {
     const card = toolbar.parentElement;
     const key = toolbar.querySelector('.refresh-btn')?.dataset.refresh || toolbar.dataset.cacheKey;
     const at = card.dataset.refreshedAt || (key === 'live'
-      ? cardStatus[card.dataset.cardId]?.lastSuccess : dataCache[key]?.lastUpdate);
+      ? (cardStatus[card.dataset.cardId]?.loaded ? cardStatus[card.dataset.cardId].lastSuccess : null)
+      : dataCache[key]?.lastUpdate);
     const time = toolbar.querySelector('.cache-time');
     if (time) { time.textContent = formatTimeAgo(at ? Number(at) : null); time.title = 'Last successful refresh'; }
   });

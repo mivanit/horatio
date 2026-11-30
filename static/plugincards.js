@@ -59,7 +59,9 @@ function pluginCardPlacement(grid, domId, entry, savedOrder) {
   const present = new Map(Array.from(grid.querySelectorAll('.card[data-card-id]')).map(card => [card.dataset.cardId, card]));
   const at = Array.isArray(savedOrder) ? savedOrder.indexOf(domId) : -1;
   if (at >= 0) {
-    for (const id of savedOrder.slice(at + 1)) if (present.has(id)) return present.get(id);
+    // Open history cards count too: the saved order may put one right after this card.
+    const placed = new Map(Array.from(grid.querySelectorAll('.card')).map(card => [cardKey(card), card]));
+    for (const id of savedOrder.slice(at + 1)) if (placed.has(id)) return placed.get(id);
     return null;
   }
   const siblings = Array.from(present.values()).filter(card => card.dataset.pluginEntry === entry);
@@ -100,6 +102,8 @@ function reconcilePluginCards(cards) {
     if (!wanted.has(id)) { removePluginCard(id); changed = true; }
   }
   if (changed) applyCardVisibility();
+  // A history card saved open for a card that has just arrived reopens now.
+  if (changed && typeof restoreHistoryCards === 'function') restoreHistoryCards();
 }
 
 function removePluginCard(id) {

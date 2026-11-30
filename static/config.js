@@ -300,6 +300,7 @@ function updateCardNoData(cardId, ok) {
   if (ok) {
     status.ok = true;
     status.lastSuccess = Date.now();
+    status.loaded = true;  // lastSuccess starts at page load; this says a fetch did
     card.classList.remove('no-data');
     const noDataEl = card.querySelector('.no-data-text');
     if (noDataEl) noDataEl.remove();

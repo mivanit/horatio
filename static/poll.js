@@ -224,11 +224,12 @@ async function fetchSlowDataOnce() {
 // One poll at a time: safeFetch's 5 s timeout is longer than the 2 s poll, so a
 // slow backend would otherwise stack overlapping polls and push the live-chart
 // samples out of order.
-let fetchInFlight = false;
-async function fetchData() {
-  if (fetchInFlight) return;
-  fetchInFlight = true;
-  try { await fetchDataOnce(); } finally { fetchInFlight = false; }
+// The poll running now, if any: a second caller (the live ↻ button) waits
+// for it rather than starting another or returning before it is done.
+let fetchInFlight = null;
+function fetchData() {
+  fetchInFlight ??= fetchDataOnce().finally(() => { fetchInFlight = null; });
+  return fetchInFlight;
 }
 // One card's processing bug must not skip the cards after it. The card goes
 // red like a failed fetch (header shows Partial); the error still hits the console.
