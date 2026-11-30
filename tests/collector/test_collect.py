@@ -1037,10 +1037,19 @@ def test_selftest_age_preserves_last_successful_long(tmp_path: Path) -> None:
         },
     )[0]
     assert not override["drives"][0]["self_tests"]["overdue"]
+    # ATA logs keep the low 16 bits of the hours: 700 at 70000 hours is 66236.
     report["power_on_time"]["hours"] = 70000
     wrapped = collect(tmp_path / "wrapped", {**smart(tmp_path, "sda", 0, report)})[0]
-    assert wrapped["drives"][0]["self_tests"]["age_powered_hours"] is None
-    assert not covered(wrapped, "smart/S1/long-test-overdue")
+    assert wrapped["drives"][0]["self_tests"]["age_powered_hours"] == 3764
+    assert covered(wrapped, "smart/S1/long-test-overdue")
+    # A logged 65535 may be a saturated counter: the age is unknown, and says so.
+    report["ata_smart_self_test_log"]["standard"]["table"][2]["lifetime_hours"] = 65535
+    stuck = collect(tmp_path / "stuck", {**smart(tmp_path, "sda", 0, report)})[0]
+    assert stuck["drives"][0]["self_tests"]["age_powered_hours"] is None
+    assert not covered(stuck, "smart/S1/long-test-overdue")
+    assert (
+        "sda: self-test log hours stop at 65535; long-test age unknown" in stuck["info"]
+    )
 
 
 def test_nvme_failure_without_exit_bit_and_unreadable_scsi(tmp_path: Path) -> None:
@@ -1092,6 +1101,17 @@ def test_nvme_failure_without_exit_bit_and_unreadable_scsi(tmp_path: Path) -> No
     )
     state = collect(tmp_path / "scsi-valid", {**smart(tmp_path, "sda", 0, scsi)})[0]
     assert state["drives"][0]["self_tests"]["age_powered_hours"] == 20
+    # SCSI logs saturate at 65535 instead of wrapping: a smaller value is exact.
+    scsi.update(
+        power_on_time={"hours": 66000},
+        scsi_self_test_0={
+            "code": {"value": 2},
+            "result": {"value": 0},
+            "power_on_time": {"hours": 65400},
+        },
+    )
+    state = collect(tmp_path / "scsi-past", {**smart(tmp_path, "sda", 0, scsi)})[0]
+    assert state["drives"][0]["self_tests"]["age_powered_hours"] == 600
 
 
 @pytest.mark.parametrize(

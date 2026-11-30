@@ -539,6 +539,8 @@ function renderDriveHealth(data) {
     if (d.collector_only) sub.push('Collector report; not associated with current inventory');
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
+    // From the drive's own counter, as of the collector's last read.
+    if (Number.isFinite(d.power_on_hours)) sub.push(`${Math.round(d.power_on_hours)} h powered on (${(d.power_on_hours / 8766).toFixed(1)} years)`);
     const tests = d.self_tests;
     if (tests?.overdue && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-bad', 'test overdue');
     else if (tests?.in_progress && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-muted', 'test running');

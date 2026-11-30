@@ -73,7 +73,7 @@ it survives re-installs. Keys:
 |---|---|
 | `sel_fault_patterns` | case-insensitive substrings of BMC event descriptions that count as a hardware fault (`SEL: N hardware events in 7d`). Routine chatter is excluded by not being listed |
 | `grown_defect_baseline` | `{serial: count}` for SAS drives; alarm when a drive exceeds its own number. An unlisted serial is watched from 0, so a replacement drive alarms as soon as it has defects: add it then |
-| `smart_selftests` | Successful long-test age policy: `{"max_days": 7, "drives": {"DRIVE_SERIAL": 14}}`. Serial overrides are optional; ages must be positive days. Horatio only reads test logs and never starts tests. Ages are powered-hour lower bounds, not calendar completion dates; missing/wrapped evidence stays unknown. See [storage configuration](../docs/configuration.md#filesystems-pools-and-self-test-evidence) |
+| `smart_selftests` | Successful long-test age policy: `{"max_days": 7, "drives": {"DRIVE_SERIAL": 14}}`. Serial overrides are optional; ages must be positive days. Horatio only reads test logs and never starts tests. Ages are powered-hour lower bounds, not calendar completion dates; missing evidence stays unknown. See [storage configuration](../docs/configuration.md#filesystems-pools-and-self-test-evidence) |
 | `smart_baseline` | `{serial: {attribute: count}}` for the ATA attributes that alarm (`reallocated`, `pending`, `offline_uncorrectable`, `reported_uncorrect`, `command_timeout`): accept what a drive already has, e.g. `{"WFG16T45": {"reallocated": 8}}`. The alarm returns, as `sdX: reallocated=9 (baseline 8)`, when the count grows past the number. Record why and when in your own notes; a growing count means the drive is failing |
 | `journal_ignore` | list of regexes; an error-level journal line matching one (anywhere in the line, unit name included) is not counted. For noise particular to this box, e.g. `"NVRM: loading NVIDIA UNIX"`, which that driver logs at error level on every boot. An invalid pattern is skipped with an `info` note |
 | `smart_timeout_s` | seconds each drive's `smartctl` may take in the 15-min run (default 60). Drives are read one at a time; each timeout is also bounded by the remaining capture budget (see below) |
@@ -178,7 +178,9 @@ and last-observed successful SMART long tests. The `smart_long_tests` map in
 `state.json` uses serial, model and protocol together; missing or duplicate serials
 cannot inherit retained evidence. Sleeping or unreadable drives leave the map
 unchanged. Later readable power-on hours can establish age after a successful test
-has rolled out of the drive's log. Counter resets/wraps keep age unknown. The test's
+has rolled out of the drive's log. Counter resets keep age unknown. Past 65,535
+power-on hours an ATA log's 16-bit hours wrap (Horatio adds 65,536) and a SCSI
+log's stop at 65535 (age unknown, with a note). The test's
 `observed_at` is when Horatio first saw that result, never a completion date.
 `smart_ambiguous_serials` remembers serials reported by multiple devices, even if
 neither had a successful test yet. A later sleeping, unreadable or removed disk

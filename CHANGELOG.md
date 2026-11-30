@@ -8,6 +8,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - Alarms card: a plugin whose script keeps failing is shown as "N plugins
   failing" with a warning row naming it, instead of "all clear".
   `/api/alarms` `sources.plugin_cards.failing` lists those entries.
+- Physical Drives shows each drive's power-on hours (and years) from its SMART
+  counter; `/api/storage-health` physical rows carry `power_on_hours`.
+- Long-test age past 65,535 power-on hours: ATA self-test logs wrap their 16-bit
+  hours, which is now accounted for, so the overdue check keeps working on old
+  drives. SCSI logs stop at 65535; such a test's age is unknown and the drive
+  says so instead of silently dropping the check.
 - Power bar: a PSU rating equal to `power_max_watts` now shows its dashed line
   at the right edge instead of hiding it. When no reading can be drawn as a part
   (for example only PSU input readings), the card says there is no per-part

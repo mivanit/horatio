@@ -480,7 +480,11 @@ powered age does not prove a recent calendar date. `completed_at` remains null;
 no dates are invented. Successful results are retained in the collector snapshot
 by unambiguous serial/model/protocol identity, even across standby or log rollover.
 A later readable power-on counter can establish age from that retained result.
-Without observed success, or with ambiguous, reset or wrapped clocks, age stays unknown.
+Without observed success, or with ambiguous or reset clocks, age stays unknown.
+ATA and SCSI self-test logs store a test's power-on hours in 16 bits. Past 65,535
+hours (about 7.5 years) an ATA log keeps counting from 0 again and Horatio adds the
+missing 65,536; a SCSI log stores 65535 for every later test. A logged 65535 is
+therefore treated as unknown, with a note on the drive.
 SCSI's absent entries do not establish that no tests ever ran. NVMe failures are
 parsed even when smartctl does not set the ATA self-test error exit bit.
 

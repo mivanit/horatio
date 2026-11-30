@@ -443,6 +443,7 @@ def physical_rows(
             if fresh and not d.get("collector_only")
             else None,
             "drive_trip_c": report.get("drive_trip_c"),
+            "power_on_hours": report.get("power_on_hours"),
             "standby": report.get("standby", False),
             "error": report.get("error"),
             "holds": report.get("holds", []),

@@ -527,6 +527,7 @@ def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
                 "passed": False,
                 "temperature_c": 48,
                 "drive_trip_c": 70,
+                "power_on_hours": 56431,
             }
         ],
     }
@@ -535,6 +536,7 @@ def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
     )
     assert {d["device"] for d in rows} == set(inv.devices)
     assert rows[0]["passed"] is False
+    assert rows[0]["power_on_hours"] == 56431
     readings = measurements.drives(rows, "current")
     assert len(readings) == 1
     assert (readings[0]["value"], readings[0]["warning"], readings[0]["critical"]) == (

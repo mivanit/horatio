@@ -627,7 +627,17 @@ def self_tests(s, rc, name, did, identity=None):
     if identity and success:
         retained_tests[identity] = {"success": success, "power_on_hours": poh if number(poh) else retained.get("power_on_hours"), "clock_reset": reset}
     then = success.get("lifetime_hours") if success and not reset else None
-    age = poh - then if number(poh) and number(then) and 0 <= then <= poh and (isinstance(nvme, dict) or poh < 65536) else None
+    # ATA and SCSI self-test logs store the test's power-on hours in 16 bits;
+    # NVMe's are full width. Past 65,535 hours ATA keeps the low 16 bits (wraps)
+    # and SCSI stores 65535 (saturates), so a logged 65535 says nothing.
+    age = None
+    if number(poh) and number(then):
+        if isinstance(nvme, dict) or poh < 65536:
+            age = poh - then if 0 <= then <= poh else None
+        elif then == 65535:
+            info.append(f"{name}: self-test log hours stop at 65535; long-test age unknown")
+        elif 0 <= then < 65535:
+            age = (poh - then) % 65536 if isinstance(ata, dict) else poh - then
     max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 7))
     overdue = False if max_days is None else age > max_days * 24 if age is not None else None
     if overdue:

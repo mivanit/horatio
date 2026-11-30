@@ -258,8 +258,9 @@
       edac: { uptime_seconds: Math.round(t - BOOT), ce_total: 0, ue_total: 0 },
       backup: { timer: 'restic-backup.timer', age_hours: (t - lastBackupEnd(t)) / 3600 },
     };
+    const poweredOn = { sdd: 9120, nvme0n1: 14650, sda: 41200, sdb: 41190, sdc: 56430 };
     health.physical_drives = health.drives.map(d => ({ ...d, id: 'demo:' + d.device, name: d.device,
-      identity_scope: 'hardware', health_status: 'ok',
+      identity_scope: 'hardware', health_status: 'ok', power_on_hours: poweredOn[d.device] + Math.floor((t - BOOT) / 3600),
       self_tests: { status: 'ok', last_long: { result: 'passed' }, last_successful_long: { result: 'passed' },
         age_powered_hours: 72, age_basis: 'power_on_hours_lower_bound', completed_at: null, max_days: 7, overdue: false },
     }));

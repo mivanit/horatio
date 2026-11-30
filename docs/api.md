@@ -533,7 +533,8 @@ must not be plotted as current capacity or snapshot evidence.
 missing. I/O include/exclude rules do not hide physical health. Reports that cannot
 be associated with current inventory remain separate `collector_only: true` rows;
 they do not inherit current device rates or supply current temperature descriptors.
-The raw collector `drives` remain available. `zfs` includes the existing evaluated
+Each row's `power_on_hours` is the drive's own counter as of the collector's last
+read (null without a report). The raw collector `drives` remain available. `zfs` includes the existing evaluated
 `alarms` and `expected` pool evidence as well as pool/dataset/snapshot information.
 `observed_at`
 is the capture time; health, capacity, datasets and snapshots have independent
