@@ -44,8 +44,8 @@ Its popup fill remains readable without blur. Daybreak uses backdrop blur where
 supported and an opaque fallback otherwise. Both keep charts and tables opaque
 and respect `prefers-reduced-transparency`.
 
-Classic puts each title bar above its toolbar, inside the beveled frame. Other
-themes retain the shared toolbar-first layout.
+Classic places controls and refresh timers in a blue gradient bar, followed by
+a pale-blue title/readings strip, both contained inside the beveled frame.
 
 ## Variables
 

@@ -64,8 +64,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - Seven new themes: Parchment, Amber, Slate, Daybreak, Pixel Desk, Tabtop and
   Ripple. Ripple uses a lightweight CSS glass approximation; charts and tables
   stay opaque. The new themes use installed fonts and no external assets.
-- Classic title bars now sit above the controls inside their beveled frames;
-  all card controls share its raised/pressed treatment.
+- Classic has a blue gradient control bar and a pale-blue title/readings strip
+  inside each beveled frame; all card controls share its raised/pressed treatment.
 - Improved small-text and numeric-scale contrast, visible keyboard focus,
   larger High Contrast labels, and theme-aware ping uptime colors.
 - System reduced-motion preferences and Print also stop interpolated readings
