@@ -195,7 +195,7 @@
       <div class="drag-handle"></div>
       <div class="card-header">
         <h2>CPU Cores</h2>
-        <button id="cpu-cores-sort" class="mode-toggle-btn" aria-pressed="false" title="Toggle sorting by utilization">Core order</button>
+        <button id="cpu-cores-sort" class="mode-toggle-btn" aria-pressed="true" title="Toggle sorting by utilization">Highest usage</button>
         <span class="value" id="cpu-cores-value">-- cores</span>
       </div>
       <div class="chart-container"><canvas id="cpu-cores-chart"></canvas></div>
@@ -289,7 +289,7 @@
         </div>
       </div>
       <div id="power-bar"></div>
-      <div id="power-readings" class="card-note"></div>
+      <div id="power-readings"></div>
     </div>
 
     <!-- SECONDARY -->
@@ -312,7 +312,7 @@
         <span class="value"><span class="color-read">↑</span><span id="disk-read-value">--</span> <span class="color-write">↓</span><span id="disk-write-value">--</span> MB/s</span>
       </div>
       <div class="chart-container"><canvas id="disk-chart"></canvas></div>
-      <div id="disk-accounting-note" class="hw-note card-note">Whole-device activity; mirror writes count each member.</div>
+      <div id="disk-accounting-note" class="hw-note">Whole-device activity; mirror writes count each member.</div>
       <div class="legend">
         <span class="legend-item"><span class="legend-dot bg-read"></span><span class="color-read">↑</span> Read</span>
         <span class="legend-item"><span class="legend-dot bg-write"></span><span class="color-write">↓</span> Write</span>

@@ -1,7 +1,26 @@
 // Shared dashboard constants and the cards that show one snapshot: load, CPU,
 // GPU, system, IP, mail, Drive Health, ZFS and Drives. Hardware hints too.
 
+// Every card in index.html has help here (or an .info-icon title): the ⓘ button
+// shows it. tests/frontend/test_card_help.py checks that none is missing.
 const CARD_HELP = {
+  'system-info': 'Host name, operating system, kernel and uptime of this machine, as Glances reports them.',
+  'cpu-info': 'CPU model, physical and logical core counts and cache size. Read once when the page loads.',
+  cpu: 'Total CPU use across all cores at each poll. Orange above thresholds.cpu_percent in config.json.',
+  'cpu-cores-spread': 'How evenly the work is spread across cores: the line is the median core, the band runs from the least to the most busy core at each poll. A wide band with a low median means a few cores do most of the work.',
+  load: 'Load average over 1, 5 and 15 minutes: the number of processes running or waiting for a CPU. Above the number of cores means work is queuing.',
+  mem: 'Memory in use, as Glances reports it, against the total. Orange above thresholds.memory_percent in config.json.',
+  swap: 'Swap in use. Orange above thresholds.swap_percent in config.json. Swap that keeps growing means memory is short.',
+  ping: 'Round-trip time to each ping_targets address in config.json, with packet loss. Orange above thresholds.ping_ms. A gap is a lost reply, not zero.',
+  'gpu-info': 'Each NVIDIA GPU from nvidia-smi: model, driver and CUDA versions, temperature, fan, memory and power against its limit.',
+  gpu: 'Utilization of each GPU at each poll. Orange above thresholds.gpu_util_percent in config.json.',
+  'gpu-mem': 'GPU memory in use on each GPU. Orange above thresholds.gpu_memory_percent in config.json.',
+  temps: 'Temperatures from Linux hwmon, the GPUs and, with the root collector, the BMC and drives. Each sensor is judged against its own limit (temp_thresholds in config.json, else the chip\u2019s). sensor_labels renames sensors and sensor_hide leaves them out.',
+  fans: 'Fan speeds from Linux hwmon, the GPUs and, with the root collector, the BMC. The fans rules in config.json (min_rpm, on_low, hide_if_zero) decide when a slow or stopped fan is an alarm.',
+  zfs: 'Each ZFS pool: health, capacity, scrub age and snapshot freshness. Capacity limits come from zfs_storage in config.json; a pool named in zfs_pools that is missing is an alarm.',
+  'ip-info': 'This machine\u2019s LAN and Tailscale addresses, and its public address as api.ipify.org sees it.',
+  hardware: 'Everything /api/alarms lists: the root collector\u2019s hardware findings, the server\u2019s own fan and host checks, down service checks (unless the target has "alarm": false) and plugin cards at warning or critical. Red is critical; orange is a warning, or a source that could not be checked, which is never read as clear. H opens the alarm event log.',
+  services: 'Each http_targets URL in config.json: up or down at the last check, its response time, and uptime over 1 hour, 24 hours and 7 days. A down target is also an alarm unless it has "alarm": false. H opens the outage grid.',
   mail: 'Newest local system-mail subjects. Read full messages with mail(1) on the server. Mail is separate from hardware alarms.',
   disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
   'disk-drives': 'Read and write rates for each selected physical device. Solid lines show reads; dashed lines show writes. Device identities are independent of mount points.',
@@ -69,7 +88,7 @@ function setupCardControls(card, closeAction) {
   info.setAttribute('aria-controls', panel.id);
   const existingInfo = header.querySelector('.info-icon');
   const explanation = document.createElement('p');
-  explanation.textContent = existingInfo?.title || CARD_HELP[card.dataset.cardId]
+  explanation.textContent = existingInfo?.title || card.dataset.help || CARD_HELP[card.dataset.cardId]
     || (card.dataset.historyMetric ? 'Missing readings remain gaps. Use the legend to select traces.' : '');
   existingInfo?.remove();
   if (explanation.textContent) panel.appendChild(explanation);
@@ -98,9 +117,13 @@ function setupCardControls(card, closeAction) {
       refresh.className = 'refresh-btn'; refresh.textContent = '↻'; refresh.dataset.refresh = card.dataset.cardId === 'zfs' ? 'storageHealth' : 'live';
     }
     cache.appendChild(refresh);
+  } else if (card.classList.contains('plugin-card')) {
+    // No refresh: the page cannot make a script run sooner, so a click would
+    // only show the same values. The age still follows the page's fetches.
+    toolbar.dataset.cacheKey = 'pluginCards';
   } else if (!cache.querySelector('button')) {
     const refresh = document.createElement('button');
-    refresh.className = 'refresh-btn'; refresh.textContent = '↻'; refresh.dataset.refresh = card.classList.contains('plugin-card') ? 'pluginCards' : 'live';
+    refresh.className = 'refresh-btn'; refresh.textContent = '↻'; refresh.dataset.refresh = 'live';
     cache.appendChild(refresh);
   }
   const sourceAge = cache.querySelector('.cache-time');
@@ -111,9 +134,11 @@ function setupCardControls(card, closeAction) {
     cache.prepend(refreshAge);
   }
   const refresh = cache.querySelector('button');
-  refresh.innerHTML = cardIcon('refresh');
-  refresh.setAttribute('aria-label', `Refresh ${name}`);
-  refresh.title = `Refresh ${name}`;
+  if (refresh) {
+    refresh.innerHTML = cardIcon('refresh');
+    refresh.setAttribute('aria-label', `Refresh ${name}`);
+    refresh.title = `Refresh ${name}`;
+  }
   right.appendChild(cache);
   card.insertBefore(toolbar, header);
   header.after(panel);
@@ -121,7 +146,8 @@ function setupCardControls(card, closeAction) {
 }
 
 let cpuCoreRows = [];
-let cpuCoresSorted = lsGet('cpuCoresSorted') === 'true';
+// Highest usage first by default; this browser can choose core order instead.
+let cpuCoresSorted = lsGet('cpuCoresSorted') !== 'false';
 function renderCpuCores(rows = cpuCoreRows) {
   cpuCoreRows = rows;
   const ordered = rows.map((core, index) => ({ index, value: Number.isFinite(core.total) ? core.total : null }));

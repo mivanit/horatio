@@ -5,6 +5,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Every card's ⓘ now has an explanation; plugin cards say which script makes them,
+  how often it runs and where the failure report is. Plugin cards have no refresh
+  button (the page cannot make a script run sooner), and their buttons are named
+  after the card. CPU Cores sorts by highest usage by default; the toggle still
+  switches to core order. The power meter list and the disk accounting note are
+  shown on their cards again instead of only inside ⓘ.
 - Card controls use aligned SVG icons and a saved full-width toggle; Alarms is
   full width by default and cards share their grid row's height. Drive status
   badges expand test details, with associated filesystem/pool capacity bars below.

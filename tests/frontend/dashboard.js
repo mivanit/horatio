@@ -3163,7 +3163,9 @@ function testCpuCoreOrder() {
   evaluate(context, between(app, 'let cpuCoreRows', '// Load threshold constant'));
   const rows = Array.from({ length: 40 }, (_, i) => ({ total: i === 39 ? null : i % 3 }));
   context.renderCpuCores(rows);
-  assert.deepEqual(plain(chart.data.labels), rows.map((_, i) => String(i)), 'core order stays the default even above 32 cores');
+  assert.deepEqual(plain(chart.data.labels.slice(0, 3)), ['2', '5', '8'], 'highest usage is the default; ties keep core order');
+  evaluate(context, 'cpuCoresSorted = false; renderCpuCores();');
+  assert.deepEqual(plain(chart.data.labels), rows.map((_, i) => String(i)), 'core order when chosen, even above 32 cores');
   evaluate(context, 'cpuCoresSorted = true; renderCpuCores();');
   assert.deepEqual(plain(chart.data.labels.slice(0, 3)), ['2', '5', '8'], 'sort preserves actual core numbers and breaks ties by core number');
   assert.equal(chart.data.datasets[0].data.at(-1), null, 'missing utilization is not invented as zero');

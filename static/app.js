@@ -531,7 +531,6 @@ async function refreshDataOnce(cacheKey) {
   // Keep prior data while fetching; fast sensor cards consume this cache.
   switch (cacheKey) {
     case 'live': await fetchData(); break;
-    case 'pluginCards': applyPluginCards(await safeFetch('/api/plugin-cards', null)); break;
     case 'gpuInfo': applyGpuInfo(await safeFetch('/api/gpu-info', [])); break;
     case 'cpuInfo': applyCpuInfo(await safeFetch('/api/cpu-info', {})); break;
     case 'systemInfo': {
@@ -590,7 +589,7 @@ renderCpuCores();
 const cacheDisplayInterval = setInterval(() => {
   document.querySelectorAll('.card-toolbar').forEach(toolbar => {
     const card = toolbar.parentElement;
-    const key = toolbar.querySelector('.refresh-btn')?.dataset.refresh;
+    const key = toolbar.querySelector('.refresh-btn')?.dataset.refresh || toolbar.dataset.cacheKey;
     const at = card.dataset.refreshedAt || (key === 'live'
       ? cardStatus[card.dataset.cardId]?.lastSuccess : dataCache[key]?.lastUpdate);
     const time = toolbar.querySelector('.cache-time');

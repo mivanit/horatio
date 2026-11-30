@@ -52,7 +52,7 @@ class El {
 function makeContext({ savedOrder = null } = {}) {
   const grid = new El();
   for (const id of ['cpu', 'processes']) { const card = new El(); card.dataset.cardId = id; grid.appendChild(card); }
-  const calls = { noData: {}, critical: {}, warning: {}, registered: [], unregistered: [], removedHistory: [], charts: 0, destroyed: 0, visibility: 0 };
+  const calls = { noData: {}, critical: {}, warning: {}, registered: [], titles: [], unregistered: [], removedHistory: [], charts: 0, destroyed: 0, visibility: 0 };
   class Chart {
     constructor(canvas, cfg) { calls.charts++; this.data = cfg.data; this.options = cfg.options; this.updates = 0; }
     update() { this.updates++; }
@@ -71,7 +71,7 @@ function makeContext({ savedOrder = null } = {}) {
     updateCardWarning: (id, value) => { calls.warning[id] = value > 0; },
     applyCardWidth() {},
     applyCardVisibility: () => { calls.visibility++; },
-    registerCard: el => calls.registered.push(el.dataset.cardId),
+    registerCard: el => { calls.registered.push(el.dataset.cardId); calls.titles.push(el.querySelector('h2')?.textContent); },
     unregisterCard: id => calls.unregistered.push(id),
     historyCards: new Map(),
     removeHistoryCard: id => { calls.removedHistory.push(id); context.historyCards.delete(id); },
@@ -122,6 +122,9 @@ function testPlaceholderThenCardsThenRemoval() {
   assert.deepEqual(c.calls.unregistered, ['plugin-nas']);
   assert(!('plugin-nas' in c.cardStatus) && 'plugin-nas.q' in c.cardStatus);
   assert.equal(c.HISTORY_METRICS['plugin-nas.q'].sideField, 'plugin_cards');
+  assert.deepEqual([...c.calls.titles], ['NAS', 'NAS', 'Other'], 'the toolbar is built after the title is set');
+  const help = view(c, 'nas.q').el.dataset.help;
+  assert(help.includes('plugins/nas.sh every 30 s') && help.includes('history (H)') && help.includes('entries.nas'), help);
   assert(view(c, 'nas.q').el.querySelector('.history-btn'));
 
   c.historyCards.set('plugin-nas.r', {});
