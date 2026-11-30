@@ -58,9 +58,12 @@ their status colors, even when the decorative palette uses several accents.
 ## Checking themes
 
 The normal test suite checks variables, small-text/value-scale contrast, theme
-discovery, and JavaScript behavior. The optional real-browser check uses Node
+discovery, and JavaScript behavior. The real-browser check uses Node
 18+ and an installed Chromium-family browser, with no browser automation package.
 It runs the synthetic demo on a temporary loopback port, never the live backend.
+The Checks workflow enables it in the Python 3.13 job using the runner's Chrome
+and the checksum-verified Chart.js asset from the existing demo builder. Other
+Python versions do not repeat this browser-only work. Locally it remains opt-in:
 
 ```sh
 HORATIO_BROWSER=/path/to/chromium uv run --locked pytest tests/frontend/test_browser_themes.py -q -s

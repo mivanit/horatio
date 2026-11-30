@@ -282,6 +282,34 @@ function testStorageCards() {
   context.dataCache.storageHealth.data = null;
   context.applyStorageHealth({ ok: false, errorType: 'network' });
   assert(context.elements.get('drive-health-content').innerHTML.includes('Error loading drive health'), 'without prior readings, keep the error instead of inventing capacity');
+
+  // Exercise the real status helpers together: an old no-data class must not
+  // suppress the warning on the first successful recovery render.
+  const statusCards = new Map();
+  context.cardStatus = {};
+  for (const id of ['drive-usage', 'drive-health']) {
+    const classes = new Set(['no-data']);
+    statusCards.set(id, { classes, classList: {
+      contains: name => classes.has(name), add: name => classes.add(name), remove: name => classes.delete(name),
+    }, querySelector: () => ({ remove() {} }) });
+    context.cardStatus[id] = { ok: false, loaded: true, lastSuccess: 123 };
+  }
+  const previousQuery = context.document.querySelector;
+  context.document.querySelector = selector => statusCards.get(selector.match(/data-card-id="([^"]+)"/)?.[1]) || previousQuery(selector);
+  evaluate(context, between(config, 'function updateCardNoData', '// Load dashboard config') +
+    between(config, 'function updateCardWarning', '// Animate numeric values'));
+  context.thresholds.disk_percent = 80;
+  const full = [{ mnt_point: '/', percent: 95 }];
+  context.renderDrives(full, false);
+  assert.equal(context.cardStatus['drive-usage'].lastSuccess, 123);
+  assert.deepEqual([...statusCards.get('drive-usage').classes], ['no-data']);
+  context.renderDrives(full, true);
+  assert.deepEqual([...statusCards.get('drive-usage').classes], ['warning']);
+  context.renderDriveHealth({ ...healthy, status: 'stale' }, false);
+  assert.equal(context.cardStatus['drive-health'].lastSuccess, 123);
+  assert.deepEqual([...statusCards.get('drive-health').classes], ['no-data']);
+  context.renderDriveHealth({ ...healthy, status: 'stale' }, true);
+  assert.deepEqual([...statusCards.get('drive-health').classes], ['warning']);
 }
 
 function testDiskAccountingHistory() {

@@ -11,7 +11,7 @@ assert(root && executable && artifacts, 'usage: browser_themes.js SITE CHROMIUM 
 fs.mkdirSync(artifacts, { recursive: true });
 const themes = ['default', ...JSON.parse(fs.readFileSync(path.join(root, 'themes/index.json')))];
 const results = [], errors = [], pending = new Map();
-let browser, capture, activeTheme = 'startup', browserLog = '', messageId = 0;
+let browser, capture, activeTheme = 'startup', browserLog = '', messageId = 0, pageLoads = 0;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost');
@@ -57,7 +57,8 @@ async function main() {
           if (message.error) request.reject(message.error);
           else request.resolve(message.result);
         }
-      } else if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails);
+      } else if (message.method === 'Page.loadEventFired') pageLoads++;
+      else if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails);
       else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') errors.push(message.params.args);
     }
   });
@@ -79,7 +80,7 @@ async function main() {
   };
   const waitFor = async (expression, description) => {
     for (let i = 0; i < 80; i++) {
-      if (await evaluate(expression)) return;
+      if (await (typeof expression === 'function' ? expression() : evaluate(expression))) return;
       await delay(100);
     }
     throw new Error(`${activeTheme}: timed out waiting for ${description}`);
@@ -108,6 +109,7 @@ async function main() {
   await command('Runtime.enable');
   await command('Page.enable');
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
+  await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
 
   for (const theme of themes) {
@@ -115,7 +117,11 @@ async function main() {
     await viewport(1480, 1100);
     // Each theme starts with the same layout and no restored history cards.
     await evaluate(`localStorage.clear(); ${theme === 'default' ? '' : `localStorage.setItem('horatioTheme', ${JSON.stringify(theme)})`}`);
+    // Page.reload acknowledges the request before replacing the old document.
+    // Its already-populated charts must not satisfy the next readiness check.
+    const previousLoads = pageLoads;
     await command('Page.reload');
+    await waitFor(() => pageLoads > previousLoads, 'new document load');
     await waitFor("typeof charts === 'object' && charts.cpu?.data.datasets[0].data.some(Number.isFinite) && document.querySelectorAll('.plugin-card').length > 0", 'live and plugin data');
     await settle();
     assert.equal(await evaluate("document.getElementById('theme-select').textContent"), theme);

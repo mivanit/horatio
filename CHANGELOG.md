@@ -137,7 +137,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   alarm is raised (after about 90 seconds when only Glances is unreachable),
   instead of an error stopping the alarm tracker. Local filesystem collection has
   a 10-second deadline shared by live reads, recording and alarm checks. A stalled
-  call raises the critical alarm immediately and notifies even at startup; it
+  call encountered by the tracker raises the critical alarm without grace and
+  notifies even at startup; three consecutive healthy tracker checks clear it. It
   cannot create an unbounded number of workers or indefinitely hold alarm updates.
   Excluded filesystems are skipped before inode collection.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is
@@ -166,6 +167,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   current is marked "(unverified)"; a current association with an old reading is marked
   "(stale)". History keeps stale capacity as dashed segments with a hover note;
   missing readings stay gaps.
+- Storage cards restore their warning styling on the first successful refresh
+  after a fetch failure, while retaining the original outage age during failures.
 - A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by
   udev's model_serial, so its history no longer starts a new series after each
   reboot. Disks in USB enclosures that pass their own identity through count

@@ -55,6 +55,14 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      # Browser behavior is independent of the Python matrix; exercise it once.
+      - name: Prepare rendered browser checks
+        if: matrix.target == 'test-python' && matrix.python == '3.13'
+        run: |
+          command -v google-chrome
+          docs/build-demo.sh "$RUNNER_TEMP/horatio-browser-assets"
+          echo "HORATIO_BROWSER=google-chrome" >> "$GITHUB_ENV"
+          echo "HORATIO_CHARTJS=$RUNNER_TEMP/horatio-browser-assets/static/chart.umd.min.js" >> "$GITHUB_ENV"
       - run: make ${{ matrix.target }}
 
   native-lua:

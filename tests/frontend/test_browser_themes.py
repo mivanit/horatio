@@ -1,4 +1,4 @@
-"""Optional real-browser checks; see themes/README.md for prerequisites."""
+"""Real-browser checks: enabled in CI, opt-in locally; see themes/README.md."""
 
 from __future__ import annotations
 

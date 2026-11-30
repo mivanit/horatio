@@ -182,11 +182,14 @@ If the checks themselves fail, a critical alarm `filesystem/checks` ("Filesystem
 capacity checks failing") is raised: at once for data nothing expected, such as a
 disk or mount in an odd state, and after three failed passes (about 90 seconds)
 when Glances cannot be reached. Earlier filesystem alarms are held, not cleared,
-and the next successful check clears it.
+and three consecutive successful tracker checks clear the check-failure alarm.
 
-Local filesystem collection has a 10-second deadline. Exceeding it raises the
-critical check-failure alarm immediately, including a notification when configured,
-even on startup. Live reads and recording use the same bounded worker. A stuck
+Local filesystem collection has a 10-second deadline. When the alarm tracker
+encounters a timeout, it raises the critical check-failure alarm without a grace
+period, including a notification when configured, even on startup. Live reads
+and recording use the same bounded worker; their timeouts do not independently
+raise alarms. A persistent stall is detected on the next tracker pass, while one
+that recovers between checks may not produce an alarm. A stuck
 filesystem therefore does not exhaust the shared worker threads or indefinitely
 block other alarm updates. No new filesystem worker starts until the old one
 returns; missing observations stay unavailable. Excluded filesystems are filtered
@@ -574,7 +577,8 @@ ZFS dataset I/O uses `/proc/spl/kstat/zfs/*/objset-*` byte counters, when expose
 It measures the dataset operations counted by OpenZFS, not physical pool traffic;
 caching, compression, redundancy and maintenance traffic can make the two differ.
 The first sample, counter reset, absent kstat or stale observation leaves a gap.
-Other filesystem types have no independent rate provider here and say unsupported.
+Other filesystem types have no independent rate provider here: the API marks their
+I/O unsupported, and the card omits unknown rates.
 Filesystem rates follow the filesystem polling interval, not the fast disk poll.
 
 Pool capacity defaults to a warning at **80%** and critical at **90%**:

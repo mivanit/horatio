@@ -195,7 +195,7 @@ are different things: one is a bulky sample on a schedule, the other a rare, sma
 | `history.jsonl` | sample of the machine: CPU, memory, temperatures, fans, power, drives, GPUs, ping, processes | every `history.record_interval` |
 | `services.jsonl` | round of `http_targets` checks | every `services.check_interval` |
 | `events.jsonl` | alarm observations, clearing, closure/review (with optional notes), new evidence, boots and gaps | when it happens; nothing while an alarm just stays |
-| `alarms-state.json` | (not a log) what the alarm history currently holds, so a restart continues it | in place, about once a minute |
+| `alarms-state.json` | (not a log) what the alarm history currently holds, so a restart continues it | atomically replaced on alarm updates and every completed plugin observation; otherwise about once a minute |
 | `alarm-actions/` | local agent action requests and result receipts; see [file interface](alarm-actions.md) | requests submitted by agents; results written by the server |
 | `server.log`, `glances.log` | the server's own messages | rotated at 5 MiB |
 

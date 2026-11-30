@@ -612,9 +612,9 @@ function renderDriveHealth(data, fetchOk = true) {
     hwSection('Arrays', arrays) ||
     '<div class="info-item mail-muted">no drives in the snapshot</div>');
   // Bad drive or degraded array: red. Stale snapshot: orange.
+  updateCardNoData('drive-health', fetchOk);
   updateCardCritical('drive-health', bad > 0);
   updateCardWarning('drive-health', stale ? 1 : 0, 0);
-  updateCardNoData('drive-health', fetchOk);
   renderDriveRates(data);
 }
 
@@ -764,8 +764,8 @@ function renderDrives(data, fetchOk = true) {
     }).join('');
     // Running out of inodes fails writes just like running out of space.
     const maxDrivePercent = Math.max(...data.map(d => Math.max(d.percent || 0, d.inodes_percent || 0)));
-    updateCardWarning('drive-usage', maxDrivePercent, thresholds.disk_percent);
     updateCardNoData('drive-usage', fetchOk);
+    updateCardWarning('drive-usage', maxDrivePercent, thresholds.disk_percent);
   } else {
     updateCardNoData('drive-usage', true);   // hidden, not failed: must not count as "Partial"
     driveUsageCard.style.display = 'none';
