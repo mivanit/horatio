@@ -57,7 +57,7 @@
   --scale-low: #00ff00;
   --scale-mid: #ffff00;
   --scale-high: #ff3030;
-  --scale-idle: #008000;
+  --scale-idle: #00a000;
   --scale-info-low: #a0a0a0;
   --scale-info-high: #00ffff;
   --scale-mem-0: #60a060;
@@ -89,3 +89,11 @@ body { font-size: 110%; }
 
 /* Keyboard focus you can see across the room. */
 :focus-visible { outline: 3px solid #ffff00; outline-offset: 2px; }
+
+/* Include the shared toolbar and labels whose fixed px sizes bypass body sizing. */
+.card-toolbar button { border: 2px solid var(--border-strong); }
+.data-table :is(th, td), .hw-row, .status-text, .cache-time,
+.poll-label, .history-controls-label, .history-settings-row,
+.history-range-input, .history-settings-input, .dropdown-picker-input,
+.snapshot-time, .mail-muted, .alarm-legend, .alarm-axis { font-size: 14px; }
+:root :focus-visible { outline: 3px solid #ffff00; outline-offset: 2px; }

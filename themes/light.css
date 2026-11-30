@@ -17,18 +17,18 @@
   --text-primary: #111827;
   --text-secondary: #374151;
   --text-muted: #6b7280;
-  --text-dim: #8b919a;
-  --text-faint: #a3a9b1;
+  --text-dim: #626b78;
+  --text-faint: #626b78;
   --text-title: #111827;
   --text-bad: #dc2626;
   --text-input: #1f2937;
 
-  --color-success: #059669;
+  --color-success: #047857;
   --color-error: #dc2626;
-  --color-error-light: #ef4444;
-  --color-warning: #d97706;
-  --color-partial: #ca8a04;
-  --color-proc-running: #16a34a;
+  --color-error-light: #b91c1c;
+  --color-warning: #92400e;
+  --color-partial: #856000;
+  --color-proc-running: #15803d;
 
   /* Chart lines a shade darker than the dark theme's, for contrast on white. */
   --color-download: #0891b2;
@@ -40,29 +40,29 @@
   --color-cpu-freq: #0284c7;
   --color-gpu-mem: #db2777;
   --color-swap: #9333ea;
-  --color-ping-0: #d97706;
+  --color-ping-0: #92400e;
   --color-ping-1: #7c3aed;
   --color-ping-2: #0891b2;
-  --color-temp-mid: #ca8a04;
-  --color-load-5m: #ca8a04;
+  --color-temp-mid: #856000;
+  --color-load-5m: #856000;
   --color-load-15m: #a16207;
   --color-accent: #2563eb;
 
   --shadow-color: rgba(15, 23, 42, 0.15);
 
   /* Value scales (CPU core bars, process table). Darker than the default so the numbers read on white. */
-  --scale-low: #16a34a;
-  --scale-mid: #d97706;
+  --scale-low: #15803d;
+  --scale-mid: #92400e;
   --scale-high: #dc2626;
-  --scale-idle: #a3c9ae;
-  --scale-info-low: #94a3b8;
+  --scale-idle: #526b5a;
+  --scale-info-low: #607086;
   --scale-info-high: #2563eb;
-  --scale-mem-0: #9db8a6;
-  --scale-mem-1: #6f9f6f;
-  --scale-mem-2: #4d8a2a;
-  --scale-mem-3: #a68a00;
-  --scale-mem-4: #c27c0e;
-  --scale-mem-5: #d9620f;
-  --scale-mem-6: #dc3a2a;
+  --scale-mem-0: #526b5a;
+  --scale-mem-1: #477047;
+  --scale-mem-2: #426e24;
+  --scale-mem-3: #796400;
+  --scale-mem-4: #8c590a;
+  --scale-mem-5: #a1470b;
+  --scale-mem-6: #c52f23;
   --scale-mem-7: #c81e1e;
 }

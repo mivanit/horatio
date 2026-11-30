@@ -19,33 +19,33 @@
   --text-primary: #000000;
   --text-secondary: #000000;
   --text-muted: #404040;
-  --text-dim: #505050;
-  --text-faint: #707070;
-  --text-title: #ffffff;
-  --text-bad: #c00000;
+  --text-dim: #484848;
+  --text-faint: #484848;
+  --text-title: #000000;
+  --text-bad: #980000;
   --text-input: #000000;
 
-  --color-success: #008000;
-  --color-error: #c00000;
-  --color-error-light: #ff0000;
-  --color-warning: #b06000;
-  --color-partial: #808000;
-  --color-proc-running: #008000;
+  --color-success: #005b00;
+  --color-error: #980000;
+  --color-error-light: #980000;
+  --color-warning: #754000;
+  --color-partial: #514d00;
+  --color-proc-running: #005b00;
 
   --color-download: #000080;
   --color-upload: #800000;
-  --color-read: #008000;
-  --color-write: #c00000;
+  --color-read: #005b00;
+  --color-write: #980000;
   --color-gpu: #800080;
   --color-cpu-cores: #008080;
   --color-cpu-freq: #0000c0;
   --color-gpu-mem: #c00080;
   --color-swap: #604080;
-  --color-ping-0: #b06000;
+  --color-ping-0: #754000;
   --color-ping-1: #800080;
   --color-ping-2: #000080;
-  --color-temp-mid: #808000;
-  --color-load-5m: #808000;
+  --color-temp-mid: #514d00;
+  --color-load-5m: #514d00;
   --color-load-15m: #604000;
   --color-accent: #000080;
 
@@ -64,20 +64,20 @@
   --bevel-sunken: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
 
   /* Value scales (CPU core bars, process table). Saturated darks that read on grey. */
-  --scale-low: #008000;
-  --scale-mid: #b08000;
-  --scale-high: #c00000;
-  --scale-idle: #607860;
-  --scale-info-low: #606060;
+  --scale-low: #005b00;
+  --scale-mid: #664600;
+  --scale-high: #980000;
+  --scale-idle: #344d34;
+  --scale-info-low: #484848;
   --scale-info-high: #000080;
-  --scale-mem-0: #507050;
-  --scale-mem-1: #008000;
-  --scale-mem-2: #408000;
-  --scale-mem-3: #808000;
-  --scale-mem-4: #a06000;
-  --scale-mem-5: #c04000;
-  --scale-mem-6: #c02000;
-  --scale-mem-7: #c00000;
+  --scale-mem-0: #344d34;
+  --scale-mem-1: #005b00;
+  --scale-mem-2: #305000;
+  --scale-mem-3: #514d00;
+  --scale-mem-4: #754000;
+  --scale-mem-5: #8a2e00;
+  --scale-mem-6: #982000;
+  --scale-mem-7: #980000;
 }
 
 /* Square everything, including round status dots and pills. */
@@ -166,3 +166,14 @@ h1 { color: #fff; font-weight: bold; }
 /* Its color (connected / paused / failing) is set from JS; keep it, add contrast. */
 .status-text { text-shadow: 1px 1px 0 #000; }
 .history-controls-label { color: #000; }
+
+/* Every card now has the same toolbar, including info, hide and width controls. */
+.card-toolbar button {
+  background: #c0c0c0; color: #000; box-shadow: var(--bevel-raised);
+}
+.card-toolbar button:hover { background: #d4d0c8; color: #000; }
+.card-toolbar button:active,
+.card-toolbar button[aria-pressed="true"],
+.card-toolbar button[aria-expanded="true"] { box-shadow: var(--bevel-sunken); }
+/* Page captions stay white; hovered controls use the black --text-title token. */
+:root :focus-visible { outline-color: #000080; }

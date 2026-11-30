@@ -19,8 +19,8 @@
   --text-primary: #33ff66;
   --text-secondary: #2bd957;
   --text-muted: #1fa843;
-  --text-dim: #178a36;
-  --text-faint: #12702c;
+  --text-dim: #239947;
+  --text-faint: #239947;
   --text-title: #66ff8c;
   --text-bad: #ff4040;
   --text-input: #33ff66;
@@ -62,10 +62,10 @@
   --scale-low: #33ff66;
   --scale-mid: #ffcc00;
   --scale-high: #ff3333;
-  --scale-idle: #12702c;
-  --scale-info-low: #178a36;
+  --scale-idle: #239947;
+  --scale-info-low: #239947;
   --scale-info-high: #00e5ff;
-  --scale-mem-0: #178a36;
+  --scale-mem-0: #239947;
   --scale-mem-1: #1fa843;
   --scale-mem-2: #33ff66;
   --scale-mem-3: #ccff00;

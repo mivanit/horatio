@@ -20,7 +20,7 @@
   --text-secondary: #000000;
   --text-muted: #333333;
   --text-dim: #555555;
-  --text-faint: #777777;
+  --text-faint: #707070;
   --text-title: #000000;
   --text-bad: #000000;
   --text-input: #000000;
@@ -45,10 +45,10 @@
   --color-swap: #555555;
   --color-ping-0: #000000;
   --color-ping-1: #808080;
-  --color-ping-2: #b0b0b0;
+  --color-ping-2: #707070;
   --color-temp-mid: #808080;
   --color-load-5m: #555555;
-  --color-load-15m: #a0a0a0;
+  --color-load-15m: #666666;
   --color-accent: #000000;
 
   --font-family: serif;
@@ -61,20 +61,21 @@
   --chart-radius: 0;
 
   /* Value scales (CPU core bars, process table). Grey to black: more ink means more load. */
-  --scale-low: #b0b0b0;
+  --scale-low: #707070;
   --scale-mid: #707070;
   --scale-high: #000000;
-  --scale-idle: #d0d0d0;
-  --scale-info-low: #a0a0a0;
+  --scale-idle: #707070;
+  --scale-info-low: #666666;
   --scale-info-high: #000000;
-  --scale-mem-0: #c8c8c8;
-  --scale-mem-1: #b0b0b0;
-  --scale-mem-2: #989898;
-  --scale-mem-3: #808080;
+  --scale-mem-0: #707070;
+  --scale-mem-1: #707070;
+  --scale-mem-2: #606060;
+  --scale-mem-3: #585858;
   --scale-mem-4: #606060;
   --scale-mem-5: #404040;
   --scale-mem-6: #202020;
   --scale-mem-7: #000000;
+  --motion-enabled: 0;
 }
 
 /* E-ink redraws slowly and smears fades: no animation, no transitions. */
