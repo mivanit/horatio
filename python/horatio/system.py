@@ -450,7 +450,6 @@ async def filesystem_rows(
             if _filesystem_work is not None and not _filesystem_work.done():
                 raise TimeoutError
             work: Future[list[dict[str, Any]]] = Future()
-            _filesystem_work = work
 
             def read() -> None:
                 try:
@@ -459,6 +458,7 @@ async def filesystem_rows(
                     work.set_exception(error)
 
             threading.Thread(target=read, name="filesystem-read", daemon=True).start()
+            _filesystem_work = work
             pending = asyncio.wrap_future(work)
             # Retrieve a late exception even if this request has timed out.
             pending.add_done_callback(

@@ -164,8 +164,10 @@ input, select, .dropdown-picker-input, .history-range-input, .history-settings-i
 /* The page title as a taskbar caption. */
 h1 { color: #fff; font-weight: bold; }
 .poll-label { color: #fff; }
-/* Its color (connected / paused / failing) is set from JS; keep it, add contrast. */
-.status-text { text-shadow: 1px 1px 0 #000; }
+/* Status colors are dark enough for gray fields, not the teal desktop. */
+.status { background: var(--bg-card); padding: 4px 6px; box-shadow: var(--bevel-sunken); }
+.status .poll-label { color: var(--text-primary); }
+.status-text { text-shadow: none; }
 .history-controls-label { color: #000; }
 
 /* Every card now has the same toolbar, including info, hide and width controls. */
@@ -193,3 +195,5 @@ h1 { color: #fff; font-weight: bold; }
 .card-toolbar button[aria-expanded="true"] { box-shadow: var(--bevel-sunken); }
 /* Page captions stay white; hovered controls use the black --text-title token. */
 :root :focus-visible { outline-color: #000080; }
+/* Toolbar controls sit on navy; their outer keyboard ring must be light. */
+.card-toolbar button:focus-visible { outline-color: #fff; }

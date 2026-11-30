@@ -159,8 +159,7 @@ Changes since 0.4.0, in short; the full list is under Changes.
   pool's readings, and mirror copies are not added to pool fill.
 - A failed storage refresh keeps the last known capacity without resetting
   observation times or the card's outage age. A bar whose drive association is not
-  current is marked
-  "(unverified)"; a current association with an old reading is marked
+  current is marked "(unverified)"; a current association with an old reading is marked
   "(stale)". History keeps stale capacity as dashed segments with a hover note;
   missing readings stay gaps.
 - A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by
