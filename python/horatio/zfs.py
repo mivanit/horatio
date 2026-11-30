@@ -735,17 +735,34 @@ def storage_details(
                 "-t",
                 "filesystem",
                 "-o",
-                "name,guid,used,available,referenced,quota,refquota",
+                "name,guid,used,available,referenced,quota,refquota,usedbysnapshots",
             ],
-            7,
+            8,
         )
         datasets = []
-        for name, guid, used, available, referenced, quota, refquota in rows:
+        for (
+            name,
+            guid,
+            used,
+            available,
+            referenced,
+            quota,
+            refquota,
+            snapshots_used,
+        ) in rows:
             quota = "0" if quota == "none" else quota
             refquota = "0" if refquota == "none" else refquota
             values = [
                 _counter(v)
-                for v in (guid, used, available, referenced, quota, refquota)
+                for v in (
+                    guid,
+                    used,
+                    available,
+                    referenced,
+                    quota,
+                    refquota,
+                    snapshots_used,
+                )
             ]
             if any(v is None for v in values) or not values[0]:
                 raise ValueError("invalid dataset space or identity")
@@ -757,6 +774,7 @@ def storage_details(
                     "used_bytes": int(used),
                     "available_bytes": int(available),
                     "referenced_bytes": int(referenced),
+                    "usedbysnapshots_bytes": int(snapshots_used),
                     "quota_bytes": int(quota),
                     "refquota_bytes": int(refquota),
                 }

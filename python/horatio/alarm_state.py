@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import _thread
 import asyncio
+import fnmatch
 import json
 import math
 import os
@@ -322,6 +323,7 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
         status = "ok"
     else:
         host, summary, status = _cached_host_checks()
+    host = host.merge(system.filesystem_capacity_findings())
     items: list[dict[str, Any]] = [*hw["alarm_items"], *host.alarms]
     return {
         "status": status,
@@ -374,7 +376,21 @@ ALARM_SOURCES: Final[dict[str, tuple[float | None, int]]] = {
     "state": (900.0, 1),
     "sensors": (60.0, 3),
     "dashboard": (None, 3),
+    "plugin_cards": (None, 1),
 }
+
+
+def latch_patterns(source: str) -> list[str]:
+    raw = core._CONFIG.get("alarm_latch", [])
+    if not isinstance(raw, list):
+        return []
+    return [
+        p.split(":", 1)[1]
+        for p in raw
+        if isinstance(p, str) and p.startswith(source + ":") and p.split(":", 1)[1]
+    ]
+
+
 # An alarm that could not be re-checked (a failing drive that is asleep or gone)
 # is held this long, then dropped with an ``expired`` line. It also takes this
 # many unchecked snapshots in a row, so one snapshot stamped by a clock that was
@@ -397,6 +413,8 @@ _ALARM_FIELDS: Final[tuple[str, ...]] = (
     "since",
     "initial",
     "severity",
+    "initial_severity",
+    "cleared_at",
 )
 
 # Source -> {"ts": its newest snapshot seen, "boot_id", "alarms": {key: entry}}.
@@ -470,6 +488,7 @@ def track_alarms(
     boot_id: str | None = None,
     hidden: Collection[str] = (),
     unchanged: Collection[str] = (),
+    latch: Collection[str] = (),
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """One source's alarms as of ``now`` against what was known of them: the new
     knowledge and the events between the two. Pure; ``known`` is not changed.
@@ -543,15 +562,23 @@ def track_alarms(
             entry["requires"] = old["requires"]
         if old is None:
             entry["since"] = now
+            if "severity" in entry:
+                entry["initial_severity"] = entry["severity"]
             if known is None:
                 entry["initial"] = True
             event("raised", entry)
         else:
             entry["since"] = old["since"]
+            if old.get("initial_severity") or old.get("severity"):
+                entry["initial_severity"] = old.get(
+                    "initial_severity", old.get("severity")
+                )
             old_evidence = _alarm_evidence(old.get("evidence"))
             if old.get("initial"):
                 entry["initial"] = True
-            if _review_still_applies(old, evidence):
+            if "cleared_at" in old:
+                event("reopened", entry, reason="fault_returned")
+            elif _review_still_applies(old, evidence):
                 entry["reviewed"] = old["reviewed"]
             elif "reviewed" in old:
                 event(
@@ -565,6 +592,8 @@ def track_alarms(
                 event("changed", entry, reason="new_evidence")
             elif "value" in entry and "value" in old and entry["value"] != old["value"]:
                 event("changed", entry, was=old["value"])
+            elif entry.get("severity") != old.get("severity"):
+                event("changed", entry, reason="severity", was=old.get("severity"))
         if boot_id:
             entry["boot"] = boot_id
         after[entry["key"]] = entry
@@ -577,7 +606,13 @@ def track_alarms(
         # Retaining an occurrence must retain its investigation and comparison
         # baseline, even while it is held or awaiting enough clear checks.
         retained = gone | {k: old[k] for k in ("evidence", "reviewed") if k in old}
+        if "cleared_at" in old and key not in hidden:
+            after[key] = retained
+            continue
         if key in hidden:
+            if "cleared_at" in retained:
+                retained.pop("cleared_at")
+                event("reopened", retained, reason="fault_returned")
             # Hidden means positively present, so earlier failed checks and
             # absences no longer apply to this occurrence. Keep the evidence
             # and review while the collector's display limit hides its details.
@@ -596,6 +631,8 @@ def track_alarms(
             if boot_id and gone.get("boot") and gone["boot"] != boot_id:
                 more["after_boot"] = True
             event("cleared", gone, **more)
+            if any(fnmatch.fnmatchcase(key, pattern) for pattern in latch):
+                after[key] = {**retained, "cleared_at": now}
         else:
             unchecked_since: float = old.get("unchecked_since", now)
             unchecked: int = int(old.get("unchecked", 0)) + 1
@@ -660,6 +697,7 @@ def observe_alarms(
         boot_id,
         hidden,
         unchanged,
+        latch=latch_patterns(source),
     )
     memory[source] = {"ts": ts, "boot_id": boot_id, "alarms": alarms}
     stamp: str = _iso(ts)
@@ -697,6 +735,7 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
             and ("absent" not in entry or isinstance(entry["absent"], int))
             and ("unchecked_since" not in entry or _epoch(entry["unchecked_since"]))
             and ("unchecked" not in entry or isinstance(entry["unchecked"], int))
+            and ("cleared_at" not in entry or _epoch(entry["cleared_at"]))
             and (
                 "requires" not in entry
                 or isinstance(entry["requires"], list)
@@ -930,6 +969,11 @@ def alarm_rows(
                 "value": value if _number(value) or isinstance(value, str) else None,
                 "since": entry.get("since"),
                 "initial": entry.get("initial"),
+                **(
+                    {"initial_severity": entry["initial_severity"]}
+                    if "initial_severity" in entry
+                    else {}
+                ),
                 **({"evidence": evidence} if evidence else {}),
                 **(
                     {"reviewed": entry["reviewed"]}
@@ -954,7 +998,11 @@ def held_rows(
     return [
         {
             "source": source,
-            **{k: entry.get(k) for k in _ALARM_FIELDS if k != "severity" or k in entry},
+            **{
+                k: entry.get(k)
+                for k in _ALARM_FIELDS
+                if k not in {"severity", "initial_severity", "cleared_at"} or k in entry
+            },
         }
         | {"unchecked_since": entry["unchecked_since"]}
         | (
@@ -1037,6 +1085,7 @@ def alarms_snapshot(
             known = {
                 key: {"source": source, **entry}
                 for key, entry in remembered.get("alarms", {}).items()
+                if "cleared_at" not in entry
             }
             if snapshot.get("status") == "stale" or source == "dashboard":
                 known.update({row.get("key") or row["text"]: row for row in rows})
@@ -1091,6 +1140,16 @@ def alarms_snapshot(
         "active": [row for row in active if "reviewed" not in row],
         "reviewed": [row for row in active if "reviewed" in row],
         "held": held,
+        "latched": [
+            {"source": source, **{k: entry[k] for k in _ALARM_FIELDS if k in entry}}
+            for source, seen in memory.items()
+            for entry in seen.get("alarms", {}).values()
+            if "cleared_at" in entry
+            and not any(
+                row.get("source") == source and row.get("key") == entry["key"]
+                for row in active
+            )
+        ],
         "last_known": last_known,
         "recent": events,
     }

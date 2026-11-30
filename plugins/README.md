@@ -41,6 +41,14 @@ broken script does not: its card shows the error.
 tokens go in an entry. Put a token in a file here (`plugins/nas.token`) and
 have the script read it; the script's working directory is `plugins/`.
 
+Treat all plugin output as public: `/api/plugin-cards` serves series labels,
+row text, summaries and failure details to anyone who can reach the dashboard.
+With `history: true`, card titles, series labels and values are stored permanently
+in `history.jsonl`. Alarm titles/summaries also enter `events.jsonl`, even without
+metric history enabled. Row text is currently served live rather than stored in
+metric history; it is still public. **Do not put people's names, other personal
+data, or secrets in any of these fields.** Use non-identifying short IDs instead.
+
 Files at the top of this folder are yours: updates never touch them. Shipped
 examples live in `examples/` and may change with an update; to change one,
 copy it up a level first.
@@ -99,6 +107,14 @@ keeps the earlier measurements and displays different units as separate traces.
 `ok`). It colours the card (orange for warning, red for critical) and puts a
 row on the Alarms card. `summary` is where the script says why. Horatio
 compares nothing itself: any limits are the script's.
+
+Card alarms use the existing `plugin_cards` source and `card/<entry>.<card>` key.
+Their raised/changed/cleared events, occurrence start and initial severity survive
+restarts. Failed runs (including invalid output and timeouts) hold previous alarms;
+they do not prove recovery. Held alarms can be closed through the existing
+password-protected alarm action. `alarm_latch` can require manual closure after a
+successful run clears an alarm; see [alarm configuration](../docs/configuration.md#alarm-lifecycle).
+Evidence-token review for plugins is not implemented.
 
 **Widgets are the layout**, drawn top to bottom. With no `widgets`, a card
 shows one `stat` per series.
@@ -185,8 +201,8 @@ does not defend against the plugin itself.
 
 ## Limits
 
-- A server restart forgets the live charts, the "since" times and last-known
-  alarms; values with `history: true` stay in the history file.
+- A server restart forgets live chart windows. Alarm occurrences and their
+  start times persist; values with `history: true` stay in the history file.
 - A script that puts itself in a new session escapes the kill on timeout.
 - A script printing several cards cannot mark one of them unknown; it can set
   its values to `null` or fail the whole run.

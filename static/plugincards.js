@@ -251,8 +251,9 @@ function pluginCardBody(view, body, card) {
       part.el.innerHTML = (w.title ? `<div class="plugin-widget-title">${escapeHtml(w.title)}</div>` : '') +
         '<div class="svc-table svc-cols-2">' + rows.map(row => {
           const dot = pluginCardLookup(PLUGIN_CARD_DOT, row?.level);
-          return `<span class="svc-name">${dot ? `<span class="svc-dot ${dot}"></span>` : ''}${escapeHtml(row?.label)}</span>` +
-            `<span class="svc-state" title="${escapeHtml(row?.text)}">${escapeHtml(row?.text)}</span>`;
+          const color = row?.level === 'critical' ? 'text-error' : row?.level === 'warning' ? 'text-warning' : '';
+          return `<span class="svc-name ${color}">${dot ? `<span class="svc-dot ${dot}"></span>` : ''}${escapeHtml(row?.label)}</span>` +
+            `<span class="svc-state ${color}" title="${escapeHtml(row?.text)}">${escapeHtml(row?.text)}</span>`;
         }).join('') + '</div>';
     } else if (part.type === 'chart') {
       pluginCardChartUpdate(part, card);

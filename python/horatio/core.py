@@ -31,7 +31,7 @@ from fastapi import Request
 from fastapi.responses import Response
 from starlette.datastructures import State
 
-from horatio import netio, storage, zfs
+from horatio import hostcheck, netio, storage, zfs
 from horatio.measurements import number as _num
 
 _MEASUREMENT_SCOPE = secrets.token_hex(8)
@@ -206,6 +206,19 @@ try:
     ZFS_STORAGE_CONFIG: Final[dict[str, Any]] = zfs.storage_settings(
         _CONFIG.get("zfs_storage", {})
     )
+    FILESYSTEM_ALARMS: Final[dict[str, dict[str, float]]] = (
+        hostcheck.filesystem_alarm_settings(_CONFIG.get("filesystem_alarms", {}))
+    )
+    if not isinstance(_CONFIG.get("alarm_latch", []), list) or any(
+        not isinstance(p, str)
+        or ":" not in p
+        or p.split(":", 1)[0] not in {"state", "sensors", "dashboard", "plugin_cards"}
+        or not p.split(":", 1)[1]
+        for p in _CONFIG.get("alarm_latch", [])
+    ):
+        raise ValueError(
+            "alarm_latch must be a list of source:keyglob patterns for tracked alarm sources"
+        )
 except ValueError as error:
     sys.exit(f"{CONFIG_FILE}: {error}")
 

@@ -912,12 +912,6 @@ a.svc-label:hover { text-decoration: underline; }
   vertical-align: -1px;
 }
 
-.power-meta {
-  margin-top: 6px;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
 /* Drive Usage card styles */
 .drive-usage-content { display: flex; flex-direction: column; gap: 12px; }
 .drive-usage-item { padding: 10px; background: var(--bg-elevated); border-radius: var(--radius); }

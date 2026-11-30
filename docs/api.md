@@ -158,6 +158,7 @@ Current concerns and when they began:
 | `held` | Previously observed alarms that could not be re-checked, such as a failing drive that is asleep. |
 | `reviewed` | Journal or BMC event evidence already reviewed by an operator. New evidence returns it to `active`. |
 | `last_known` | Faults from unavailable/stale sources, with `last_observed` when known. These are retained evidence, not current confirmation or permission to retire/review. |
+| `latched` | Resolved alarms awaiting explicit closure; `cleared_at` identifies the observed recovery. |
 | `persistence` | Named read/write error messages for alarm memory, events, or remembered pools. Read-loss warnings remain visible for the server process even after later writes succeed. |
 | `notes` | The server's setup hints and other notes, such as a reboot pending under a week or a scrub in progress. |
 | `recent` | Up to 50 parsed events from the last 256 KiB of `logs/events.jsonl`, in file order. An unreadable or missing log returns an empty list; use `/api/alarms/history` for explicit read errors and completeness flags. |
@@ -184,11 +185,13 @@ Fresh sources supply `active`/`held`/`reviewed`; unavailable sources supply
 `last_known` from retained evidence. Source loss does not mutate alarm occurrences
 or emit recovery events. The Alarms card and alarm history use this same response.
 
-Service and plugin-card rows have no event log, retirement or review. A plugin
-card's row has `key: "card/<entry>.<card>"`, `since` when its level last changed,
-and `initial: true` when it was already alarming at the entry's first good run
-since the server started. When the script then fails, the card's last alarming
-state moves to `last_known` with `last_observed`. `sources.plugin_cards` has
+Service rows keep their separate service history and have no retirement or review.
+Plugin-card alarms use the shared persistent alarm tracker and event log. Their
+unchanged key is `card/<entry>.<card>`, with source `plugin_cards`; `since` stays
+the same across warning/critical changes and restarts, and `initial_severity`
+records the first observed level. A failed or pending run leaves open alarms
+held, never cleared. Held plugin alarms support retirement but not evidence review.
+`sources.plugin_cards` has
 `status`: `ok` if any entry is currently healthy, `error` if none is healthy
 and at least one is failing, or `pending` if all are pending. `ts` is the oldest
 latest good run among currently healthy entries; `cards` counts their cards.
@@ -211,6 +214,12 @@ remain actionable; an empty finding list is not an all-clear for those checks.
 Collector timestamps more than five seconds in the future are unavailable evidence.
 
 ### `POST /api/alarms/retire`
+
+The additive `latched` array in `/api/alarms` contains resolved alarms awaiting
+manual closure under `alarm_latch`. These carry `cleared_at` and retain their
+original occurrence identity. Submit `{source, key, since, cleared_at, password}`
+to close one (optional `note`). A returned fault or changed occurrence rejects
+the old action with 409. Retirement never deletes historical events.
 
 An active or held missing-pool row can advertise `retirement: "pool"`. For that row,
 send `{source: "dashboard", key: "zfs/<pool>/missing", since, password, note?}`
@@ -528,6 +537,12 @@ when unavailable/unsupported). ZFS pool rows carry GUID-based `id`, size, alloca
 free, utilization and `capacity_severity`; snapshot policy results include dataset,
 pattern, creation time, observed age and explicit status. A stale pool observation
 must not be plotted as current capacity or snapshot evidence.
+
+`zfs.datasets` additionally carries `usedbysnapshots_bytes`, alongside `used_bytes`
+(including descendants and snapshots), `referenced_bytes` and shared
+`available_bytes`. Dataset history uses the existing GUID ID and dataset name;
+physical-drive fill history derives distinct device/resource pairs from the
+recorded associations and filesystem/pool capacities. Neither changes existing IDs.
 
 `GET /api/storage-health` adds `physical_drives` even when the root collector is
 missing. I/O include/exclude rules do not hide physical health. Reports that cannot

@@ -16,7 +16,7 @@ import signal
 import sys
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any, Final, NamedTuple, NoReturn, cast
 
@@ -883,7 +883,11 @@ def _record_internal_error(st: EntryState, started: float) -> None:
         _mark_outage(st, ts)
 
 
-async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
+async def _entry_loop(
+    st: EntryState,
+    plugins_dir: Path,
+    on_observation: Callable[[], Awaitable[None]] | None = None,
+) -> None:
     """Run, then sleep the rest of the interval, so an entry never overlaps itself."""
     entry: PluginEntry = st.entry
     st.deadline = time.monotonic() + entry.timeout + STALL_GRACE
@@ -894,17 +898,28 @@ async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
         except Exception:
             core.logger.exception("plugin card %s: run failed", entry.id)
             _record_internal_error(st, started)
+        if on_observation is not None:
+            try:
+                await on_observation()
+            except Exception:
+                core.logger.exception(
+                    "plugin alarm history: could not save observation"
+                )
         pause: float = max(1.0, entry.interval - (time.monotonic() - started))
         st.deadline = time.monotonic() + pause + entry.timeout + STALL_GRACE
         await asyncio.sleep(pause)
 
 
 async def plugin_cards_runner(
-    states: Mapping[str, EntryState] | None = None, plugins_dir: Path = PLUGINS_DIR
+    states: Mapping[str, EntryState] | None = None,
+    plugins_dir: Path = PLUGINS_DIR,
+    on_observation: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Background task: every entry's loop. Started only when entries exist."""
     chosen: Mapping[str, EntryState] = STATES if states is None else states
-    await asyncio.gather(*(_entry_loop(st, plugins_dir) for st in chosen.values()))
+    await asyncio.gather(
+        *(_entry_loop(st, plugins_dir, on_observation) for st in chosen.values())
+    )
 
 
 # ============================================================================
@@ -1069,6 +1084,25 @@ def alarm_rows(
     if failing:
         source["failing"] = sorted(failing)
     return {"active": active, "last_known": last_known, "source": source}
+
+
+def alarm_findings(known: Collection[str] = ()) -> dict[str, Any]:
+    """Only successful runs can clear their cards, including deliberately removed cards.
+
+    Existing source/key identities stay unchanged. Failed and pending entries
+    provide no checked keys, even when they still have last-good card contents.
+    """
+    view = alarm_rows()
+    checked = set()
+    for entry_id, st in STATES.items():
+        if current(st)[0] == "ok":
+            checked.update(f"card/{fid}" for fid in st.cards)
+            checked.update(key for key in known if key.startswith(f"card/{entry_id}."))
+    return {
+        "alarm_items": view["active"] if view else [],
+        "checked": sorted(checked),
+        "source": view["source"] if view else {"status": "absent", "cards": 0},
+    }
 
 
 def _round(value: int | float | None) -> int | float | None:

@@ -402,11 +402,14 @@ def _shape_fs(
     fs_entries = _drop_hidden_mounts(fs_entries, mountinfo)
     _add_inode_usage(fs_entries)
     cached = _zfs_cache.get("data")
-    datasets = (
-        cached[1].get("datasets", [])
-        if cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC
-        else []
+    fresh = bool(cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC)
+    current_datasets = cached[1].get("datasets", []) if cached else []
+    _zfs_dataset_identities.update(
+        {d["name"]: {"name": d["name"], "id": d["id"]} for d in current_datasets}
     )
+    datasets = list(_zfs_dataset_identities.values())
+    if fresh and cached[1].get("datasets_status") == "ok":
+        datasets = current_datasets
     rows = storage.filesystem_rows(
         fs_entries, core.FILESYSTEM_CONFIG, datasets, mountinfo
     )
@@ -1110,6 +1113,37 @@ async def network_io_snapshot() -> Response:
     return core.json_response(sample)
 
 
+_filesystem_alarm_cache: dict[str, Any] = {"at": -math.inf, "data": None}
+_alarm_dataset_rates = storage.DatasetRates()
+
+
+async def refresh_filesystem_capacity() -> None:
+    try:
+        async with core._glances_client() as client:
+            response = await client.get(
+                f"{core.state.glances_url}/api/4/fs", timeout=10.0
+            )
+            response.raise_for_status()
+            rows = await asyncio.to_thread(
+                _shape_fs, response.json(), _alarm_dataset_rates
+            )
+        found = hostcheck.filesystem_capacity(rows, core.FILESYSTEM_ALARMS)
+    except (httpx.HTTPError, ValueError, OSError, AttributeError) as error:
+        found = hostcheck.Findings(
+            notes=[f"Filesystem capacity checks unavailable: {error}"], partial=True
+        )
+    _filesystem_alarm_cache.update(at=time.monotonic(), data=found)
+
+
+def filesystem_capacity_findings() -> hostcheck.Findings:
+    cached = _filesystem_alarm_cache.copy()
+    if cached["data"] is None or time.monotonic() - cached["at"] > 90:
+        return hostcheck.Findings(
+            notes=["Filesystem capacity checks pending or stale"], partial=True
+        )
+    return cached["data"]
+
+
 @router.get("/api/4/fs")
 async def proxy_fs(request: Request) -> Response:
     """Serve the same filesystem normalization used by recording."""
@@ -1346,6 +1380,7 @@ ZFS_CACHE_SEC: Final[float] = 60.0
 ZFS_SEEN_FILE: Final[Path] = core.LOGS_DIR / "zfs-pools.json"
 _zfs_lock: _thread.LockType = threading.Lock()
 _zfs_cache: dict[str, Any] = {"at": -math.inf, "data": None}
+_zfs_dataset_identities: dict[str, dict[str, str]] = {}
 
 
 def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
@@ -1361,6 +1396,12 @@ def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
             ZFS_SEEN_FILE,
         )
         details, summary = zfs.storage_details(data[1], core.ZFS_STORAGE_CONFIG)
+        _zfs_dataset_identities.update(
+            {
+                d["name"]: {"name": d["name"], "id": d["id"]}
+                for d in summary.get("datasets", [])
+            }
+        )
         found = data[0].merge(details)
         data = (found, {**summary, "alarms": found.alarms})
         _zfs_cache.update(at=time.monotonic(), data=data)

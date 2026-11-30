@@ -148,7 +148,7 @@
       <div class="card-header">
         <h2>Memory</h2>
         <button class="history-btn" data-history-metric="memory">H</button>
-        <span class="value"><span id="mem-used-value">--</span> / <span id="mem-total-value">--</span> GB</span>
+        <span class="value"><span id="mem-used-value">--</span> / <span id="mem-total-value">--</span> GiB</span>
       </div>
       <div class="chart-container"><canvas id="mem-chart"></canvas></div>
     </div>
@@ -242,7 +242,7 @@
       <div class="card-header">
         <h2>GPU Memory</h2>
         <button class="history-btn" data-history-metric="gpu-mem">H</button>
-        <span class="value" id="gpu-mem-value">-- / -- GB</span>
+        <span class="value" id="gpu-mem-value">-- / -- GiB</span>
       </div>
       <div class="chart-container"><canvas id="gpu-mem-chart"></canvas></div>
       <div class="legend" id="gpu-mem-legend"></div>
@@ -289,7 +289,7 @@
         </div>
       </div>
       <div id="power-bar"></div>
-      <div id="power-readings"></div>
+      <div id="power-readings" class="card-note"></div>
     </div>
 
     <!-- SECONDARY -->
@@ -298,7 +298,7 @@
       <div class="card-header">
         <h2>Swap</h2>
         <button class="history-btn" data-history-metric="swap">H</button>
-        <span class="value"><span id="swap-used-value">--</span> / <span id="swap-total-value">--</span> GB</span>
+        <span class="value"><span id="swap-used-value">--</span> / <span id="swap-total-value">--</span> GiB</span>
       </div>
       <div class="chart-container"><canvas id="swap-chart"></canvas></div>
     </div>
@@ -323,7 +323,7 @@
       <div class="drag-handle"></div>
       <div class="card-header">
         <h2>Filesystems</h2>
-        <button class="history-btn" data-history-metric="drive-usage">H</button>
+        <button class="history-btn" data-history-metric="drive-usage" data-history-options="drive-usage zfs-datasets" title="Choose filesystem or ZFS dataset history">H</button>
         <div class="cache-info">
           <span class="cache-time"></span>
           <button class="refresh-btn" data-refresh="drives">↻</button>
@@ -340,7 +340,7 @@
       <div class="drag-handle"></div>
       <div class="card-header">
         <h2>Physical Drives</h2>
-        <button class="history-btn" data-history-metric="physical-drives">H</button>
+        <button class="history-btn" data-history-metric="physical-drive-fill" data-history-options="physical-drive-fill physical-drives" title="Choose drive space or hardware history">H</button>
         <div class="cache-info">
           <span class="cache-time"></span>
           <button class="refresh-btn" data-refresh="storageHealth">↻</button>

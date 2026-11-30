@@ -185,7 +185,8 @@
         io_status: f.fs === 'zfs' ? 'ok' : 'unsupported',
         size: f.size, used, free: f.size - used, percent: r1(used / f.size * 100),
         inodes_used: f.inodes ? inodesUsed : null, inodes_percent: f.inodes ? r1(inodesUsed / f.inodes * 100) : null, key: 'mnt_point',
-        ...(f.fs === 'zfs' ? { size: null, percent: null, free: 4.1e12, pool: 'tank', io_basis: 'zfs_objset_bytes' } : {}),
+        ...(f.fs === 'zfs' ? { size: null, percent: null, free: 4.1e12, pool: 'tank', io_basis: 'zfs_objset_bytes',
+          dataset_used_bytes: used + 12 * GiB, usedbysnapshots_bytes: 12 * GiB } : {}),
       };
     });
   }
@@ -227,7 +228,12 @@
         scan: { function: 'SCRUB', state: 'FINISHED', end_time: t - 86400 } }],
       snapshots: [{ dataset: 'tank/library', pattern: 'autosnap_*', status: 'ok',
         latest: 'tank/library@autosnap_' + iso(created), created_at: created, age_seconds: t - created,
-        max_age_hours: 2, grace_minutes: 15 }], datasets: [],
+        max_age_hours: 2, grace_minutes: 15 }],
+      datasets: fsRows(t).filter(f => f.fs_type === 'zfs').map(f => ({
+        id: f.id, name: f.device_name, mountpoint: f.mnt_point,
+        used_bytes: f.dataset_used_bytes, referenced_bytes: f.used,
+        available_bytes: f.free, usedbysnapshots_bytes: f.usedbysnapshots_bytes,
+      })),
     };
   }
 

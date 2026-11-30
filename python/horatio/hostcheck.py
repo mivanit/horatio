@@ -10,6 +10,7 @@ check looks for gets no findings at all."""
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import re
 import subprocess
@@ -34,6 +35,84 @@ class Findings:
             self.checked + other.checked,
             self.partial or other.partial,
         )
+
+
+def filesystem_alarm_settings(raw: Any) -> dict[str, dict[str, float]]:
+    """Separate byte and inode limits; reject typos instead of silently disabling checks."""
+    if not isinstance(raw, dict) or raw.keys() - {"capacity", "inodes"}:
+        raise ValueError("filesystem_alarms must contain capacity and/or inodes limits")
+    result = {}
+    for metric in ("capacity", "inodes"):
+        limits = raw.get(metric, {})
+        if not isinstance(limits, dict) or limits.keys() - {
+            "warning_percent",
+            "critical_percent",
+        }:
+            raise ValueError(
+                f"filesystem_alarms.{metric}: expected warning_percent and critical_percent"
+            )
+        warning, critical = (
+            limits.get("warning_percent", 85),
+            limits.get("critical_percent", 95),
+        )
+        if (
+            any(
+                isinstance(v, bool) or not isinstance(v, (float, int))
+                for v in (warning, critical)
+            )
+            or not 0 < warning < critical <= 100
+        ):
+            raise ValueError(
+                f"filesystem_alarms.{metric}: require 0 < warning < critical <= 100"
+            )
+        result[metric] = {
+            "warning_percent": float(warning),
+            "critical_percent": float(critical),
+        }
+    return result
+
+
+def filesystem_capacity(
+    rows: list[dict[str, Any]], limits: dict[str, dict[str, float]]
+) -> Findings:
+    found = Findings()
+    for row in rows:
+        if row.get("fs_type") == "zfs":
+            continue
+        identity = row.get("id")
+        if not identity:
+            continue
+        for metric, field_name in (
+            ("capacity", "percent"),
+            ("inodes", "inodes_percent"),
+        ):
+            value = row.get(field_name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or not 0 <= value <= 100
+            ):
+                continue
+            key = f"filesystem/{identity}/{metric}"
+            found.checked.append(key)
+            severity = (
+                "critical"
+                if value >= limits[metric]["critical_percent"]
+                else "warning"
+                if value >= limits[metric]["warning_percent"]
+                else "ok"
+            )
+            if severity != "ok":
+                found.alarms.append(
+                    {
+                        "key": key,
+                        "text": f"{row.get('name') or row.get('mnt_point') or identity}: {metric} {value:.1f}% ({severity})",
+                        "value": severity,
+                        "severity": severity,
+                    }
+                )
+    return found
 
 
 # ---- reboot required ---------------------------------------------------------------

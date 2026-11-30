@@ -248,7 +248,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
 
             if plugincards.ENTRIES:
-                tasks.append(asyncio.create_task(plugincards.plugin_cards_runner()))
+                tasks.append(
+                    asyncio.create_task(
+                        plugincards.plugin_cards_runner(
+                            on_observation=alarms.observe_plugin_alarms
+                        )
+                    )
+                )
                 core.logger.info(
                     "Plugin cards enabled (%d entries)", len(plugincards.ENTRIES)
                 )

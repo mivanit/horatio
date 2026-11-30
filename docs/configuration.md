@@ -146,6 +146,43 @@ runtime settings changes; edit `www/config.json` and restart its service.
 
 ## Card thresholds
 
+### Filesystem alarms
+
+Python checks non-ZFS filesystem capacity and inode usage independently of the
+card's `thresholds.disk_percent` colour setting. Both default to warning at 85%
+and critical at 95%; configure them with:
+
+```json
+"filesystem_alarms": {
+  "capacity": { "warning_percent": 85, "critical_percent": 95 },
+  "inodes": { "warning_percent": 85, "critical_percent": 95 }
+}
+```
+
+Limits require `0 < warning < critical <= 100`. Checks use the configured
+filesystem selection. Unknown readings or a failed collection do not clear a
+previous fault. ZFS datasets are excluded; pools retain their existing ZFS rules.
+These alarms use source `dashboard`, keys `filesystem/<filesystem id>/capacity`
+and `filesystem/<filesystem id>/inodes`, and the existing alarm history/lifecycle.
+
+### Alarm lifecycle
+
+`alarm_latch` defaults to `[]`. Each entry is `source:keyglob`, using shell-style
+globs against alarm keys. Supported sources are `state`, `sensors`, `dashboard`,
+and `plugin_cards`. For example:
+
+```json
+"alarm_latch": ["plugin_cards:card/bodel.*", "state:smart/*"]
+```
+
+A matching fault that passes its normal clearing checks is recorded as cleared
+but stays visible as **Cleared, not closed** until closed with the settings
+password. Returning faults reopen the occurrence. Unknown readings remain held,
+not resolved. A resolved latch does not age out; removing a pattern does not
+silently close existing latches. History is permanent. Restart after config edits.
+
+### Display thresholds
+
 `thresholds.*_percent`, `thresholds.temp_celsius`, `thresholds.network_mbps`,
 `thresholds.disk_io_mbps`, and `thresholds.ping_ms` control orange-card warnings.
 The [example config](../config.example.json) lists the defaults.
@@ -335,6 +372,20 @@ that basis and show coverage. Physical Drives and Filesystems have separate card
 speeds use independent objset counters where available; other filesystems
 report unsupported speeds. Pool capacity is shown separately in ZFS Pools.
 
+Physical Drives also shows the fill and used/size GiB of each filesystem or pool
+associated with a device. **Physical Drive Fill** history has one series per
+device/resource pair; existing Physical Drives hardware and activity series stay
+unchanged. Pool fill is logical allocated/size, not bytes written to mirror copies:
+two mirror partitions on one disk still show the pool's fill once. Physical
+allocation accounting is deferred. Valid per-pool readings remain visible even
+if another pool's capacity is unavailable; stale observations are omitted.
+
+**ZFS Datasets** is a separate history metric keyed by dataset GUID and labelled
+by dataset name. Its default is used GiB (children and snapshots included), with
+referenced and snapshot-used GiB selectable. Available space is shared, not a
+dataset quota. The existing ZFS Pools metric is unchanged. Stale dataset metadata
+can retain identity but cannot supply fresh usage readings.
+
 ## Network accounting
 
 The Python dashboard and recorder report **traffic entering or leaving the
@@ -416,7 +467,8 @@ resolution of 0.01 MB/s.
 ## Filesystems, pools, and self-test evidence
 
 The **Physical Drives** card shows hardware size, health, membership and physical
-activity. It never assigns filesystem utilization percentages to a physical disk.
+activity, plus labelled fill bars for each associated filesystem or pool. These
+show the resource's fill, not an estimate of the disk's physical allocation.
 The **Filesystems** card shows space reachable at each mount, with bind aliases
 collapsed by resource identity, not by equal usage measurements. `filesystems`
 accepts `include`, `exclude`, and `labels` like `disk_io`; selectors match filesystem

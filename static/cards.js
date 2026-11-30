@@ -25,7 +25,7 @@ const CARD_HELP = {
   disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
   'disk-drives': 'Read and write rates for each selected physical device. Solid lines show reads; dashed lines show writes. Device identities are independent of mount points.',
   'drive-health': 'SMART health and self-test evidence for each physical drive. Test ages are lower bounds in powered-on days, not calendar days. Horatio reports tests; it never starts them. Click the status badge for test details. Last-observed evidence is not a current reading. Capacity bars show the associated filesystem or pool, not physical block allocation; shared storage is not a per-disk total.',
-  power: 'The bar shows distinct CPU/GPU components and, when a whole-machine meter is available, its remaining unattributed power. Overlapping meters and PSU inputs are never added together. All meter readings are listed below.',
+  power: 'The bar shows distinct CPU/GPU components and, when a whole-machine meter is available, its remaining unattributed power. Without that meter, ≥ marks the known component subtotal, not an exact total. Overlapping meters and PSU inputs are never added together. All individual readings and their sources are listed here in Info.',
   'drive-usage': 'Filesystem capacity and independently measured filesystem I/O. Missing I/O means no independent rate is known. ZFS datasets share pool space; pool capacity is shown on ZFS Pools.',
   network: 'Traffic entering or leaving this machine. The note below names the interfaces counted; the others carry the same bytes again and are not added. network_io in config.json changes the choice.',
   'network-interfaces': 'Each interface on its own, bridges and veths included. Those marked “not in total” are not added to the Network card.',
@@ -278,7 +278,7 @@ function renderGpuInfo(data) {
           ${powerStr}
         </div>
         <div class="info-details">
-          <span>Mem: ${memUsedGiB} / ${memTotalGiB} GB</span>
+          <span>Mem: ${memUsedGiB} / ${memTotalGiB} GiB</span>
           <span>Driver: ${escapeHtml(g.driver_version)}</span>
           ${g.cuda_version ? `<span>CUDA: ${escapeHtml(g.cuda_version)}</span>` : ''}
         </div>
@@ -511,7 +511,7 @@ function renderDriveHealth(data) {
   ageEl.textContent = absent ? 'Collector not configured' : snapshotAgeText(data) + (stale ? ` (${data.status || 'unavailable'})` : '');
   let bad = 0;
 
-  const gb = bytes => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;
+  const gb = bytes => formatBytes(bytes);
   const pill = (cls, text) => `<span class="hw-pill ${cls}">${escapeHtml(text)}</span>`;
 
   const drives = (Array.isArray(data.physical_drives) ? data.physical_drives : Array.isArray(data.drives) ? data.drives : []).map(d => {
@@ -629,19 +629,31 @@ function renderDriveRates(data = getCache('storageHealth')) {
 }
 
 // These are explicitly associated filesystem/pool bars, never a disk-used total.
-function driveCapacityHTML(drive, health) {
-  if (drive.collector_only || drive.health_status !== 'ok') return '';
+function driveCapacityRows(drive, filesystems, zfs) {
+  if (drive.collector_only) return [];
   const mounts = new Set((drive.holds || []).map(hold => hold.split(/ (?:->|→) /).at(-1)).filter(mount => mount.startsWith('/')));
-  const rows = (getFreshCache('drives', 120000) || [])
+  const rows = (filesystems || [])
     .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
-    .map(fs => ({ label: `${fs.mnt_point} · filesystem`, percent: fs.percent }));
-  if (health.zfs?.status === 'ok' && health.zfs.capacity_status === 'ok') {
-    for (const pool of health.zfs.pools || []) {
-      if ((drive.zfs_pools || []).includes(pool.name)) rows.push({ label: `${pool.name} · shared pool`, percent: pool.percent });
+    .map(fs => ({ id: JSON.stringify([drive.id, 'filesystem', fs.id || fs.mnt_point]), label: fs.mnt_point,
+      percent: fs.percent, used_gb: Number.isFinite(fs.used) ? fs.used / 1024**3 : null,
+      size_gb: Number.isFinite(fs.size) ? fs.size / 1024**3 : null }));
+  if (zfs?.status === 'ok') {
+    for (const pool of zfs.pools || []) {
+      if ((drive.zfs_pools || []).includes(pool.name)) rows.push({
+        id: JSON.stringify([drive.id, 'pool', pool.id || pool.name]), label: `${pool.name} (pool)`,
+        percent: pool.percent, used_gb: Number.isFinite(pool.used_bytes) ? pool.used_bytes / 1024**3 : null,
+        size_gb: Number.isFinite(pool.size_bytes) ? pool.size_bytes / 1024**3 : null,
+      });
     }
   }
-  return rows.filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row =>
-    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}</span><span>${row.percent.toFixed(1)}%</span></div>`
+  return rows.map(row => ({ ...row, name: `${drive.name || drive.device} · ${row.label}` }));
+}
+
+function driveCapacityHTML(drive, health) {
+  const gib = value => Number.isFinite(value) ? value.toFixed(1) : '--';
+  return driveCapacityRows(drive, getFreshCache('drives', 120000), health.zfs)
+    .filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row =>
+    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}</span><span>${gib(row.used_gb)} / ${gib(row.size_gb)} GiB · ${row.percent.toFixed(1)}%</span></div>`
     + `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${row.percent}%;background:${getDriveUsageColor(row.percent)}"></div></div></div>`
   ).join('');
 }
@@ -716,8 +728,11 @@ function renderDrives(data) {
       const percent = Number.isFinite(drive.percent) ? drive.percent : null;
       const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
       const zfs = drive.fs_type === 'zfs';
-      const occupied = zfs ? `${bytes(usedBytes)} referenced` : `${bytes(usedBytes)} / ${bytes(totalBytes)}`;
-      const space = `<span>${occupied}</span><span>${bytes(drive.free)} available</span>`;
+      const quantities = zfs
+        ? [`${bytes(drive.dataset_used_bytes)} used`, `${bytes(usedBytes)} referenced`,
+          `${bytes(drive.free)} available (shared)`, `${bytes(drive.usedbysnapshots_bytes)} in snapshots`]
+        : [`${bytes(usedBytes)} / ${bytes(totalBytes)}`, `${bytes(drive.free)} available`];
+      const space = quantities.map(text => `<span>${text}</span>`).join('');
       const mountPoint = escapeHtml(drive.name || drive.mnt_point || 'Unknown');
       const color = getDriveUsageColor(percent);
       return `<div class="drive-usage-item">
@@ -728,7 +743,7 @@ function renderDrives(data) {
         ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
         <div class="drive-usage-footer">
           <span class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</span>
-          <span class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</span>
+          <span class="drive-usage-percent">${percent == null ? zfs ? '' : 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</span>
         </div>
         ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
           ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)</div>` : ''}

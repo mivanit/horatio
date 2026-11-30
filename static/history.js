@@ -271,6 +271,15 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
         read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
         test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
       })) ?? null;
+    case 'physical-drive-fill':
+      return record.physical_drives?.flatMap(d => driveCapacityRows(d, record.filesystems, record.zfs)) ?? null;
+    case 'zfs-datasets':
+      return record.zfs?.status === 'stale' || record.zfs?.datasets_status !== 'ok' ? [] : record.zfs.datasets?.map(d => ({
+        id: d.id, name: d.name,
+        used_gb: Number.isFinite(d.used_bytes) ? d.used_bytes / 1024**3 : null,
+        referenced_gb: Number.isFinite(d.referenced_bytes) ? d.referenced_bytes / 1024**3 : null,
+        snapshots_gb: Number.isFinite(d.usedbysnapshots_bytes) ? d.usedbysnapshots_bytes / 1024**3 : null,
+      })) ?? null;
     case 'zfs':
       return record.zfs?.status === 'stale' ? [] : record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
         percent: Number.isFinite(p.percent) ? p.percent : null,
@@ -399,14 +408,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Per-device charts (disk-drives, drive-usage)
     // Collect all device names across all records
     const deviceNames = new Set(), diskLabels = new Map();
-    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
+    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'physical-drive-fill', 'zfs', 'zfs-datasets', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
       const byId = new Map();
       if (Array.isArray(rows)) for (const row of rows) {
         if (metric === 'network-interfaces' && networkInterfaceHidden(row.interface)) continue;
         const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row)
           : metric === 'network-interfaces' ? networkSeriesKey(records[i].network, row) : row.id || row.mount;
         if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
-        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'physical-drive-fill', 'zfs', 'zfs-datasets', 'zfs-snapshots'].includes(metric)) {
           diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)')
             : metric === 'network-interfaces' ? networkDisplayName(row) : row.name || row.mount || id);
           if (id) deviceNames.add(id);
@@ -436,7 +445,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           ...(j ? { borderDash: [5, 5] } : {}),
         }));
       });
-    } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+    } else if (['drive-usage', 'physical-drives', 'physical-drive-fill', 'zfs', 'zfs-datasets', 'zfs-snapshots'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
       // Drives with no value in range (btrfs/vfat have no inodes; older records
       // predate the field) are dropped so they don't leave empty legend entries.
@@ -1070,8 +1079,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   await loadHistoryData(metric, hours);
   if (historyCards.get(metric) !== entry) return;   // closed while the first fetch was in flight
   card.classList.remove('loading');
-  const historyBtn = document.querySelector(`[data-history-metric="${metric}"]`);
-  if (historyBtn) historyBtn.classList.add('active');
+  updateHistoryButtons();
 }
 
 function applyHistoryRangeVisibility(entry) {
@@ -1231,8 +1239,7 @@ function removeHistoryCard(metric) {
     if (historyCards.size === 0) { historyCache.clear(); historyFetchInflight.clear(); }
 
     // Remove active state from history button
-    const historyBtn = document.querySelector(`[data-history-metric="${metric}"]`);
-    if (historyBtn) historyBtn.classList.remove('active');
+    updateHistoryButtons();
   }
 }
 
@@ -1302,12 +1309,20 @@ function restoreHistoryCards() {
   }
 }
 
-// Set up history button handlers (event delegation)
-document.querySelector('.grid').addEventListener('click', (e) => {
-  const historyBtn = e.target.closest('button[data-history-metric]');
-  if (historyBtn) {
-    const metric = historyBtn.dataset.historyMetric;
+function historyButtonMetrics(button) {
+  return (button.dataset.historyOptions || button.dataset.historyMetric).split(/\s+/)
+    .filter(historyMetricAvailable);
+}
 
+function updateHistoryButtons() {
+  document.querySelectorAll('button[data-history-metric]').forEach(button => {
+    button.classList.toggle('active', historyButtonMetrics(button).some(metric => historyCards.has(metric)));
+  });
+}
+
+function openCardHistory(button) {
+  const metrics = historyButtonMetrics(button);
+  const toggle = metric => {
     // Alarm browsing reads its existing log; it must not trigger metric recording.
     if (metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
 
@@ -1317,7 +1332,18 @@ document.querySelector('.grid').addEventListener('click', (e) => {
     } else {
       createHistoryCard(metric);
     }
-  }
+  };
+  if (metrics.length === 1) toggle(metrics[0]);
+  else if (metrics.length) createDropdownPicker(button, {
+    options: metrics.map(metric => ({ value: metric, label: HISTORY_METRICS[metric].name, checked: historyCards.has(metric) })),
+    onSelect: toggle,
+  });
+}
+
+// Set up history button handlers (event delegation)
+document.querySelector('.grid').addEventListener('click', (e) => {
+  const historyBtn = e.target.closest('button[data-history-metric]');
+  if (historyBtn) openCardHistory(historyBtn);
 });
 
 // Set up global history controls

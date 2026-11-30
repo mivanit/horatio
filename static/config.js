@@ -519,11 +519,11 @@ const HISTORY_METRICS = {
   cpu: { name: 'CPU', color: getCssColor('--color-accent'), unit: '%', hasMinMax: true },
   cpu_cores: { name: 'CPU Cores', color: getCssColor('--color-cpu-cores'), unit: '%', hasMinMax: true, centerLabel: 'Median', showMinMaxByDefault: true },
   cpu_freq: { name: 'CPU Clock', color: getCssColor('--color-cpu-freq'), unit: ' MHz', hasMinMax: true, centerLabel: 'Median', showMinMaxByDefault: true },
-  memory: { name: 'Memory', color: getCssColor('--color-success'), unit: '%', hasUnitToggle: true, altUnit: ' GB' },
+  memory: { name: 'Memory', color: getCssColor('--color-success'), unit: '%', hasUnitToggle: true, altUnit: ' GiB' },
   network: { name: 'Network', color: getCssColor('--color-download'), unit: 'MB/s', dual: true, colors: [getCssColor('--color-download'), getCssColor('--color-upload')], hasMinMax: true },
   disk: { name: 'Disk I/O', color: getCssColor('--color-read'), unit: 'MB/s', dual: true, colors: [getCssColor('--color-read'), getCssColor('--color-write')], hasMinMax: true },
   gpu: { name: 'GPU', color: getCssColor('--color-gpu'), unit: '%', perDevice: true },
-  'gpu-mem': { name: 'GPU Memory', color: getCssColor('--color-gpu-mem'), unit: '%', hasUnitToggle: true, altUnit: ' GB', perDevice: true },
+  'gpu-mem': { name: 'GPU Memory', color: getCssColor('--color-gpu-mem'), unit: '%', hasUnitToggle: true, altUnit: ' GiB', perDevice: true },
   // sideField: /api/history leaves this record field out (it is heavy); the card fetches it alone.
   temps: { name: 'Temperatures', color: getCssColor('--color-warning'), unit: '°C', perDevice: true, sideField: 'temps' },
   // modeToggle: one button that switches the card into an alternative drawing (history.js createHistoryChart).
@@ -538,7 +538,7 @@ const HISTORY_METRICS = {
     colors: [getCssColor('--color-warning'), getCssColor('--color-load-5m'), getCssColor('--color-load-15m')],
     labels: ['1m', '5m', '15m']
   },
-  swap: { name: 'Swap', color: getCssColor('--color-swap'), unit: '%', hasUnitToggle: true, altUnit: ' GB' },
+  swap: { name: 'Swap', color: getCssColor('--color-swap'), unit: '%', hasUnitToggle: true, altUnit: ' GiB' },
   'network-interfaces': {
     name: 'Network Interfaces',
     color: getCssColor('--color-download'),
@@ -554,11 +554,11 @@ const HISTORY_METRICS = {
   'drive-usage': {
     name: 'Filesystems',
     color: getCssColor('--color-download'),
-    unit: '%',
+    unit: ' GiB',
     perDevice: true,
     fieldSelect: [
-      { key: 'percent', label: 'Space %', unit: '%' },
       { key: 'gb', label: 'Used / referenced (GiB)', unit: ' GiB' },
+      { key: 'percent', label: 'Space %', unit: '%' },
       { key: 'free_gb', label: 'Available (GiB)', unit: ' GiB' },
       { key: 'total_gb', label: 'Size (GiB)', unit: ' GiB' },
       { key: 'read_mbps', label: 'Filesystem read (MB/s)', unit: ' MB/s' },
@@ -578,10 +578,10 @@ const HISTORY_METRICS = {
     ],
   },
   zfs: {
-    name: 'ZFS Pools', color: getCssColor('--color-download'), unit: '%', perDevice: true,
+    name: 'ZFS Pools', color: getCssColor('--color-download'), unit: ' GiB', perDevice: true,
     fieldSelect: [
-      { key: 'percent', label: 'Capacity %', unit: '%' },
       { key: 'used_gb', label: 'Allocated (GiB)', unit: ' GiB' },
+      { key: 'percent', label: 'Capacity %', unit: '%' },
       { key: 'free_gb', label: 'Free (GiB)', unit: ' GiB' },
       { key: 'size_gb', label: 'Pool size (GiB)', unit: ' GiB' },
     ],
@@ -589,6 +589,22 @@ const HISTORY_METRICS = {
   'zfs-snapshots': {
     name: 'ZFS Snapshot Freshness', color: getCssColor('--color-warning'), unit: ' h', perDevice: true,
     fieldSelect: [{ key: 'age_hours', label: 'Newest qualifying snapshot age', unit: ' h' }],
+  },
+  'physical-drive-fill': {
+    name: 'Physical Drive Fill', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
+    fieldSelect: [
+      { key: 'used_gb', label: 'Used (GiB)', unit: ' GiB' },
+      { key: 'percent', label: 'Filesystem / pool fill %', unit: '%' },
+      { key: 'size_gb', label: 'Filesystem / pool size (GiB)', unit: ' GiB' },
+    ],
+  },
+  'zfs-datasets': {
+    name: 'ZFS Datasets', color: getCssColor('--color-download'), unit: ' GiB', perDevice: true,
+    fieldSelect: [
+      { key: 'used_gb', label: 'Used, including children and snapshots (GiB)', unit: ' GiB' },
+      { key: 'referenced_gb', label: 'Referenced (GiB)', unit: ' GiB' },
+      { key: 'snapshots_gb', label: 'Used by snapshots (GiB)', unit: ' GiB' },
+    ],
   },
   ping: { name: 'Ping', color: getCssColor('--color-ping-0'), unit: ' ms', multiLine: true, hasMinMax: true },
   // grid: not a chart. The card draws passed / failed checks per time bucket from this
@@ -602,7 +618,7 @@ const HISTORY_METRICS = {
     name: 'Top Processes', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'processes',
     fieldSelect: [
       { key: 'cpu_percent', label: 'CPU %', unit: '%' },
-      { key: 'rss_mb', label: 'Memory (MB)', unit: ' MB' },
+      { key: 'rss_mb', label: 'Memory (MiB)', unit: ' MiB' },
       { key: 'gpu_mem_mib', label: 'GPU memory (MiB)', unit: ' MiB' },
       { key: 'gpu_util_percent', label: 'GPU util %', unit: '%' },
       { key: 'disk_read_kbps', label: 'Disk read (KB/s)', unit: ' KB/s' },
@@ -896,9 +912,9 @@ function formatBytes(bytes) {
   const kb = bytes / 1024;
   const mb = kb / 1024;
   const gb = mb / 1024;
-  if (mb < 1) return kb.toFixed(1) + ' KB';
-  if (gb < 1) return mb.toFixed(1) + ' MB';
-  return gb.toFixed(1) + ' GB';
+  if (mb < 1) return kb.toFixed(1) + ' KiB';
+  if (gb < 1) return mb.toFixed(1) + ' MiB';
+  return gb.toFixed(1) + ' GiB';
 }
 
 function formatNetworkRate(kbps) {

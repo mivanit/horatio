@@ -68,8 +68,8 @@ function hardwareAlarms(data) {
     pluginStatus: fresh && current.sources.plugin_cards
       ? current.sources.plugin_cards.partial ? 'partial' : current.sources.plugin_cards.status : null,
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
-    unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
-    lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
+    unchecked: fresh ? [...hardware(current.held), ...hardware(current.latched)] : [], reviewed: fresh ? hardware(current.reviewed) : [],
+    lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed, ...(current.latched || [])].map(row =>
       ({ ...row, last_observed: current.sources[row.source]?.ts ?? current.now })) : [])]),
     info: current.notes || [], persistence: Object.values(current.persistence || {}) };
 }
@@ -105,7 +105,7 @@ function renderHardware(data) {
   // Header: the verdict, and the snapshot's OWN age (not when it was fetched).
   const valueEl = document.getElementById('hardware-value');
   valueEl.textContent = alarms.length ? `${alarms.length} issue${alarms.length === 1 ? '' : 's'}` :
-    unchecked.length ? `${unchecked.length} unchecked` : stateUnknown ? 'snapshot unavailable' :
+    unchecked.length ? `${unchecked.length} ${unchecked.some(row => row.cleared_at) ? 'awaiting closure' : 'unchecked'}` : stateUnknown ? 'snapshot unavailable' :
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
     stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
     pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
@@ -160,7 +160,7 @@ function renderHardware(data) {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
     const title = [from ? `Alarm since ${from}` : '', last ? `Not re-checked since ${last}` : ''].filter(Boolean).join('; ');
-    issues.push(`<div class="hw-row text-warning" title="${escapeHtml(title)}">${escapeHtml(h.text)}<br>Not re-checked${age ? ` for ${age}` : ''}</div>`);
+    issues.push(`<div class="hw-row text-warning" title="${escapeHtml(h.cleared_at ? `Cleared ${sinceText(h.cleared_at)}` : title)}">${escapeHtml(h.text)}<br>${h.cleared_at ? 'Cleared, not closed' : `Not re-checked${age ? ` for ${age}` : ''}`}</div>`);
     if (h.reviewed) {
       issues.push(hwRow('hw-note', 'Previously reviewed'));
       if (h.reviewed.note) issues.push(hwRow('hw-note', h.reviewed.note));
@@ -259,12 +259,12 @@ function alarmAction(row, current, stale = false) {
   const removed = row.retirement === 'collector' && ['state', 'sensors'].includes(row.source);
   if (row.kind === 'last_known' && !removed) return null;
   const pool = row.source === 'dashboard' && row.retirement === 'pool';
-  const action = row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool || removed ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
+  const action = Number.isFinite(row.cleared_at) || row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool || removed ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
   const capability = current?.[action === 'retire' ? 'retirement' : 'review'];
   if (!action || !capability?.supported || !Number.isFinite(row.since)) return null;
   const fresh = removed ? current.sources?.[row.source]?.status === 'missing' && current.sources[row.source].expected === false : action === 'retire' && !pool || current.sources?.[row.source]?.status === 'ok';
   return { action, enabled: !stale && fresh && capability.password_configured === true,
-    label: removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
+    label: row.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
     title: !fresh ? 'Fresh evidence is required for this action' : !capability.password_configured ? 'Configure the settings password to make changes' : 'Requires the settings password' };
 }
 function openAlarmReview(alarm) { openAlarmRetirement(alarm, 'review'); }
@@ -274,7 +274,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
   const review = action === 'review';
   const pool = alarm.retirement === 'pool';
   const removed = alarm.retirement === 'collector';
-  const title = review ? 'Mark evidence reviewed' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
+  const title = review ? 'Mark evidence reviewed' : alarm.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
   const popup = document.createElement('div');
   popup.className = 'history-settings-popup alarm-action-popup';
   popup.returnFocus = document.activeElement;
@@ -290,7 +290,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
     <div class="hw-note" id="ar-alarm"></div>
     <div class="hw-note">${review
       ? 'Move this evidence to reviewed. New evidence will bring it back.'
-      : removed ? 'Close this occurrence after uninstalling the collector. Its history stays; future faults are still monitored.' : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
+      : alarm.cleared_at ? 'Close this resolved occurrence. Its history stays; future faults are still monitored.' : removed ? 'Close this occurrence after uninstalling the collector. Its history stays; future faults are still monitored.' : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
     <label class="history-settings-row">Note (optional)
       <textarea id="ar-note" maxlength="2000" rows="3" placeholder="What did you check or change?"></textarea>
     </label>
@@ -305,6 +305,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
   popup.action = action;
   popup.alarm = { source: alarm.source, key: alarm.key, since: alarm.since,
     ...(removed ? { retirement: 'collector' } : {}),
+    ...(alarm.cleared_at ? { cleared_at: alarm.cleared_at } : {}),
     ...(review ? { evidence: [...alarm.evidence] } : { unchecked_since: removed ? undefined : alarm.unchecked_since }) };
   popup.querySelector('#ar-alarm').textContent = alarm.text;
   popup.querySelector('#ar-cancel').addEventListener('click', () => closeAlarmRetirement(popup));
@@ -582,8 +583,8 @@ function servicesGridHTML(d, hours, width) {
 
 // Alarm history shows recorded observations, never inferred continuous health.
 // Sources listed in /api/alarms without an event log here: service checks
-// keep their own history (the Services card), plugin cards keep none.
-const NO_EVENT_SOURCES = new Set(['services', 'plugin_cards']);
+// keep their own history (the Services card). Plugin alarms use this event log.
+const NO_EVENT_SOURCES = new Set(['services']);
 const ALARM_EVENT_LABELS = {
   raised: ['▲', 'Raised'], cleared: ['●', 'Cleared'],
   retired: ['■', 'Closed by operator'], expired: ['◇', 'Expired without re-check'],
@@ -591,6 +592,8 @@ const ALARM_EVENT_LABELS = {
 };
 const alarmIdentity = row => JSON.stringify([row.source, row.key]);
 function alarmEventLabel(event) {
+  if (event.reason === 'fault_returned') return 'Fault returned';
+  if (event.reason === 'severity') return 'Severity changed';
   if (event.event === 'reopened' && event.reason === 'evidence_unavailable') return 'Evidence unavailable; review no longer applies';
   if (event.reason === 'new_evidence') return 'New evidence';
   if (event.event === 'raised' && event.initial) return 'First observed';
@@ -625,7 +628,7 @@ function alarmHistoryGroups(data, current) {
     const group = add(event);
     if (group) { group.events.push(event); group.text = event.text; }
   }
-  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not rechecked']]) {
+  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['latched', 'Cleared, not closed'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not rechecked']]) {
     for (const row of Array.isArray(current?.[field]) ? current[field] : []) {
       if (NO_EVENT_SOURCES.has(row.source)) continue; // Services have their own history; plugins none.
       const group = add(row);
@@ -917,23 +920,19 @@ function renderPowerReadings(rows) {
   const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
   const label = row => row.id ? measurementDisplayLabel(row) : row.label;
   const visible = parts.filter(row => row.value > 0);
-  // Nothing to draw (say, only PSU input readings, which overlap the parts):
-  // say so rather than show an empty bar under a "measured components" caption.
-  if (!visible.length) {
-    setHtml(document.getElementById('power-bar'),
-      '<div class="power-meta">No per-part breakdown; individual readings are listed below.</div>');
-  } else setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
+  setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
     `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
   ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '')
     + '</div><div class="power-legend">' + visible.map((row, i) =>
     `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
-  ).join('') + '</div>' + (!total ? '<div class="power-meta">Measured components · whole-machine total unavailable</div>' : ''));
+  ).join('') + '</div>');
   setHtml(document.getElementById('power-readings'), rows.map(row => {
     const detail = [row.source, row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
     return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(measurementDisplayLabel(row))}</span><span>${Number.isFinite(row.value) ? row.value.toFixed(0) : '--'} W</span></div><div class="mail-muted">${escapeHtml(detail)}</div></div>`;
   }).join('') + (total && componentWatts > total.value ? '<p>Component readings exceed the whole-machine meter; showing that meter alone.</p>' : ''));
   const value = document.getElementById('power-value');
-  value.textContent = total ? `${Math.round(total.value)} W${psu ? ` (${(total.value / psu * 100).toFixed(0)}%)` : ''}` : 'Total unavailable';
+  value.textContent = total ? `${Math.round(total.value)} W${psu ? ` (${(total.value / psu * 100).toFixed(0)}%)` : ''}`
+    : parts.length ? `≥ ${Math.floor(componentWatts)} W` : 'Total unavailable';
   const warningWatts = powerWarningWatts(rows, total);
   const over = psu && warningWatts >= psu * warning;
   value.title = !total && psu ? `PSU warning uses measured CPU/GPU parts: at least ${Math.round(warningWatts)} W` : '';

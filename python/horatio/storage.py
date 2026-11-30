@@ -340,11 +340,16 @@ def filesystem_rows(
                 pool=source.split("/")[0],
                 size=None,
                 percent=None,
-                used=ds["referenced_bytes"] if ds else row.get("used"),
-                free=ds["available_bytes"] if ds else row.get("free"),
-                dataset_used_bytes=ds["used_bytes"] if ds else None,
-                quota_bytes=ds["quota_bytes"] if ds else None,
-                refquota_bytes=ds["refquota_bytes"] if ds else None,
+                used=ds.get("referenced_bytes", row.get("used"))
+                if ds
+                else row.get("used"),
+                free=ds.get("available_bytes", row.get("free"))
+                if ds
+                else row.get("free"),
+                dataset_used_bytes=ds.get("used_bytes") if ds else None,
+                usedbysnapshots_bytes=ds.get("usedbysnapshots_bytes") if ds else None,
+                quota_bytes=ds.get("quota_bytes") if ds else None,
+                refquota_bytes=ds.get("refquota_bytes") if ds else None,
             )
 
         def match(pattern: str) -> bool:

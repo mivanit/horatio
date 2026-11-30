@@ -5,6 +5,34 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+- Power keeps its bar and legend visible; individual meter details move into Info.
+  When no whole-machine meter is available, known components show a `≥` subtotal.
+- Storage history opens on used GiB. Filesystems' History menu offers filesystem
+  and ZFS dataset charts; Physical Drives offers fill and hardware charts. Existing
+  saved chart selections and history IDs remain unchanged.
+- Plugin-card warning/critical alarms now use persistent alarm history, keeping
+  occurrence start and initial severity across restarts. Failed or invalid runs
+  hold previous alarms; held plugin alarms support the existing retirement action.
+- New `alarm_latch` patterns (default `[]`) keep matching resolved collector,
+  host and plugin alarms visible as "cleared, not closed" until manual closure.
+- New `filesystem_alarms.capacity` and `.inodes` warning/critical percentage
+  settings default to 85/95. Non-ZFS filesystems enter the existing alarm lifecycle;
+  ZFS pools retain their own rules.
+- New ZFS Datasets history plots used, referenced and snapshot-used GiB.
+  Dataset GUID identity survives stale/failed metadata caches. Live dataset rows
+  distinguish used, referenced, shared available space and snapshot usage.
+- Physical-drive fill bars include used/size GiB; a separate Physical Drive Fill
+  history metric identifies each device/filesystem or device/pool pair. Valid pool
+  readings are no longer hidden by another pool's partial capacity status. Mirror
+  copies are not added to logical pool fill.
+- Plugin warning/critical row text is coloured. Byte formatting uses binary unit
+  labels. Plugin documentation explains public output and permanent stored labels.
+- Existing history IDs and series are unchanged; all new history views are additive.
+  No history is deleted or rewritten. Plugin evidence review and notifications remain
+  out of scope.
+
 ## [0.4.0] - 2026-11-30
 
 ### Summary

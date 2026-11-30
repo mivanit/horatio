@@ -72,6 +72,33 @@ async def _track_alarms_locked() -> None:
         await _track_alarms_once()
 
 
+def _observe_plugins(memory: dict[str, Any], now: float) -> list[dict[str, Any]]:
+    known = memory.get("plugin_cards", {}).get("alarms", {})
+    if not plugincards.STATES and not known:
+        return []
+    findings = plugincards.alarm_findings(known)
+    return alarm_state.observe_alarms(
+        memory, "plugin_cards", findings["alarm_items"], findings["checked"], now
+    )
+
+
+async def observe_plugin_alarms() -> None:
+    """Record every completed run, including runs between periodic tracker passes."""
+    await _finish_alarm_update(asyncio.create_task(_observe_plugins_locked()))
+
+
+async def _observe_plugins_locked() -> None:
+    global _alarm_memory_saved
+    async with _alarm_update_lock:
+        memory = json.loads(json.dumps(alarm_state._alarm_memory))
+        now = time.time()
+        events = _observe_plugins(memory, now)
+        await asyncio.to_thread(alarm_state._append_events, events)
+        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        alarm_state._alarm_memory = memory
+        _alarm_memory_saved = now
+
+
 async def _track_alarms_once() -> None:
     """One pass: every source that has something new since the last pass.
 
@@ -84,6 +111,7 @@ async def _track_alarms_once() -> None:
     state: dict[str, Any]
     sensors: dict[str, Any]
     hw: dict[str, Any] | None
+    await system.refresh_filesystem_capacity()
     state, sensors, hw = await asyncio.gather(
         asyncio.to_thread(system._get_storage_health),
         asyncio.to_thread(
@@ -151,6 +179,7 @@ async def _track_alarms_once() -> None:
             core.logger.exception(
                 "alarm history: cannot follow the server's own findings"
             )
+    events += _observe_plugins(memory, now)
     await asyncio.to_thread(alarm_state._append_events, events)
     collectors_moved: bool = any(
         memory.get(s, {}).get("ts") != alarm_state._alarm_memory.get(s, {}).get("ts")
@@ -256,12 +285,27 @@ async def alarms() -> Response:
             and body["sources"][row["source"]].get("expected") is False
         ):
             row["retirement"] = "collector"
-    # Plugin cards are listed like service checks: no event log, no retire/review.
-    plugin_rows: dict[str, Any] | None = plugincards.alarm_rows()
-    if plugin_rows is not None:
-        body["active"].extend(plugin_rows["active"])
-        body["last_known"].extend(plugin_rows["last_known"])
-        body["sources"]["plugin_cards"] = plugin_rows["source"]
+    plugin_known = alarm_state._alarm_memory.get("plugin_cards", {}).get("alarms", {})
+    if plugincards.STATES or plugin_known:
+        findings = plugincards.alarm_findings(plugin_known)
+        current_rows = alarm_state.alarm_rows(
+            "plugin_cards", findings["alarm_items"], alarm_state._alarm_memory
+        )
+        body["active"].extend(current_rows)
+        current_keys = {row["key"] for row in current_rows}
+        body["held"].extend(
+            row
+            for row in alarm_state.held_rows(
+                "plugin_cards", None, alarm_state._alarm_memory
+            )
+            if row["key"] not in current_keys
+        )
+        body["latched"] = [
+            row
+            for row in body["latched"]
+            if row["source"] != "plugin_cards" or row["key"] not in current_keys
+        ]
+        body["sources"]["plugin_cards"] = findings["source"]
     return core.json_response(body)
 
 
@@ -370,6 +414,7 @@ async def _retire_held_alarm(
     note: str = "",
     action_id: str | None = None,
     removed: bool = False,
+    cleared_at: float | None = None,
 ) -> ActionResult:
     """Forget one held occurrence, never suppress future observations of its key."""
     global _alarm_memory_saved
@@ -379,7 +424,10 @@ async def _retire_held_alarm(
         )
         if (
             entry.get("since") != since
-            or not removed
+            or cleared_at is not None
+            and entry.get("cleared_at") != cleared_at
+            or cleared_at is None
+            and not removed
             and entry.get("unchecked_since") != unchecked_since
         ):
             return _result(
@@ -392,6 +440,8 @@ async def _retire_held_alarm(
         try:
             if source == "dashboard":
                 current = await asyncio.to_thread(alarm_state.server_findings, False)
+            elif source == "plugin_cards":
+                current = plugincards.alarm_findings()
             else:
                 current = await asyncio.to_thread(
                     system._get_storage_health,
@@ -437,6 +487,8 @@ async def _retire_held_alarm(
             **(
                 {"reason": "collector_removed"}
                 if removed
+                else {"reason": "latched", "cleared_at": cleared_at}
+                if cleared_at is not None
                 else {"unchecked_since": unchecked_since}
             ),
             **({"note": note} if note else {}),
@@ -569,6 +621,12 @@ async def _apply_alarm_action(
         )
     note = note.strip()
     if action == "retire":
+        if "cleared_at" in body:
+            if not alarm_state._epoch(body["cleared_at"]):
+                return _result(400, error="cleared_at must identify a latched alarm")
+            return await _retire_held_alarm(
+                source, key, since, None, note, action_id, cleared_at=body["cleared_at"]
+            )
         if source == "dashboard" and _missing_pool_name(key):
             return await _retire_pool_alarm(key, since, note, action_id)
         unchecked_since = body.get("unchecked_since")

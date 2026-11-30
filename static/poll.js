@@ -604,7 +604,7 @@ async function fetchDataOnce() {
             `<span class="gpu-reading" data-tip="${escapeHtml(g._label)}"><span id="gpu-usage-${i}">--</span>%</span>`
           ).join(' · ');
           gpuMemValueEl.innerHTML = validGpus.map((g, i) =>
-            `<span class="gpu-reading" data-tip="${escapeHtml(g._label)}"><span id="gpu-mem-used-${i}">--</span> / <span id="gpu-mem-total-${i}">--</span> GB</span>`
+            `<span class="gpu-reading" data-tip="${escapeHtml(g._label)}"><span id="gpu-mem-used-${i}">--</span> / <span id="gpu-mem-total-${i}">--</span> GiB</span>`
           ).join(' · ');
         }
 

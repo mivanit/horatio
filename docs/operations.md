@@ -219,6 +219,15 @@ installer's `.build` stamp; it is `unknown` when no Git build stamp is available
 
 ### History identities across upgrades
 
+To chart space over time, use **H** on Filesystems to choose filesystem or ZFS
+dataset history, **H** on Physical Drives to choose fill or hardware history, and
+**H** on ZFS Pools for pool history. New space charts start with used GiB; the
+field selector also offers other available quantities, including filesystem/pool
+size or dataset referenced/snapshot usage. Existing saved field selections are
+preserved. Drive-fill series describe the associated filesystem or pool, not
+physical block allocation; do not sum them across mirror members. Older records
+without the requested readings remain gaps.
+
 New Python sensor records use `sensor_schema: 1` with source-qualified IDs and
 recorded labels, units and thresholds. GPU UUIDs and SMART serials provide hardware
 identity when available. A hwmon path or BMC entity identifies a source channel,
@@ -246,6 +255,17 @@ metadata on demand, not record contents. Measurement errors are shown explicitly
 History remains intentionally permanent; storage reporting never prunes files.
 
 ## Alarms
+
+Plugin-card alarms also use this persistent lifecycle and event log, with source
+`plugin_cards` and the existing `card/<entry>.<card>` keys. Failed runs hold prior
+alarms; a successful clear closes them unless `alarm_latch` matches. The optional
+[`alarm_latch`](configuration.md#alarm-lifecycle) setting retains resolved alarms
+as **Cleared, not closed**, with a password-protected closure action. This is
+different from an unchecked fault: the recovery was observed and logged, but an
+operator still needs to close it. Returning faults reopen it. No history is deleted.
+
+Non-ZFS filesystem byte/inode capacity checks also use this lifecycle, as
+`dashboard` alarms. Their configurable warning/critical defaults are 85%/95%.
 
 `events.jsonl` covers hardware and host alarms: the two root collectors' (by the `key`
 each gives in `alarm_items`) and the server's own fan rules and host checks. Each line has `timestamp`,
