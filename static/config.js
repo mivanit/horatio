@@ -850,13 +850,17 @@ function worstCoreTemperature(entries) {
 }
 
 function formatTimeAgo(timestamp) {
-  if (!timestamp) return '';
-  const secs = Math.floor((Date.now() - timestamp) / 1000);
-  if (secs < 60) return secs + 's ago';
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return mins + 'm ago';
-  const hours = Math.floor(mins / 60);
-  return hours + 'h ago';
+  return timestamp ? formatAgeSeconds((Date.now() - timestamp) / 1000) : '';
+}
+
+// Keep relative ages readable without changing the underlying timestamps.
+function formatAgeSeconds(seconds) {
+  if (!Number.isFinite(seconds)) return '';
+  const secs = Math.max(0, Math.floor(seconds));
+  if (secs < 10) return '<10s ago';
+  if (secs < 60) return Math.floor(secs / 10) * 10 + 's ago';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+  return Math.floor(secs / 3600) + 'h ago';
 }
 
 function updateCacheDisplay(cardId, cacheKey) {

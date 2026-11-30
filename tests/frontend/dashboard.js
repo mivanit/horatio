@@ -1770,10 +1770,10 @@ async function testCaptureCacheAge() {
   const capturedAt = name => evaluate(context, `${name}Capture.lastCaptureTime`);
   const url = name => `/api/${name}-processes?duration=${name === 'network' ? 3 : 1}`;
   now = 120000;  // A manual refresh of another card reuses a still-valid 17-second-old result.
-  assert.equal(timestamp('network'), '17s ago');
+  assert.equal(timestamp('network'), '10s ago');
   await context.fetchSlowData();
   for (const name of ['network', 'disk']) {
-    assert.equal(timestamp(name), '17s ago', 'cache reuse preserves the capture age');
+    assert.equal(timestamp(name), '10s ago', 'cache reuse preserves the capture age');
     assert.equal(capturedAt(name), 103000);
     assert.equal(calls[url(name)], 1, 'the cached poll did not perform another capture');
   }
@@ -1796,7 +1796,7 @@ async function testCaptureCacheAge() {
   for (const name of ['network', 'disk']) {
     assert.equal(calls[url(name)], 4, 'the poll after a long capture still re-captures');
   }
-  assert.equal(timestamp('network'), '0s ago', 'a fresh capture advances the timestamp');
+  assert.equal(timestamp('network'), '<10s ago', 'a fresh capture advances the timestamp');
   assert.equal(capturedAt('disk'), now);
   captureError = true;
   now = 240000;

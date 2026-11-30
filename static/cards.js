@@ -524,7 +524,8 @@ function renderDriveHealth(data) {
     const temp = tempReading && Number.isFinite(tempReading.value)
       ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
     const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
-    const model = [d.model, d.size_bytes ? gb(d.size_bytes) : ''].filter(Boolean).join(' · ');
+    const size = d.size_bytes ? gb(d.size_bytes) : '';
+    const model = [d.model, size].filter(Boolean).join(' · ');
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
     // and the collector's notes about this drive ("no self-test on record").
     const sub = [];
@@ -567,9 +568,9 @@ function renderDriveHealth(data) {
     return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
       `<div class="drive-tile-main">` +
         `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
-        `<span class="drive-tile-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span>` +
-        `<span>${temp}</span><span>${usage}</span><span><button class="drive-test-toggle" aria-controls="${detailId}" aria-expanded="${expanded}" title="SMART status and test details">${verdict}</button></span>` +
+        `<span>${temp}</span><span><button class="drive-test-toggle" aria-controls="${detailId}" aria-expanded="${expanded}" title="SMART status and test details">${verdict}</button></span>` +
       `</div>` +
+      `<div class="drive-tile-description"><span class="drive-tile-model" title="${escapeHtml(model)}"><span>${escapeHtml(d.model || '')}</span>${size ? `<span class="drive-tile-size">${escapeHtml(size)}</span>` : ''}</span>${usage}</div>` +
       `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
       driveCapacityHTML(d, data) +
       (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
@@ -709,8 +710,10 @@ function renderDrives(data) {
           <span class="drive-usage-stats">${space}</span>
         </div>
         ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
-        <div class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</div>
-        <div class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</div>
+        <div class="drive-usage-footer">
+          <span class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</span>
+          <span class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</span>
+        </div>
         ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
           ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)</div>` : ''}
       </div>`;

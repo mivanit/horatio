@@ -78,6 +78,7 @@ function makeContext({ savedOrder = null } = {}) {
   });
   vm.runInContext(between(config, 'function escapeHtml', '// Connection state'), context);
   vm.runInContext(between(app, 'function guard', '// Labels are presentation'), context);
+  vm.runInContext(between(config, 'function formatTimeAgo', 'function updateCacheDisplay'), context);
   vm.runInContext(plugin, context);
   return context;
 }

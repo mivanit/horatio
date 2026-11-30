@@ -33,8 +33,7 @@ function pluginCardNumber(value, unit) {
 function pluginCardAgeText(ts) {
   if (!Number.isFinite(ts) || !pluginCardsClock) return '';
   const now = pluginCardsClock.now + (Date.now() - pluginCardsClock.at) / 1000;
-  const age = Math.max(0, Math.round(now - ts));
-  return age < 60 ? `${age}s ago` : age < 3600 ? `${Math.round(age / 60)}m ago` : `${Math.round(age / 3600)}h ago`;
+  return formatAgeSeconds(now - ts);
 }
 
 // /api/plugin-cards on the fast loop (fetchDataOnce).

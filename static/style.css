@@ -2115,8 +2115,6 @@ a.svc-label:hover { text-decoration: underline; }
 .card-header h2 { margin-right: auto; }
 .card-header .value { white-space: nowrap; }
 .snapshot-time { font-size: 10px; color: var(--text-muted); }
-.drive-tile-model { grid-row: 2; grid-column: 1 / -1; }
-.drive-tile-main > span:nth-child(4) { grid-row: 3; grid-column: 1 / -1; }
 .drive-rate, .power-legend span { white-space: nowrap; }
 .drive-tests { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
 .drive-tests dt { color: var(--text-muted); font-size: 10px; margin-bottom: 3px; }
@@ -2144,3 +2142,14 @@ a.svc-label:hover { text-decoration: underline; }
 .drive-test-panel[hidden] { display: none; }
 .drive-capacity { font-size: 11px; margin-top: 4px; }
 .drive-capacity .drive-usage-header { margin-bottom: 3px; }
+
+.page-footer { display: flex; align-items: baseline; justify-content: center; gap: 12px; }
+.page-footer a { color: var(--text-secondary); text-decoration: none; }
+.page-footer a:hover { text-decoration: underline; }
+.drive-tile-description { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.drive-tile-description .drive-tile-model { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.drive-tile-model > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.drive-tile-size, .drive-tile-description .drive-rate { flex-shrink: 0; }
+.drive-usage-footer { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.drive-usage-footer .mail-muted { min-width: 0; overflow-wrap: anywhere; }
+.drive-usage-footer .drive-usage-percent, .drive-usage-stats { margin-left: auto; text-align: right; }
