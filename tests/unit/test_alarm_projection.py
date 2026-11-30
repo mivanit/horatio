@@ -11,18 +11,18 @@ import pytest
 
 
 def test_source_loss_retains_evidence_without_granting_actions() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
     item = {"key": "journal/x", "text": "I/O failure", "evidence": ["one"]}
-    server.observe_alarms(memory, "state", [item], ["journal"], 1000)
+    alarm_state.observe_alarms(memory, "state", [item], ["journal"], 1000)
     memory["state"]["alarms"]["journal/x"]["reviewed"] = {
         "timestamp": 1010,
         "note": "Checked",
         "evidence": ["one"],
     }
     before = json.dumps(memory, sort_keys=True)
-    result = server.alarms_snapshot(
+    result = alarm_state.alarms_snapshot(
         1100,
         {"status": "error", "expected": True, "detail": "bad JSON"},
         {"status": "missing", "expected": False},
@@ -42,13 +42,13 @@ def test_source_loss_retains_evidence_without_granting_actions() -> None:
 
 
 def test_returning_source_uses_current_evidence() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
-    server.observe_alarms(
+    alarm_state.observe_alarms(
         memory, "sensors", [{"key": "fan/a", "text": "Old fault"}], [], 1000
     )
-    result = server.alarms_snapshot(
+    result = alarm_state.alarms_snapshot(
         1200,
         {"status": "missing"},
         {"status": "ok", "alarm_items": [{"key": "fan/a", "text": "Current fault"}]},
@@ -64,10 +64,10 @@ def test_returning_source_uses_current_evidence() -> None:
 
 @pytest.mark.parametrize("status", ["pending", "error", "stale"])
 def test_partial_dashboard_keeps_supplied_faults(status: str) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
-    result = server.alarms_snapshot(
+    result = alarm_state.alarms_snapshot(
         1200,
         {"status": "missing"},
         {"status": "missing"},
@@ -87,39 +87,38 @@ def test_partial_dashboard_keeps_supplied_faults(status: str) -> None:
 def test_persistence_errors_remain_visible_without_event_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import system, zfs
+    from horatio import alarm_state, alarms, system, zfs
 
     broken = tmp_path / "memory.json"
     broken.write_text('{"broken":')
-    assert server._load_alarm_memory(broken) == {}
-    server._save_alarm_memory({}, broken)
+    assert alarm_state._load_alarm_memory(broken) == {}
+    alarm_state._save_alarm_memory({}, broken)
     assert (
-        "memory_read" in server._alarm_io_errors
+        "memory_read" in alarm_state._alarm_io_errors
     )  # a later save cannot restore lost evidence
     blocked = tmp_path / "not-a-directory"
     blocked.write_text("file")
     with pytest.raises(OSError):
-        server._save_alarm_memory({}, blocked / "state.json")
-    assert "memory_write" in server._alarm_io_errors
+        alarm_state._save_alarm_memory({}, blocked / "state.json")
+    assert "memory_write" in alarm_state._alarm_io_errors
     with pytest.raises(OSError):
-        server._append_events([{"event": "raised"}], blocked / "events.jsonl")
-    assert "events_write" in server._alarm_io_errors
+        alarm_state._append_events([{"event": "raised"}], blocked / "events.jsonl")
+    assert "events_write" in alarm_state._alarm_io_errors
     zfs._write_seen(blocked / "pools.json", {"tank"})
     assert "pools_write" in zfs.persistence_errors
     monkeypatch.setattr(system, "_get_storage_health", lambda *a: {"status": "missing"})
-    monkeypatch.setattr(server, "_collector_expected", lambda *a: False)
+    monkeypatch.setattr(alarm_state, "_collector_expected", lambda *a: False)
     monkeypatch.setattr(
-        server, "server_findings", lambda *a: {"alarm_items": [], "notes": []}
+        alarm_state, "server_findings", lambda *a: {"alarm_items": [], "notes": []}
     )
-    monkeypatch.setattr(server, "_read_events", lambda: [])
-    result = json.loads(bytes(asyncio.run(server.alarms()).body))
+    monkeypatch.setattr(alarm_state, "_read_events", lambda: [])
+    result = json.loads(bytes(asyncio.run(alarms.alarms()).body))
     assert set(result["persistence"]) >= {
         "memory_read",
         "memory_write",
         "events_write",
         "pools_write",
     }
-    server._save_alarm_memory({}, broken)
-    assert "memory_write" not in server._alarm_io_errors
-    assert "memory_read" in server._alarm_io_errors
+    alarm_state._save_alarm_memory({}, broken)
+    assert "memory_write" not in alarm_state._alarm_io_errors
+    assert "memory_read" in alarm_state._alarm_io_errors

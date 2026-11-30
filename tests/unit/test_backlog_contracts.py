@@ -13,8 +13,8 @@ import pytest
 def test_future_snapshot_cannot_supply_fresh_alarms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from horatio import alarm_state, system
     from horatio import app as server
-    from horatio import system
 
     monkeypatch.setattr(server.time, "time", lambda: 1000)
     path = tmp_path / "snapshot.json"
@@ -23,11 +23,11 @@ def test_future_snapshot_cannot_supply_fresh_alarms(
     )
     snapshot = system._get_storage_health(str(path))
     assert snapshot["status"] == "error" and "future" in snapshot["detail"]
-    assert server._collector_alarms(snapshot) is None
+    assert alarm_state._collector_alarms(snapshot) is None
 
 
 def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {
         "dashboard": {
@@ -38,11 +38,11 @@ def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> No
         }
     }
     path = tmp_path / "alarms.json"
-    server._save_alarm_memory(memory, path)
-    assert server._load_alarm_memory(path) == memory
+    alarm_state._save_alarm_memory(memory, path)
+    assert alarm_state._load_alarm_memory(path) == memory
     memory["dashboard"]["zfs_observed_at"] = float("nan")
-    server._save_alarm_memory(memory, path)
-    assert "zfs_observed_at" not in server._load_alarm_memory(path)["dashboard"]
+    alarm_state._save_alarm_memory(memory, path)
+    assert "zfs_observed_at" not in alarm_state._load_alarm_memory(path)["dashboard"]
 
 
 def test_gpu_identity_survives_index_change() -> None:

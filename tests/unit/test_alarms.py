@@ -28,11 +28,11 @@ def kinds(events: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
 
 
 def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     known: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
-    known, events = server.track_alarms(
+    known, events = alarm_state.track_alarms(
         None, [item("disk", "sde: reallocated=8", 8)], [], 100, 1
     )
     assert known == {
@@ -48,7 +48,7 @@ def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -
 
     # Still there with another text and the same value: nothing happened.
     same: dict[str, dict[str, Any]]
-    same, events = server.track_alarms(
+    same, events = alarm_state.track_alarms(
         known, [item("disk", "sdf: reallocated=8", 8)], [], 200, 1
     )
     assert events == []
@@ -61,7 +61,7 @@ def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -
 
     # The counter moved, and a second alarm appeared: that one has a real start.
     moved: dict[str, dict[str, Any]]
-    moved, events = server.track_alarms(
+    moved, events = alarm_state.track_alarms(
         same,
         [item("disk", "sdf: reallocated=9", 9), item("md", "md0: DEGRADED")],
         [],
@@ -81,21 +81,21 @@ def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -
         {"event": "raised", "key": "md", "text": "md0: DEGRADED", "since": 300},
     ]
     # Junk in a snapshot is skipped, not tracked.
-    assert server.track_alarms({}, ["x", {"text": "no key"}, item("ok")], [], 1, 1)[
-        0
-    ].keys() == {"ok"}
+    assert alarm_state.track_alarms(
+        {}, ["x", {"text": "no key"}, item("ok")], [], 1, 1
+    )[0].keys() == {"ok"}
 
 
 def test_gone_is_cleared_only_when_checked() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    known: dict[str, dict[str, Any]] = server.track_alarms(
+    known: dict[str, dict[str, Any]] = alarm_state.track_alarms(
         {}, [item("smart/S1/health"), item("unit/x.service")], [], 100, 1
     )[0]
     # The drive is asleep (not in `checked`); the unit list was read.
     after: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
-    after, events = server.track_alarms(known, [], ["unit"], 1000, 1)
+    after, events = alarm_state.track_alarms(known, [], ["unit"], 1000, 1)
     assert events == [
         {
             "event": "cleared",
@@ -115,10 +115,10 @@ def test_gone_is_cleared_only_when_checked() -> None:
         }
     }
     # Still asleep: the first unchecked time stays. Awake and failing: the same alarm.
-    after, events = server.track_alarms(after, [], ["unit"], 2000, 1)
+    after, events = alarm_state.track_alarms(after, [], ["unit"], 2000, 1)
     assert (after["smart/S1/health"]["unchecked_since"], events) == (1000, [])
     back: dict[str, dict[str, Any]]
-    back, events = server.track_alarms(
+    back, events = alarm_state.track_alarms(
         after, [item("smart/S1/health")], ["smart/S1"], 3000, 1
     )
     assert (back["smart/S1/health"], events) == (
@@ -126,32 +126,32 @@ def test_gone_is_cleared_only_when_checked() -> None:
         [],
     )
     # A prefix covers a key only at a "/" boundary.
-    assert server.track_alarms(known, [], ["smart/S", "uni"], 1000, 1)[1] == []
+    assert alarm_state.track_alarms(known, [], ["smart/S", "uni"], 1000, 1)[1] == []
     # Asleep for more than 30 days: dropped, and the log says so.
-    late: float = 1000 + server.ALARM_HELD_EXPIRE_SEC + 1
-    after, events = server.track_alarms(after, [], [], late, 1)
+    late: float = 1000 + alarm_state.ALARM_HELD_EXPIRE_SEC + 1
+    after, events = alarm_state.track_alarms(after, [], [], late, 1)
     assert after == {} and kinds(events) == [("expired", "smart/S1/health")]
     assert events[0]["unchecked_since"] == 1000
     # `checked` None: a source that judges everything every time.
-    assert kinds(server.track_alarms(known, [], None, 500, 1)[1]) == [
+    assert kinds(alarm_state.track_alarms(known, [], None, 500, 1)[1]) == [
         ("cleared", "smart/S1/health"),
         ("cleared", "unit/x.service"),
     ]
 
 
 def test_a_flapping_alarm_must_be_absent_three_times_to_clear() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    known: dict[str, dict[str, Any]] = server.track_alarms(
+    known: dict[str, dict[str, Any]] = alarm_state.track_alarms(
         {}, [item("gpu/0/temp/core")], [], 100, 3
     )[0]
     events: list[dict[str, Any]]
     now: int
     for now, absent in ((160, 1), (220, 2)):
-        known, events = server.track_alarms(known, [], ["gpu"], now, 3)
+        known, events = alarm_state.track_alarms(known, [], ["gpu"], now, 3)
         assert (known["gpu/0/temp/core"]["absent"], events) == (absent, [])
     # Back before the third: the same alarm, the same start, no line written.
-    known, events = server.track_alarms(
+    known, events = alarm_state.track_alarms(
         known, [item("gpu/0/temp/core")], ["gpu"], 280, 3
     )
     assert (known["gpu/0/temp/core"], events) == (
@@ -159,52 +159,52 @@ def test_a_flapping_alarm_must_be_absent_three_times_to_clear() -> None:
         [],
     )
     for now in (340, 400):
-        known, events = server.track_alarms(known, [], ["gpu"], now, 3)
-    known, events = server.track_alarms(known, [], ["gpu"], 460, 3)
+        known, events = alarm_state.track_alarms(known, [], ["gpu"], now, 3)
+    known, events = alarm_state.track_alarms(known, [], ["gpu"], 460, 3)
     assert known == {} and kinds(events) == [("cleared", "gpu/0/temp/core")]
 
 
 def test_a_clear_after_a_reboot_says_so_however_late_it_comes() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     # The 60 s source clears on the third absence, long after the first snapshot
     # of the new boot: the alarm remembers the boot it was last seen on.
-    known: dict[str, dict[str, Any]] = server.track_alarms(
+    known: dict[str, dict[str, Any]] = alarm_state.track_alarms(
         {}, [item("gpu/0/ecc")], [], 100, 3, "boot-a"
     )[0]
     assert known["gpu/0/ecc"]["boot"] == "boot-a"
     events: list[dict[str, Any]] = []
     now: int
     for now in (160, 220, 280):
-        known, events = server.track_alarms(known, [], ["gpu"], now, 3, "boot-b")
+        known, events = alarm_state.track_alarms(known, [], ["gpu"], now, 3, "boot-b")
     assert [(e["event"], e.get("after_boot")) for e in events] == [("cleared", True)]
     # The same boot throughout, or a boot nobody named: not said.
     for boots in (("boot-a", "boot-a"), ("boot-a", None), (None, "boot-b")):
-        known = server.track_alarms({}, [item("x")], [], 100, 1, boots[0])[0]
+        known = alarm_state.track_alarms({}, [item("x")], [], 100, 1, boots[0])[0]
         assert (
             "after_boot"
-            not in server.track_alarms(known, [], ["x"], 200, 1, boots[1])[1][0]
+            not in alarm_state.track_alarms(known, [], ["x"], 200, 1, boots[1])[1][0]
         )
     # Still there on the new boot: it belongs to that boot from now on.
-    known = server.track_alarms({}, [item("x")], [], 100, 1, "boot-a")[0]
-    known = server.track_alarms(known, [item("x")], [], 200, 1, "boot-b")[0]
+    known = alarm_state.track_alarms({}, [item("x")], [], 100, 1, "boot-a")[0]
+    known = alarm_state.track_alarms(known, [item("x")], [], 200, 1, "boot-b")[0]
     assert (
         "after_boot"
-        not in server.track_alarms(known, [], ["x"], 300, 1, "boot-b")[1][0]
+        not in alarm_state.track_alarms(known, [], ["x"], 300, 1, "boot-b")[1][0]
     )
 
 
 def test_hidden_keys_stay_and_everything_else_under_a_checked_prefix_goes() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     # A journal storm: ten messages known, the collector prints eight and says
     # the other two still exist. Next run, five of the ten are no longer there.
-    known: dict[str, dict[str, Any]] = server.track_alarms(
+    known: dict[str, dict[str, Any]] = alarm_state.track_alarms(
         {}, [item(f"journal/{n}") for n in range(10)], ["journal"], 100, 1
     )[0]
     after: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
-    after, events = server.track_alarms(
+    after, events = alarm_state.track_alarms(
         known,
         [item(f"journal/{n}") for n in range(3)],
         ["journal"],
@@ -219,25 +219,30 @@ def test_hidden_keys_stay_and_everything_else_under_a_checked_prefix_goes() -> N
 
 
 def test_odd_input_is_dropped_not_tracked_wrongly() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     known: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
     # The same key twice in one snapshot: the first one counts, and the next
     # snapshot does not raise it again.
     twice: list[dict[str, Any]] = [item("k", "first", 1), item("k", "second", 2)]
-    known, events = server.track_alarms({}, twice, [], 100, 1)
+    known, events = alarm_state.track_alarms({}, twice, [], 100, 1)
     assert (known["k"]["text"], kinds(events)) == ("first", [("raised", "k")])
-    assert server.track_alarms(known, twice, [], 200, 1)[1] == []
+    assert alarm_state.track_alarms(known, twice, [], 200, 1)[1] == []
     # A value that is not a count or a word is not kept (NaN would also make the
     # API's JSON unreadable, and never equal itself).
     nan: dict[str, Any] = {"key": "n", "text": "t", "value": float("nan")}
-    known, events = server.track_alarms(
+    known, events = alarm_state.track_alarms(
         {}, [nan, {"key": "l", "text": "t", "value": [1]}], [], 100, 1
     )
     assert "value" not in known["n"] and "value" not in known["l"]
-    assert server.track_alarms(known, [nan], ["l"], 200, 1)[1][0]["event"] == "cleared"
-    assert server.alarm_rows("state", [nan, {"key": ["x"], "text": "T"}], {})[1] == {
+    assert (
+        alarm_state.track_alarms(known, [nan], ["l"], 200, 1)[1][0]["event"]
+        == "cleared"
+    )
+    assert alarm_state.alarm_rows("state", [nan, {"key": ["x"], "text": "T"}], {})[
+        1
+    ] == {
         "source": "state",
         "key": None,
         "text": "T",
@@ -245,31 +250,37 @@ def test_odd_input_is_dropped_not_tracked_wrongly() -> None:
         "since": None,
         "initial": None,
     }
-    assert server.alarm_rows("state", None, {}, texts="not a list") == []
+    assert alarm_state.alarm_rows("state", None, {}, texts="not a list") == []
     # The clock stepped back between raise and clear: no negative duration.
-    known = server.track_alarms({}, [item("c")], [], 5000, 1)[0]
-    assert server.track_alarms(known, [], ["c"], 4000, 1)[1][0]["active_for_s"] == 0
+    known = alarm_state.track_alarms({}, [item("c")], [], 5000, 1)[0]
+    assert (
+        alarm_state.track_alarms(known, [], ["c"], 4000, 1)[1][0]["active_for_s"] == 0
+    )
 
 
 def test_unchecked_observations_reset_the_clear_count() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    known: dict[str, dict[str, Any]] = server.track_alarms({}, [item("x")], [], 0, 3)[0]
+    known: dict[str, dict[str, Any]] = alarm_state.track_alarms(
+        {}, [item("x")], [], 0, 3
+    )[0]
     events: list[dict[str, Any]] = []
     # Even two healthy readings are discarded when the next snapshot is unknown.
     for start in (0, 180):
         for offset, absent in ((60, 1), (120, 2)):
-            known, events = server.track_alarms(known, [], ["x"], start + offset, 3)
+            known, events = alarm_state.track_alarms(
+                known, [], ["x"], start + offset, 3
+            )
             assert (known["x"]["absent"], events) == (absent, [])
-        known, events = server.track_alarms(known, [], [], start + 180, 3)
+        known, events = alarm_state.track_alarms(known, [], [], start + 180, 3)
         assert events == [] and "absent" not in known["x"]
         assert known["x"]["since"] == 0
 
     # Three consecutive checked, healthy observations still clear it normally.
     for now, absent in ((420, 1), (480, 2)):
-        known, events = server.track_alarms(known, [], ["x"], now, 3)
+        known, events = alarm_state.track_alarms(known, [], ["x"], now, 3)
         assert (known["x"]["absent"], events) == (absent, [])
-    known, events = server.track_alarms(known, [], ["x"], 540, 3)
+    known, events = alarm_state.track_alarms(known, [], ["x"], 540, 3)
     assert kinds(events) == [("cleared", "x")] and known == {}
 
 
@@ -277,7 +288,7 @@ def test_unchecked_observations_reset_the_clear_count() -> None:
 
 
 def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
     boot: dict[str, Any] = {
@@ -285,7 +296,7 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
         "kernel": "6.8.0-149",
         "previous": {"clean": False},
     }
-    first: list[dict[str, Any]] = server.observe_alarms(
+    first: list[dict[str, Any]] = alarm_state.observe_alarms(
         memory,
         "state",
         [item("ecc/uncorrectable", "ECC: 1", 1)],
@@ -309,7 +320,7 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
     assert memory["state"]["ts"] == 1000 and memory["state"]["boot_id"] == "b1"
     # 15 minutes later, nothing new: no lines.
     assert (
-        server.observe_alarms(
+        alarm_state.observe_alarms(
             memory,
             "state",
             [item("ecc/uncorrectable", "ECC: 1", 1)],
@@ -320,7 +331,7 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
         == []
     )
     # Three hours later, on a new boot whose counters start from zero.
-    later: list[dict[str, Any]] = server.observe_alarms(
+    later: list[dict[str, Any]] = alarm_state.observe_alarms(
         memory, "state", [], ["ecc"], 1900 + 3 * 3600, "b2", boot
     )
     assert [(e["event"], e["source"]) for e in later] == [
@@ -336,27 +347,27 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
     assert later[2]["after_boot"] is True
     assert "boot" not in later[2], "which boot an alarm was seen on is not for the log"
     # The 60 s source calls three missed minutes a gap; two are not.
-    server.observe_alarms(memory, "sensors", [], [], 1000)
-    assert server.observe_alarms(memory, "sensors", [], [], 1120) == []
-    assert kinds(server.observe_alarms(memory, "sensors", [], [], 1400)) == [
+    alarm_state.observe_alarms(memory, "sensors", [], [], 1000)
+    assert alarm_state.observe_alarms(memory, "sensors", [], [], 1120) == []
+    assert kinds(alarm_state.observe_alarms(memory, "sensors", [], [], 1400)) == [
         ("gap", None)
     ]
 
 
 def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     path: Path = tmp_path / "logs" / "alarms-state.json"
-    assert server._load_alarm_memory(path) == {}, "no file yet"
+    assert alarm_state._load_alarm_memory(path) == {}, "no file yet"
     memory: dict[str, Any] = {}
-    server.observe_alarms(memory, "state", [item("a")], [], 1000, "b1")
-    server._save_alarm_memory(memory, path)
-    assert server._load_alarm_memory(path) == memory
+    alarm_state.observe_alarms(memory, "state", [item("a")], [], 1000, "b1")
+    alarm_state._save_alarm_memory(memory, path)
+    assert alarm_state._load_alarm_memory(path) == memory
     assert [p.name for p in path.parent.iterdir()] == ["alarms-state.json"], (
         "no temp file left"
     )
     path.write_text("{not json")
-    assert server._load_alarm_memory(path) == {}
+    assert alarm_state._load_alarm_memory(path) == {}
     # One entry that makes no sense costs only itself, not every later pass.
     good: dict[str, Any] = memory["state"]["alarms"]["a"]
     odd: dict[str, Any] = {
@@ -370,7 +381,7 @@ def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> No
     path.write_text(
         json.dumps({"state": {**memory["state"], "boot_id": 7, "alarms": odd}})
     )
-    assert server._load_alarm_memory(path) == {
+    assert alarm_state._load_alarm_memory(path) == {
         "state": {"ts": 1000, "boot_id": None, "alarms": {"a": good}}
     }
     # Only what the tracker could have written is taken back.
@@ -383,7 +394,7 @@ def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> No
             }
         )
     )
-    assert server._load_alarm_memory(path).keys() == {"state"}
+    assert alarm_state._load_alarm_memory(path).keys() == {"state"}
 
 
 def snapshot(
@@ -402,8 +413,7 @@ def snapshot(
 
 
 def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, alarms, system
 
     disk: dict[str, Any] = item("smart/S1/reallocated", "sde: reallocated=8", 8)
     world: dict[str, Any] = {
@@ -420,7 +430,7 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
         ],
     )
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "get_hw_sensors",
         lambda: {
             "alarm_items": world["fans"],
@@ -429,14 +439,16 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
     )
 
     def log() -> list[tuple[str, str, str | None]]:
-        return [(e["source"], e["event"], e.get("key")) for e in server._read_events()]
+        return [
+            (e["source"], e["event"], e.get("key")) for e in alarm_state._read_events()
+        ]
 
     def run() -> None:
-        asyncio.run(server.track_alarms_once())
+        asyncio.run(alarms.track_alarms_once())
 
     run()
     assert log() == [("state", "raised", "smart/S1/reallocated")]
-    assert server._alarm_memory.keys() == {"state", "dashboard"}
+    assert alarm_state._alarm_memory.keys() == {"state", "dashboard"}
     run()  # the same snapshots again: nothing to say
     assert len(log()) == 1
     # The collector ran again and the count grew; a fan fell below its minimum.
@@ -452,38 +464,38 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
         ("state", "changed", "smart/S1/reallocated"),
         ("dashboard", "raised", "fan/cpu"),
     ]
-    fan: dict[str, Any] = server._alarm_memory["dashboard"]["alarms"]["fan/cpu"]
+    fan: dict[str, Any] = alarm_state._alarm_memory["dashboard"]["alarms"]["fan/cpu"]
     assert "initial" not in fan and abs(fan["since"] - time.time()) < 60
     # What the tracker knows survives a restart of the server.
-    assert server._load_alarm_memory() == server._alarm_memory
+    assert alarm_state._load_alarm_memory() == alarm_state._alarm_memory
 
     # The log cannot be written: the memory does not move on, so nothing is lost.
     world["state"] = snapshot(2800, [], ["smart/S1"], boot_id="b1")
-    before: dict[str, Any] = server._alarm_memory
-    real_append: Any = server._append_events
+    before: dict[str, Any] = alarm_state._alarm_memory
+    real_append: Any = alarm_state._append_events
 
     def full_disk(events: list[dict[str, Any]]) -> None:
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(server, "_append_events", full_disk)
+    monkeypatch.setattr(alarm_state, "_append_events", full_disk)
     with pytest.raises(OSError):
         run()
-    assert server._alarm_memory is before and len(log()) == 3
-    monkeypatch.setattr(server, "_append_events", real_append)
+    assert alarm_state._alarm_memory is before and len(log()) == 3
+    monkeypatch.setattr(alarm_state, "_append_events", real_append)
     run()
     assert log()[3] == ("state", "cleared", "smart/S1/reallocated")
     # The log was written but the memory could not be saved: the lines are not
     # written a second time while the server keeps running.
     world["state"] = snapshot(3700, [disk], ["smart/S1"], boot_id="b1")
-    real_save: Any = server._save_alarm_memory
+    real_save: Any = alarm_state._save_alarm_memory
 
     def cannot_save(memory: dict[str, Any]) -> None:
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(server, "_save_alarm_memory", cannot_save)
+    monkeypatch.setattr(alarm_state, "_save_alarm_memory", cannot_save)
     with pytest.raises(OSError):
         run()
-    monkeypatch.setattr(server, "_save_alarm_memory", real_save)
+    monkeypatch.setattr(alarm_state, "_save_alarm_memory", real_save)
     run()
     assert log()[4:] == [("state", "raised", "smart/S1/reallocated")]
     world["state"] = snapshot(4600, [], ["smart/S1"], boot_id="b1")
@@ -496,7 +508,9 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
     for _ in range(4):
         run()
     assert len(log()) == lines
-    assert "unchecked_since" in server._alarm_memory["dashboard"]["alarms"]["fan/cpu"]
+    assert (
+        "unchecked_since" in alarm_state._alarm_memory["dashboard"]["alarms"]["fan/cpu"]
+    )
     # It answers again and is fine, three passes in a row.
     world["readable"] = ["fan/cpu"]
     run()
@@ -508,7 +522,9 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
     # One source that makes no sense costs only itself: the others are followed.
     world["state"] = snapshot(5500, [disk], ["smart/S1"], boot_id="b1")
     world["sensors"] = snapshot(5500, [item("gpu/0/slowdown")], ["gpu"])
-    monkeypatch.setattr(server, "observe_alarms", flaky(server.observe_alarms))
+    monkeypatch.setattr(
+        alarm_state, "observe_alarms", flaky(alarm_state.observe_alarms)
+    )
     run()
     assert log()[lines + 1 :] == [("sensors", "raised", "gpu/0/slowdown")]
 
@@ -527,8 +543,7 @@ def flaky(real: Any) -> Any:
 def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, alarms, system
 
     now: float = time.time()
     world: dict[str, Any] = {
@@ -543,22 +558,22 @@ def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
         ],
     )
     monkeypatch.setattr(
-        server, "get_hw_sensors", lambda: {"alarm_items": [], "checked": []}
+        alarm_state, "get_hw_sensors", lambda: {"alarm_items": [], "checked": []}
     )
 
     def gaps() -> list[str]:
-        return [e["source"] for e in server._read_events() if e["event"] == "gap"]
+        return [e["source"] for e in alarm_state._read_events() if e["event"] == "gap"]
 
-    asyncio.run(server.track_alarms_once())
+    asyncio.run(alarms.track_alarms_once())
     # The server was down for an hour; both collectors kept running meanwhile.
-    server._alarm_memory["dashboard"]["ts"] = now - 3600
+    alarm_state._alarm_memory["dashboard"]["ts"] = now - 3600
     world["state"] = snapshot(now - 10, [], [])
     world["sensors"] = snapshot(now - 10, [], [])
-    asyncio.run(server.track_alarms_once())
+    asyncio.run(alarms.track_alarms_once())
     assert gaps() == ["dashboard"], "not blamed on the collectors"
     # The server runs; the 60 s collector stops for ten minutes and comes back.
     world["sensors"] = snapshot(now + 600, [], [])
-    asyncio.run(server.track_alarms_once())
+    asyncio.run(alarms.track_alarms_once())
     assert gaps() == ["dashboard", "sensors"]
 
 
@@ -568,10 +583,10 @@ def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
 def test_read_events_takes_the_tail_and_skips_what_is_not_an_event(
     tmp_path: Path,
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     log: Path = tmp_path / "events.jsonl"
-    assert server._read_events(log) == [], "no log yet"
+    assert alarm_state._read_events(log) == [], "no log yet"
     lines: list[str] = [
         json.dumps({"timestamp": f"t{n}", "event": "raised", "key": f"k{n}"})
         for n in range(6)
@@ -581,13 +596,15 @@ def test_read_events_takes_the_tail_and_skips_what_is_not_an_event(
     log.write_text(
         "\n".join([*lines[:3], '{"timestamp": "t', "[1]", '{"key": "x"}', *lines[3:]])
     )
-    assert [e["key"] for e in server._read_events(log)] == [f"k{n}" for n in range(6)]
-    assert [e["key"] for e in server._read_events(log, limit=2)] == ["k4", "k5"]
+    assert [e["key"] for e in alarm_state._read_events(log)] == [
+        f"k{n}" for n in range(6)
+    ]
+    assert [e["key"] for e in alarm_state._read_events(log, limit=2)] == ["k4", "k5"]
     # Reading only the end of a long log drops the line the read began inside.
     assert [
-        e["key"] for e in server._read_events(log, max_bytes=len(lines[5]) + 10)
+        e["key"] for e in alarm_state._read_events(log, max_bytes=len(lines[5]) + 10)
     ] == ["k5"]
-    assert server._read_events(tmp_path) == [], "unreadable: no events"
+    assert alarm_state._read_events(tmp_path) == [], "unreadable: no events"
 
 
 def services(*targets: dict[str, Any], stale: bool = False) -> dict[str, Any]:
@@ -595,15 +612,15 @@ def services(*targets: dict[str, Any], stale: bool = False) -> dict[str, Any]:
 
 
 def test_snapshots_are_served_with_since_and_what_could_not_be_rechecked() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
-    server.observe_alarms(
+    alarm_state.observe_alarms(
         memory, "state", [item("a", "A", 1), item("b", "B")], [], 1000
     )
     live: dict[str, Any] = snapshot(1900, [item("a", "A now", 2), item("new", "N")], [])
-    server.observe_alarms(memory, "state", live["alarm_items"][:1], [], 1900)
-    served: dict[str, Any] = server.with_alarm_history("state", live, memory)
+    alarm_state.observe_alarms(memory, "state", live["alarm_items"][:1], [], 1900)
+    served: dict[str, Any] = alarm_state.with_alarm_history("state", live, memory)
     assert served["alarm_items"] == [
         {"key": "a", "text": "A now", "value": 2, "since": 1000, "initial": True},
         # Not seen by the tracker yet (it runs every 30 s): no start to give.
@@ -622,38 +639,38 @@ def test_snapshots_are_served_with_since_and_what_could_not_be_rechecked() -> No
     # A collector without alarm keys, or one newer than this server understands,
     # is served as it is: what the tracker remembers of it is old.
     old: dict[str, Any] = {"status": "ok", "ts": 1, "alarms": ["x"]}
-    assert server.with_alarm_history("state", old, memory) is old
+    assert alarm_state.with_alarm_history("state", old, memory) is old
     newer: dict[str, Any] = {**live, "schema": 2}
-    assert server.with_alarm_history("state", newer, memory) is newer
-    assert server.held_rows("state", {"status": "missing"}, memory) == []
+    assert alarm_state.with_alarm_history("state", newer, memory) is newer
+    assert alarm_state.held_rows("state", {"status": "missing"}, memory) == []
 
 
 def test_alarms_snapshot_merges_the_four_sources() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     memory: dict[str, Any] = {}
     disk: dict[str, Any] = item("smart/WFG16T45/reallocated", "sde: reallocated=8", 8)
     gpu: dict[str, Any] = item("gpu/1/slowdown", "GPU 1: thermal slowdown active (sw)")
     fan: dict[str, Any] = item("fan/cpu", "fan cpu: 0 RPM, below its 300 RPM minimum")
-    server.observe_alarms(
+    alarm_state.observe_alarms(
         memory,
         "state",
         [disk, item("smart/S2/health", "sdb: SMART health FAILED")],
         [],
         1000,
     )
-    server.observe_alarms(memory, "state", [disk], [], 1900)
-    server.observe_alarms(memory, "sensors", [], [], 1000)
-    server.observe_alarms(memory, "sensors", [gpu], [], 1060)
-    server.observe_alarms(memory, "dashboard", [], None, 1000)
-    server.observe_alarms(memory, "dashboard", [fan], None, 1030)
+    alarm_state.observe_alarms(memory, "state", [disk], [], 1900)
+    alarm_state.observe_alarms(memory, "sensors", [], [], 1000)
+    alarm_state.observe_alarms(memory, "sensors", [gpu], [], 1060)
+    alarm_state.observe_alarms(memory, "dashboard", [], None, 1000)
+    alarm_state.observe_alarms(memory, "dashboard", [fan], None, 1030)
     checks: dict[str, Any] = services(
         {"name": "Immich", "ok": False, "error": "timeout", "down_since": 1200.5},
         {"name": "LuCI", "ok": True, "error": None, "down_since": None},
         {"name": "new", "ok": None, "error": None, "down_since": None},
     )
     events: list[dict[str, Any]] = [{"event": "raised", "key": "gpu/1/slowdown"}]
-    out: dict[str, Any] = server.alarms_snapshot(
+    out: dict[str, Any] = alarm_state.alarms_snapshot(
         2000,
         snapshot(1900, [disk], []),
         snapshot(1960, [gpu], []),
@@ -700,7 +717,7 @@ def test_alarms_snapshot_merges_the_four_sources() -> None:
 
 
 def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     state: dict[str, Any] = {
         "status": "ok",
@@ -719,7 +736,7 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
     def merged(
         a: dict[str, Any], b: dict[str, Any], c: dict[str, Any]
     ) -> dict[str, Any]:
-        return server.alarms_snapshot(0, a, b, [], c, {}, [])
+        return alarm_state.alarms_snapshot(0, a, b, [], c, {}, [])
 
     def texts(a: dict[str, Any], b: dict[str, Any], c: dict[str, Any]) -> list[str]:
         return [row["text"] for row in merged(a, b, c)["active"]]
@@ -778,22 +795,22 @@ def test_services_down_since_is_the_start_of_the_current_run_of_failures() -> No
 
 
 def test_a_repeated_key_is_covered_like_the_first() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     first: str = "smart/0000/reallocated"
     # Two drives behind one bridge report the same serial: the collector marks the
     # second key "#2". Checking the rule covers both, so both can clear.
-    assert server._covered(first + "#2", [first])
-    assert not server._covered(first + "x#2", [first])
+    assert alarm_state._covered(first + "#2", [first])
+    assert not alarm_state._covered(first + "x#2", [first])
     memory: dict[str, Any] = {}
-    server.observe_alarms(
+    alarm_state.observe_alarms(
         memory,
         "state",
         [item(first, "sdb", 8), item(first + "#2", "sdc", 3)],
         [first],
         1000,
     )
-    events: list[dict[str, Any]] = server.observe_alarms(
+    events: list[dict[str, Any]] = alarm_state.observe_alarms(
         memory, "state", [], [first], 1900
     )
     assert sorted(kinds(events)) == [("cleared", first), ("cleared", first + "#2")]
@@ -801,26 +818,30 @@ def test_a_repeated_key_is_covered_like_the_first() -> None:
 
 
 def test_one_snapshot_from_a_clock_far_ahead_does_not_expire_a_held_alarm() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     t: float = 1_790_000_000
     failed: dict[str, Any] = item("smart/S1/health", "sdb: SMART health FAILED")
     memory: dict[str, Any] = {}
-    server.observe_alarms(memory, "state", [failed], ["smart/S1"], t)
-    server.observe_alarms(memory, "state", [], [], t + 900)  # the drive is asleep
+    alarm_state.observe_alarms(memory, "state", [failed], ["smart/S1"], t)
+    alarm_state.observe_alarms(memory, "state", [], [], t + 900)  # the drive is asleep
     # One snapshot stamped 40 days ahead (an RTC before NTP set the clock).
-    ahead: list[dict[str, Any]] = server.observe_alarms(
+    ahead: list[dict[str, Any]] = alarm_state.observe_alarms(
         memory, "state", [], [], t + 40 * 86400
     )
     assert "expired" not in [e["event"] for e in ahead]
     # The clock is right again and the drive wakes: the same alarm, the same since.
-    server.observe_alarms(memory, "state", [failed], ["smart/S1"], t + 2700)
+    alarm_state.observe_alarms(memory, "state", [failed], ["smart/S1"], t + 2700)
     assert memory["state"]["alarms"]["smart/S1/health"]["since"] == t
     # Really unchecked for 30 days, over several snapshots: it does expire.
     events: list[dict[str, Any]] = []
     for n in range(1, 5):
-        events += server.observe_alarms(
-            memory, "state", [], [], t + 2700 + n * (server.ALARM_HELD_EXPIRE_SEC // 2)
+        events += alarm_state.observe_alarms(
+            memory,
+            "state",
+            [],
+            [],
+            t + 2700 + n * (alarm_state.ALARM_HELD_EXPIRE_SEC // 2),
         )
     assert ("expired", "smart/S1/health") in kinds(events)
 
@@ -828,8 +849,7 @@ def test_one_snapshot_from_a_clock_far_ahead_does_not_expire_a_held_alarm() -> N
 def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, alarms, system
 
     fan: dict[str, Any] = item("fan/cpu", "fan cpu: 0 RPM, below its 300 RPM minimum")
     world: dict[str, Any] = {"hw": {"alarm_items": [fan], "checked": ["fan/cpu"]}}
@@ -838,18 +858,18 @@ def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
         "_get_storage_health",
         lambda path=system.STATE_PATH, stale=0: {"status": "missing"},
     )
-    monkeypatch.setattr(server, "get_hw_sensors", lambda: world["hw"])
-    asyncio.run(server.track_alarms_once())
+    monkeypatch.setattr(alarm_state, "get_hw_sensors", lambda: world["hw"])
+    asyncio.run(alarms.track_alarms_once())
     # The fan's chip stops answering and nothing says it was looked at.
     world["hw"] = {"alarm_items": [], "checked": []}
-    asyncio.run(server.track_alarms_once())
-    body: dict[str, Any] = server.alarms_snapshot(
+    asyncio.run(alarms.track_alarms_once())
+    body: dict[str, Any] = alarm_state.alarms_snapshot(
         time.time(),
         {"status": "missing"},
         {"status": "missing"},
         [],
         services(stale=True),
-        server._alarm_memory,
+        alarm_state._alarm_memory,
         [],
     )
     assert body["active"] == []
@@ -860,8 +880,7 @@ def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
 def test_the_servers_own_findings_failing_cost_nothing_else(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, alarms, system
 
     unit: dict[str, Any] = item("unit/x.service")
     monkeypatch.setattr(
@@ -877,17 +896,16 @@ def test_the_servers_own_findings_failing_cost_nothing_else(
     def broken() -> dict[str, Any]:
         raise TypeError("a sensor nobody expected")
 
-    monkeypatch.setattr(server, "get_hw_sensors", broken)
-    asyncio.run(server.track_alarms_once())
-    assert "unit/x.service" in server._alarm_memory["state"]["alarms"]
-    assert "dashboard" not in server._alarm_memory
+    monkeypatch.setattr(alarm_state, "get_hw_sensors", broken)
+    asyncio.run(alarms.track_alarms_once())
+    assert "unit/x.service" in alarm_state._alarm_memory["state"]["alarms"]
+    assert "dashboard" not in alarm_state._alarm_memory
 
 
 def test_api_alarms_carries_the_servers_own_notes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, alarms, system
 
     monkeypatch.setattr(
         system,
@@ -895,7 +913,7 @@ def test_api_alarms_carries_the_servers_own_notes(
         lambda path=system.STATE_PATH, stale=0: {"status": "missing"},
     )
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "server_findings",
         lambda refresh=True: {
             "alarms": [],
@@ -904,8 +922,8 @@ def test_api_alarms_carries_the_servers_own_notes(
             "notes": ["reboot required"],
         },
     )
-    monkeypatch.setattr(server, "_read_events", lambda: [])
-    body: dict[str, Any] = json.loads(bytes(asyncio.run(server.alarms()).body))
+    monkeypatch.setattr(alarm_state, "_read_events", lambda: [])
+    body: dict[str, Any] = json.loads(bytes(asyncio.run(alarms.alarms()).body))
     assert body["notes"] == ["reboot required"] and body["active"] == []
 
 
@@ -914,7 +932,7 @@ def test_api_alarms_carries_the_servers_own_notes(
 def test_duplicate_smart_identity_stays_ambiguous_across_polls(
     tmp_path: Path, missing: str, prior_success: bool
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
     from tests.collector.test_collect import collect, smart
 
     def report(passed: bool, success: int | None = None) -> dict[str, Any]:
@@ -958,7 +976,7 @@ def test_duplicate_smart_identity_stays_ambiguous_across_polls(
             files.update(smart(stage, name, rc, data))
         previous, rc, stderr = collect(stage, files)
         assert rc == 0, stderr
-        events = server.observe_alarms(
+        events = alarm_state.observe_alarms(
             memory,
             "state",
             previous["alarm_items"],

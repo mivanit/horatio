@@ -162,11 +162,10 @@ def test_the_proc_file_is_read_when_sys_is_not_there(tmp_path: Path) -> None:
 def test_host_findings_join_the_servers_own_alarm_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import hostcheck
+    from horatio import alarm_state, hostcheck
 
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "get_hw_sensors",
         lambda: {
             "alarm_items": [],
@@ -186,7 +185,7 @@ def test_host_findings_join_the_servers_own_alarm_source(
             [mismatch], ["reboot required (pending 1 d)"], ["reboot"]
         ),
     )
-    found: dict[str, Any] = server.server_findings()
+    found: dict[str, Any] = alarm_state.server_findings()
     assert found["alarm_items"] == [mismatch]
     assert found["alarms"] == ["NVIDIA driver ..."]
     assert found["checked"] == ["fan/x", "reboot"]
@@ -220,14 +219,13 @@ def test_a_failing_nvidia_smi_is_logged_once_with_its_stdout(
 def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import hostcheck
+    from horatio import alarm_state, hostcheck
 
     flag = write(tmp_path / "reboot-required", "", 1000)
     monkeypatch.setattr(hostcheck, "birth_time", lambda path: None)
     now = 1000 + 8 * DAY
     first = hostcheck.reboot_required(tmp_path, now=now)
-    known, _ = server.track_alarms({}, first.alarms, first.checked, now, 3)
+    known, _ = alarm_state.track_alarms({}, first.alarms, first.checked, now, 3)
     stat = Path.stat
 
     def denied(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
@@ -241,7 +239,7 @@ def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
     assert unknown.checked == []
     assert "cannot read reboot requirement" in unknown.notes[0]
     for step in range(1, 4):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, unknown.alarms, unknown.checked, now + step, 3
         )
         assert events == []
@@ -249,7 +247,7 @@ def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
     flag.unlink()
     recovered = hostcheck.reboot_required(tmp_path, now=now)
     for step in range(4, 7):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, recovered.alarms, recovered.checked, now + step, 3
         )
     assert known == {}

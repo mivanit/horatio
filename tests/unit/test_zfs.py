@@ -117,7 +117,7 @@ def test_unhealthy_idle_spare_alarms_without_io_counters(state: str) -> None:
 def test_spare_fault_holds_without_evidence_and_clears_for_same_guid(
     healthy_state: str,
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     raw = json.loads(fixture("healthy"))
     pool = raw["pools"]["tank"]
@@ -125,7 +125,7 @@ def test_spare_fault_holds_without_evidence_and_clears_for_same_guid(
     first, _ = check(zpool(json.dumps(raw)))
     key = "zfs/tank/spare/333/state"
     now = SCRUBBED + DAY
-    known, _ = server.track_alarms({}, first.alarms, first.checked, now, 3)
+    known, _ = alarm_state.track_alarms({}, first.alarms, first.checked, now, 3)
 
     for inventory in (
         {},
@@ -141,7 +141,7 @@ def test_spare_fault_holds_without_evidence_and_clears_for_same_guid(
         assert key not in unknown.checked
         for _ in range(3):
             now += 60
-            known, events = server.track_alarms(
+            known, events = alarm_state.track_alarms(
                 known, unknown.alarms, unknown.checked, now, 3
             )
             assert events == []
@@ -155,7 +155,7 @@ def test_spare_fault_holds_without_evidence_and_clears_for_same_guid(
     assert summary["pools"][0]["errors"] == 0
     for step in range(3):
         now += 60
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, healthy.alarms, healthy.checked, now, 3
         )
         if step < 2:
@@ -307,11 +307,10 @@ def test_lsblk_labels_name_the_pools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    from horatio import app as server
-    from horatio import hostcheck, system
+    from horatio import alarm_state, hostcheck, system
 
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "get_hw_sensors",
         lambda: {"alarm_items": [], "checked": [], "notes": []},
     )
@@ -324,7 +323,7 @@ def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> 
         "get_zfs",
         lambda: (hostcheck.Findings([alarm], [], ["zfs/tank"]), {"status": "ok"}),
     )
-    found: dict[str, Any] = server.server_findings()
+    found: dict[str, Any] = alarm_state.server_findings()
     assert found["alarm_items"] == [alarm] and "zfs/tank" in found["checked"]
 
 
@@ -336,17 +335,17 @@ def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> 
 def test_unfinished_scrubs_hold_previous_alarms_until_a_scrub_finishes(
     initial: str, function: str, scan_state: str
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     now = SCRUBBED + 50 * DAY
     first, _ = check(zpool(fixture(initial)), now=now)
     key = "zfs/tank/" + ("scrub-overdue" if initial == "healthy" else "never-scrubbed")
-    known, _ = server.track_alarms({}, first.alarms, first.checked, now, 3)
+    known, _ = alarm_state.track_alarms({}, first.alarms, first.checked, now, 3)
     pool = json.loads(fixture("healthy"))
     pool["pools"]["tank"]["scan_stats"].update(function=function, state=scan_state)
     unknown, _ = check(zpool(json.dumps(pool)), now=now)
     for step in range(1, 4):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, unknown.alarms, unknown.checked, now + step * 60, 3
         )
         assert events == []
@@ -360,7 +359,7 @@ def test_unfinished_scrubs_hold_previous_alarms_until_a_scrub_finishes(
     )
     recovered, _ = check(zpool(json.dumps(pool)), now=now + 240)
     for step in range(4, 7):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, recovered.alarms, recovered.checked, now + step * 60, 3
         )
     assert key not in known
@@ -400,10 +399,10 @@ def test_scrub_completion_is_checked_against_observation_end(
 
 
 def test_incomplete_error_counters_hold_an_old_fault_but_report_known_errors() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     first, _ = check(zpool(fixture("degraded-errors")), now=SCRUBBED)
-    known, _ = server.track_alarms({}, first.alarms, first.checked, SCRUBBED, 3)
+    known, _ = alarm_state.track_alarms({}, first.alarms, first.checked, SCRUBBED, 3)
     raw = json.loads(fixture("healthy"))
     root = raw["pools"]["tank"]["vdevs"]["tank"]
     del root["read_errors"]
@@ -411,7 +410,7 @@ def test_incomplete_error_counters_hold_an_old_fault_but_report_known_errors() -
     assert "zfs/tank/errors" not in unknown.checked
     assert summary["pools"][0]["errors"] is None
     for step in range(1, 4):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, unknown.alarms, unknown.checked, SCRUBBED + step * 60, 3
         )
     assert "zfs/tank/errors" in known
@@ -564,25 +563,25 @@ def test_snapshot_created_during_collection_is_not_in_the_future(
 
 
 def test_cached_observations_do_not_advance_recovery() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    known, _ = server.track_alarms(
+    known, _ = alarm_state.track_alarms(
         {},
         [{"key": "zfs/tank/capacity", "text": "full", "severity": "critical"}],
         [],
         1,
         3,
     )
-    known, _ = server.track_alarms(known, [], ["zfs/tank/capacity"], 2, 3)
+    known, _ = alarm_state.track_alarms(known, [], ["zfs/tank/capacity"], 2, 3)
     assert known["zfs/tank/capacity"]["absent"] == 1
     for tick in range(3, 8):
         before = known
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, [], ["zfs/tank/capacity"], tick, 3, unchanged=("zfs/",)
         )
         assert known == before and not events
-    known, _ = server.track_alarms(known, [], ["zfs/tank/capacity"], 8, 3)
-    known, events = server.track_alarms(known, [], ["zfs/tank/capacity"], 9, 3)
+    known, _ = alarm_state.track_alarms(known, [], ["zfs/tank/capacity"], 8, 3)
+    known, events = alarm_state.track_alarms(known, [], ["zfs/tank/capacity"], 9, 3)
     assert not known and events[0]["event"] == "cleared"
     assert events[0]["severity"] == "critical"
 

@@ -285,24 +285,25 @@ def test_server_applies_fan_rules_and_hints_in_one_place(
     import asyncio
     import json
 
-    from horatio import app as server
-    from horatio import core
+    from horatio import alarm_state, core
 
     raw: list[dict[str, Any]] = [fan("f71889ed fan1", 0), fan("f71889ed fan2", 0)]
-    monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [dict(r) for r in raw])
-    monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: ["a hint"])
+    monkeypatch.setattr(
+        alarm_state.hwmon, "read_sensors", lambda: [dict(r) for r in raw]
+    )
+    monkeypatch.setattr(alarm_state.hwmon, "setup_notes", lambda rows: ["a hint"])
     monkeypatch.setitem(core._CONFIG, "fans", {"f71889ed fan1": {"min_rpm": 300}})
     rows: list[dict[str, Any]] = json.loads(
-        bytes(asyncio.run(server.hw_sensors()).body)
+        bytes(asyncio.run(alarm_state.hw_sensors()).body)
     )
     assert [r["label"] for r in rows] == ["f71889ed fan1"]  # fan2: empty header, hidden
-    found: dict[str, Any] = server.server_findings()
+    found: dict[str, Any] = alarm_state.server_findings()
     assert found["alarms"] == ["fan f71889ed fan1: 0 RPM, below its 300 RPM minimum"]
     assert found["notes"] == ["a hint"]
 
 
 def test_collector_power_rows_read_new_and_old_snapshots() -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     new: dict[str, Any] = {
         "power": [
@@ -332,8 +333,8 @@ def test_collector_power_rows_read_new_and_old_snapshots() -> None:
         {"label": "Pwr Consumption", "value": 238, "total": True},
         {"label": "CPU 0", "value": 80, "total": False},
     ]
-    assert server.collector_power_rows(new) == expected
-    assert server.collector_power_rows(old) == expected
+    assert alarm_state.collector_power_rows(new) == expected
+    assert alarm_state.collector_power_rows(old) == expected
 
 
 def test_fan_alarms_are_keyed_by_the_fan_not_by_its_reading() -> None:
@@ -382,30 +383,28 @@ def test_missing_fan_uses_the_same_effective_rule_as_a_present_fan() -> None:
 
 
 def test_default_only_missing_fan_holds_until_rule_is_disabled() -> None:
-    from horatio import app as server
-    from horatio import hwmon
+    from horatio import alarm_state, hwmon
 
     identity = "@pci0000:00/0000:01:00.0/amdgpu/fan1"
     row = {**fan("amdgpu fan1", 0), "id": identity}
     rules = {"default": {"min_rpm": 300}}
     _, items, _, checked = hwmon.fan_status([row], rules)
-    memory, _ = server.track_alarms({}, items, checked, 1000, 3)
+    memory, _ = alarm_state.track_alarms({}, items, checked, 1000, 3)
     for now in (1030, 1060, 1090):
         _, items, _, checked = hwmon.fan_status([], rules, known={identity})
-        memory, events = server.track_alarms(memory, items, checked, now, 3)
+        memory, events = alarm_state.track_alarms(memory, items, checked, now, 3)
         assert events == []
     assert memory[f"fan/{identity}"]["since"] == 1000
     for now in (1120, 1150, 1180):
         _, items, _, checked = hwmon.fan_status([], {}, known={identity})
-        memory, events = server.track_alarms(memory, items, checked, now, 3)
+        memory, events = alarm_state.track_alarms(memory, items, checked, now, 3)
     assert memory == {} and events[0]["event"] == "cleared"
 
 
 def test_device_disappearance_and_reprobe_never_transfer_a_fan_rule(
     tmp_path: Path,
 ) -> None:
-    from horatio import app as server
-    from horatio import hwmon
+    from horatio import alarm_state, hwmon
 
     def read(root: Path, devices: list[tuple[str, int]]) -> list[dict[str, Any]]:
         files: dict[str, str] = {}
@@ -423,13 +422,13 @@ def test_device_disappearance_and_reprobe_never_transfer_a_fan_rule(
     assert faulty_id != healthy_id
     rules = {faulty_id: {"min_rpm": 300}}
     _, alarms, _, checked = hwmon.fan_status(original, rules)
-    memory, _ = server.track_alarms({}, alarms, checked, 1000, 3)
+    memory, _ = alarm_state.track_alarms({}, alarms, checked, 1000, 3)
     survivor = read(tmp_path / "restart", [("gpu-b", 1000)])
     assert survivor[0]["label"] == original[0]["label"]  # old ordinal naming moves
     assert survivor[0]["id"] == healthy_id
     for now in (1030, 1060, 1090):
         _, alarms, _, checked = hwmon.fan_status(survivor, rules)
-        memory, events = server.track_alarms(memory, alarms, checked, now, 3)
+        memory, events = alarm_state.track_alarms(memory, alarms, checked, now, 3)
         assert events == []
     assert memory[f"fan/{faulty_id}"]["since"] == 1000
     # A legacy label is never allowed to select the healthy survivor instead.
@@ -615,12 +614,11 @@ def test_history_alias_does_not_override_a_conflicting_physical_target() -> None
 def test_unidentified_fan_reports_current_low_reading_without_clearing_history() -> (
     None
 ):
-    from horatio import app as server
-    from horatio import hwmon
+    from horatio import alarm_state, hwmon
 
     row = {**fan("controller fan1", 0), "id": None}
     legacy = "fan/controller fan1"
-    known, _ = server.track_alarms(
+    known, _ = alarm_state.track_alarms(
         {}, [{"key": legacy, "text": "old fault"}], [legacy], 1000, 3
     )
     for now in (1030, 1060, 1090):
@@ -630,7 +628,7 @@ def test_unidentified_fan_reports_current_low_reading_without_clearing_history()
         assert len(items) == 1 and "below its 300 RPM" in items[0]["text"]
         assert "key" not in items[0] and checked == []
         assert "cannot be tracked" in notes[0]
-        known, events = server.track_alarms(known, items, checked, now, 3)
+        known, events = alarm_state.track_alarms(known, items, checked, now, 3)
         assert events == [] and known[legacy]["since"] == 1000
     _, alarms, notes, _ = hwmon.fan_status(
         [row], {"controller fan1": {"min_rpm": 300, "on_low": "note"}}

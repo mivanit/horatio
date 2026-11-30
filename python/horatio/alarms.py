@@ -1,0 +1,690 @@
+"""Acting on alarms: the tracker loop that refreshes and saves the memory in
+alarm_state.py, /api/alarms and its history, retiring and reviewing, and the
+file-drop inbox.
+
+May import: core, system, services, alarm_state.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import os
+import re
+import secrets
+import stat
+import time
+from pathlib import Path
+from typing import (
+    Any,
+    TypeVar,
+)
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+
+from horatio import (
+    alarm_state,
+    core,
+    services,
+    system,
+    zfs,
+)
+
+router: APIRouter = APIRouter()
+
+_T = TypeVar("_T")
+_alarm_memory_saved: float = -math.inf
+_alarm_update_lock: asyncio.Lock = asyncio.Lock()
+
+
+def _server_findings_or_none() -> dict[str, Any] | None:
+    """server_findings for the tracker (sync): None, logged, when it fails."""
+    try:
+        return alarm_state.server_findings()
+    except Exception:
+        core.logger.exception("alarm history: cannot read the server's own findings")
+        return None
+
+
+async def _finish_alarm_update(operation: asyncio.Task[_T]) -> _T:
+    """Keep the writer lock until disk work finishes, even during cancellation."""
+    cancelled: asyncio.CancelledError | None = None
+    while not operation.done():
+        try:
+            await asyncio.shield(operation)
+        except asyncio.CancelledError as error:
+            if cancelled is None:
+                cancelled = error
+        except Exception:
+            break
+    if cancelled is not None:
+        # Retrieve failures even if the operation finished as cancellation arrived.
+        # A failed save must not turn shutdown into another tracker iteration.
+        try:
+            operation.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            core.logger.exception("Alarm update failed while cancellation was pending")
+        raise cancelled
+    return operation.result()
+
+
+async def track_alarms_once() -> None:
+    await _finish_alarm_update(asyncio.create_task(_track_alarms_locked()))
+
+
+async def _track_alarms_locked() -> None:
+    # Retirement and observation must not overwrite each other's memory or files.
+    async with _alarm_update_lock:
+        await _track_alarms_once()
+
+
+async def _track_alarms_once() -> None:
+    """One pass: every source that has something new since the last pass.
+
+    The memory moves on only once the pass's lines are written (in one write),
+    so a log that cannot be written repeats them later instead of losing them.
+    The one way to get a line twice is the server dying between that write and
+    saving the memory. A source that cannot be read or makes no sense is skipped
+    for this pass; the others are still followed."""
+    global _alarm_memory_saved
+    state: dict[str, Any]
+    sensors: dict[str, Any]
+    hw: dict[str, Any] | None
+    state, sensors, hw = await asyncio.gather(
+        asyncio.to_thread(system._get_storage_health),
+        asyncio.to_thread(
+            system._get_storage_health, system.SENSORS_PATH, system.SENSORS_STALE_SEC
+        ),
+        asyncio.to_thread(_server_findings_or_none),
+    )
+    memory: dict[str, Any] = json.loads(json.dumps(alarm_state._alarm_memory))
+    now: float = time.time()
+    # Was this tracker itself away (a restart, the server down)? Then a collector
+    # whose snapshots went unseen was not necessarily away too: only the tracker's
+    # own gap is logged, on its own source.
+    own: dict[str, Any] | None = memory.get("dashboard")
+    away: bool = own is None or now - own["ts"] > alarm_state.ALARM_TRACKER_GAP_SEC
+    events: list[dict[str, Any]] = []
+    source: str
+    snapshot: dict[str, Any]
+    for source, snapshot in (("state", state), ("sensors", sensors)):
+        tracked: tuple[list[Any], list[str]] | None = alarm_state._collector_alarms(
+            snapshot
+        )
+        if tracked is None or memory.get(source, {}).get("ts") == snapshot["ts"]:
+            continue
+        hidden: Any = snapshot.get("alarm_hidden")
+        try:
+            events += alarm_state.observe_alarms(
+                memory,
+                source,
+                tracked[0],
+                tracked[1],
+                snapshot["ts"],
+                snapshot.get("boot_id")
+                if isinstance(snapshot.get("boot_id"), str)
+                else None,
+                snapshot.get("boot"),
+                [k for k in hidden if isinstance(k, str)]
+                if isinstance(hidden, list)
+                else (),
+                log_gap=not away,
+            )
+        except Exception:
+            core.logger.exception(
+                "alarm history: cannot follow the %s snapshot", source
+            )
+    # The server's own findings: when they cannot be read the pass goes on without
+    # them (nothing of theirs is cleared), so they never cost the collectors' events.
+    if hw is not None:
+        try:
+            capture = hw.get("zfs", {}).get("observed_at")
+            previous = memory.get("dashboard", {}).get("zfs_observed_at")
+            events += alarm_state.observe_alarms(
+                memory,
+                "dashboard",
+                hw["alarm_items"],
+                hw["checked"],
+                now,
+                core._BOOT_ID,
+                unchanged=("zfs/",)
+                if capture is not None and capture == previous
+                else (),
+            )
+            if capture is not None:
+                memory["dashboard"]["zfs_observed_at"] = capture
+        except Exception:
+            core.logger.exception(
+                "alarm history: cannot follow the server's own findings"
+            )
+    await asyncio.to_thread(alarm_state._append_events, events)
+    collectors_moved: bool = any(
+        memory.get(s, {}).get("ts") != alarm_state._alarm_memory.get(s, {}).get("ts")
+        for s in ("state", "sensors")
+    )
+    alarm_state._alarm_memory = memory
+    # The file also says when the tracker last ran, which is how a restart knows
+    # how long it was away: so it is refreshed about once a minute regardless.
+    if events or collectors_moved or now - _alarm_memory_saved >= 60:
+        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        _alarm_memory_saved = now
+
+
+async def alarm_tracker() -> None:
+    """Background task: follow the alarms of every source for as long as the
+    server runs. A pass that fails is logged and the next one tries again."""
+
+    async with _alarm_update_lock:
+        alarm_state._alarm_memory = await asyncio.to_thread(
+            alarm_state._load_alarm_memory
+        )
+    while True:
+        try:
+            await track_alarms_once()
+            await process_alarm_actions()
+        except Exception:
+            core.logger.exception("alarm history: a pass failed")
+        await asyncio.sleep(alarm_state.ALARM_TRACK_INTERVAL)
+
+
+@router.get("/api/alarms/history")
+async def alarm_history(hours: float = 24) -> Response:
+    """Recorded hardware/host events, not a reconstructed continuous health state."""
+    now = time.time()
+    cutoff = now - core._clamp_hours(hours) * 3600
+
+    def encode() -> str:
+        return json.dumps(alarm_state._read_alarm_history(cutoff, now))
+
+    try:
+        body = await asyncio.to_thread(encode)
+    except OSError:
+        core.logger.exception("Cannot read alarm history")
+        return _alarm_response(503, error="Alarm history could not be read")
+    return Response(content=body, media_type="application/json")
+
+
+@router.get("/api/alarms")
+async def alarms() -> Response:
+    """Every active alarm in one list (both collector snapshots, the server's own
+    fan rules and host checks, and the service checks) with since when, plus the newest lines of
+    the event log. Always 200; ``sources`` says which could be read."""
+    state: dict[str, Any]
+    sensors: dict[str, Any]
+    hw: dict[str, Any]
+    events: list[dict[str, Any]]
+    state, sensors, hw, events = await asyncio.gather(
+        asyncio.to_thread(system._get_storage_health),
+        asyncio.to_thread(
+            system._get_storage_health, system.SENSORS_PATH, system.SENSORS_STALE_SEC
+        ),
+        asyncio.to_thread(alarm_state.server_findings, False),
+        asyncio.to_thread(alarm_state._read_events),
+    )
+    state["expected"], sensors["expected"] = await asyncio.gather(
+        asyncio.to_thread(alarm_state._collector_expected, "state", state),
+        asyncio.to_thread(alarm_state._collector_expected, "sensors", sensors),
+    )
+    now: float = time.time()
+    body: dict[str, Any] = alarm_state.alarms_snapshot(
+        now,
+        state,
+        sensors,
+        hw["alarm_items"],
+        await services.services_snapshot(now),
+        alarm_state._alarm_memory,
+        events,
+        hw.get("status", "ok"),
+    )
+    # The server's own notes (setup hints, a reboot pending under a week, a scrub
+    # running): not alarms, but what a login script or an agent should see too.
+    body["notes"] = [
+        *hw["notes"],
+        *(state.get("info") or []),
+        *(sensors.get("info") or []),
+    ]
+    body["persistence"] = {**alarm_state._alarm_io_errors, **zfs.persistence_errors}
+    body["sources"]["dashboard"]["status"] = hw.get("status", "ok")
+    if hw.get("partial"):
+        body["sources"]["dashboard"]["partial"] = True
+    body["retirement"] = {
+        "supported": True,
+        "password_configured": core.PASSWORD_FILE.exists(),
+    }
+    body["review"] = dict(body["retirement"])
+    for row in body["active"]:
+        if row["source"] == "dashboard" and _missing_pool_name(row.get("key", "")):
+            row["retirement"] = "pool"
+    for row in body["last_known"]:
+        if (
+            row["source"] in ("state", "sensors")
+            and body["sources"][row["source"]].get("expected") is False
+        ):
+            row["retirement"] = "collector"
+    return Response(content=json.dumps(body), media_type="application/json")
+
+
+def _persist_alarm_action(memory: dict[str, Any], event: dict[str, Any]) -> None:
+    """Append evidence before replacing state; the caller owns the action lock."""
+    alarm_state._append_events([event])
+    with alarm_state.EVENTS_FILE.open("rb") as log:
+        os.fsync(log.fileno())
+    alarm_state._save_alarm_memory(memory)
+
+
+def _missing_pool_name(key: str) -> str | None:
+    match = re.fullmatch(r"zfs/([^/]+)/missing", key)
+    return match[1] if match else None
+
+
+def _persist_pool_retirement(
+    pool: str, memory: dict[str, Any], event: dict[str, Any]
+) -> None:
+    """Recheck discovery and remove one expectation under the existing ZFS lock.
+
+    Expectation removal precedes occurrence closure. A failed closure can be
+    retried with the same occurrence; this is deliberately not a multi-file transaction.
+    """
+    with system._zfs_lock:
+        configured = core._CONFIG.get("zfs_pools") or []
+        if pool in configured:
+            raise ValueError(
+                "Pool is still explicitly configured; remove it from zfs_pools and restart first"
+            )
+        labels = zfs.zfs_member_labels(strict=True)
+        if pool in labels:
+            raise ValueError("Discovered ZFS member disks still expect this pool")
+        seen = zfs._read_seen(system.ZFS_SEEN_FILE, strict=True)
+        _, summary = zfs.zfs_findings(
+            configured,
+            core._CONFIG.get("zfs_scrub_max_days"),
+            system.ZFS_SEEN_FILE,
+            labels=lambda: labels,
+        )
+        if summary.get("status") != "ok":
+            raise OSError(
+                "Cannot verify current imported pools; retirement was not applied"
+            )
+        if any(p.get("name") == pool for p in summary.get("pools", [])):
+            raise ValueError("Pool is currently imported")
+        # Preserve other pools discovered by the fresh check.
+        seen |= zfs._read_seen(system.ZFS_SEEN_FILE, strict=True)
+        seen |= {p["name"] for p in summary.get("pools", [])}
+        zfs._write_seen(system.ZFS_SEEN_FILE, seen - {pool}, strict=True)
+        system._zfs_cache.update(at=-math.inf, data=None)
+        try:
+            _persist_alarm_action(memory, event)
+        except OSError as error:
+            raise OSError(
+                "Pool expectation was removed, but alarm retirement could not be saved. Refresh and retry the same action"
+            ) from error
+
+
+async def _retire_pool_alarm(
+    key: str, since: float, note: str, action_id: str | None
+) -> Response:
+    global _alarm_memory_saved
+    pool = _missing_pool_name(key)
+    assert pool is not None
+    async with _alarm_update_lock:
+        entry = (
+            alarm_state._alarm_memory.get("dashboard", {})
+            .get("alarms", {})
+            .get(key, {})
+        )
+        if entry.get("since") != since:
+            return _alarm_response(409, error="Alarm changed; refresh and try again")
+        memory = json.loads(json.dumps(alarm_state._alarm_memory))
+        del memory["dashboard"]["alarms"][key]
+        now = time.time()
+        event = {
+            "timestamp": alarm_state._iso(now),
+            "source": "dashboard",
+            "event": "retired",
+            **{
+                field: entry[field]
+                for field in alarm_state._ALARM_FIELDS
+                if field in entry
+            },
+            "reason": "pool_removed",
+            **({"note": note} if note else {}),
+            **({"action_id": action_id} if action_id else {}),
+        }
+        try:
+            await asyncio.to_thread(_persist_pool_retirement, pool, memory, event)
+        except ValueError as error:
+            return _alarm_response(409, error=str(error))
+        except OSError as error:
+            return _alarm_response(503, error=str(error))
+        alarm_state._alarm_memory = memory
+        _alarm_memory_saved = now
+        return _alarm_response(status="retired", source="dashboard", key=key)
+
+
+async def _retire_held_alarm(
+    source: str,
+    key: str,
+    since: float,
+    unchecked_since: float | None,
+    note: str = "",
+    action_id: str | None = None,
+    removed: bool = False,
+) -> Response:
+    """Forget one held occurrence, never suppress future observations of its key."""
+    global _alarm_memory_saved
+    async with _alarm_update_lock:
+        entry: dict[str, Any] = (
+            alarm_state._alarm_memory.get(source, {}).get("alarms", {}).get(key, {})
+        )
+        if (
+            entry.get("since") != since
+            or not removed
+            and entry.get("unchecked_since") != unchecked_since
+        ):
+            return _alarm_response(
+                409, error="Alarm changed or is no longer held; refresh and try again"
+            )
+        # Collectors can publish a recurring fault between tracker passes. The
+        # memory lock cannot stop that external write, so also check what the API
+        # currently serves. A later observation is never suppressed by retirement.
+        current: dict[str, Any]
+        try:
+            if source == "dashboard":
+                current = await asyncio.to_thread(alarm_state.server_findings, False)
+            else:
+                current = await asyncio.to_thread(
+                    system._get_storage_health,
+                    system.STATE_PATH if source == "state" else system.SENSORS_PATH,
+                    system.STATE_STALE_SEC
+                    if source == "state"
+                    else system.SENSORS_STALE_SEC,
+                )
+        except Exception:
+            core.logger.exception("Cannot check current findings before retirement")
+            return _alarm_response(
+                503, error="Could not check current alarms; refresh and try again"
+            )
+        hidden: Any = current.get("alarm_hidden")
+        if removed and (
+            source not in ("state", "sensors")
+            or current.get("status") != "missing"
+            or await asyncio.to_thread(alarm_state._collector_expected, source, current)
+        ):
+            return _alarm_response(
+                409, error="Collector removal is not confirmed; refresh and try again"
+            )
+        if (isinstance(hidden, list) and key in hidden) or any(
+            isinstance(item, dict) and item.get("key") == key
+            for item in (current.get("alarm_items") or [])
+        ):
+            return _alarm_response(
+                409,
+                error="The source currently reports this alarm as active; refresh and review it",
+            )
+        memory: dict[str, Any] = json.loads(json.dumps(alarm_state._alarm_memory))
+        del memory[source]["alarms"][key]
+        now: float = time.time()
+        event: dict[str, Any] = {
+            "timestamp": alarm_state._iso(now),
+            "source": source,
+            "event": "retired",
+            **{
+                field: entry[field]
+                for field in alarm_state._ALARM_FIELDS
+                if field in entry
+            },
+            **(
+                {"reason": "collector_removed"}
+                if removed
+                else {"unchecked_since": unchecked_since}
+            ),
+            **({"note": note} if note else {}),
+            **({"action_id": action_id} if action_id else {}),
+        }
+
+        try:
+            await asyncio.to_thread(_persist_alarm_action, memory, event)
+        except OSError:
+            core.logger.exception("Alarm retirement could not be saved")
+            return _alarm_response(
+                500,
+                error="Could not save retirement; the alarm is still held. Retry after checking storage.",
+            )
+        alarm_state._alarm_memory = memory
+        _alarm_memory_saved = now
+        return _alarm_response(status="retired", source=source, key=key)
+
+
+def _alarm_response(code: int = 200, **body: Any) -> Response:
+    return Response(
+        content=json.dumps(body), status_code=code, media_type="application/json"
+    )
+
+
+async def _review_alarm(
+    source: str,
+    key: str,
+    since: float,
+    evidence: list[str],
+    note: str = "",
+    action_id: str | None = None,
+) -> Response:
+    """Review one exact set of historical evidence, never suppress a live fault."""
+    global _alarm_memory_saved
+    async with _alarm_update_lock:
+        entry = alarm_state._alarm_memory.get(source, {}).get("alarms", {}).get(key, {})
+        if entry.get("since") != since or "unchecked_since" in entry:
+            return _alarm_response(
+                409,
+                error="Alarm changed or is no longer current; refresh and try again",
+            )
+        try:
+            current = await asyncio.to_thread(system._get_storage_health)
+        except Exception:
+            core.logger.exception("Cannot check current evidence before review")
+            return _alarm_response(503, error="Could not check current evidence")
+        if current.get("status") != "ok":
+            return _alarm_response(
+                409, error="Current evidence is unavailable or stale"
+            )
+        item = next(
+            (
+                item
+                for item in current.get("alarm_items", [])
+                if isinstance(item, dict) and item.get("key") == key
+            ),
+            {},
+        )
+        actual = alarm_state._alarm_evidence(item.get("evidence"))
+        if (
+            actual != evidence
+            or alarm_state._alarm_evidence(entry.get("evidence")) != evidence
+        ):
+            return _alarm_response(
+                409, error="Alarm evidence changed; refresh and review it again"
+            )
+        if alarm_state._review_still_applies(entry, evidence):
+            return _alarm_response(409, error="This evidence is already reviewed")
+        now = time.time()
+        memory = json.loads(json.dumps(alarm_state._alarm_memory))
+        updated = memory[source]["alarms"][key]
+        updated["reviewed"] = {"timestamp": now, "note": note, "evidence": evidence}
+        event = {
+            "timestamp": alarm_state._iso(now),
+            "source": source,
+            "event": "reviewed",
+            **{
+                field: entry[field]
+                for field in alarm_state._ALARM_FIELDS
+                if field in entry
+            },
+            "evidence": evidence,
+            **({"note": note} if note else {}),
+            **({"action_id": action_id} if action_id else {}),
+        }
+
+        try:
+            await asyncio.to_thread(_persist_alarm_action, memory, event)
+        except OSError:
+            core.logger.exception("Alarm review could not be saved")
+            return _alarm_response(
+                500, error="Could not save review; the alarm remains unreviewed"
+            )
+        alarm_state._alarm_memory = memory
+        _alarm_memory_saved = now
+        return _alarm_response(status="reviewed", source=source, key=key)
+
+
+async def _apply_alarm_action(
+    action: str, body: Any, action_id: str | None = None
+) -> Response:
+    """Shared validation and actions for authenticated HTTP and trusted local files."""
+    if not isinstance(body, dict):
+        return _alarm_response(400, error="Expected a JSON object")
+    source, key, since = body.get("source"), body.get("key"), body.get("since")
+    note = body.get("note", "")
+    if not isinstance(note, str) or len(note) > alarm_state.ALARM_NOTE_LIMIT:
+        return _alarm_response(
+            400,
+            error=f"note must be a string of at most {alarm_state.ALARM_NOTE_LIMIT} characters",
+        )
+    if (
+        not isinstance(source, str)
+        or source not in alarm_state.ALARM_SOURCES
+        or not isinstance(key, str)
+        or not key
+        or not alarm_state._epoch(since)
+    ):
+        return _alarm_response(
+            400, error="source, key and since must identify an alarm occurrence"
+        )
+    note = note.strip()
+    if action == "retire":
+        if source == "dashboard" and _missing_pool_name(key):
+            return await _retire_pool_alarm(key, since, note, action_id)
+        unchecked_since = body.get("unchecked_since")
+        if body.get("retirement") == "collector" and source in ("state", "sensors"):
+            return await _retire_held_alarm(
+                source, key, since, None, note, action_id, removed=True
+            )
+        if not alarm_state._epoch(unchecked_since):
+            return _alarm_response(
+                400, error="unchecked_since must identify a held alarm"
+            )
+        return await _retire_held_alarm(
+            source, key, since, unchecked_since, note, action_id
+        )
+    if action == "review":
+        evidence = alarm_state._alarm_evidence(body.get("evidence"))
+        if not alarm_state._reviewable_alarm(source, key) or evidence is None:
+            return _alarm_response(
+                400,
+                error="Only journal or SEL alarms with complete evidence can be reviewed",
+            )
+        return await _review_alarm(source, key, since, evidence, note, action_id)
+    return _alarm_response(400, error="action must be retire or review")
+
+
+async def _web_alarm_action(request: Request, action: str) -> Response:
+    if not core.PASSWORD_FILE.exists():
+        return _alarm_response(503, error="No password configured on server")
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("password"), str):
+        return _alarm_response(
+            400, error="Expected a JSON object with a password string"
+        )
+    denied = await core._verify_password_throttled(request, body["password"])
+    if denied is not None:
+        return denied
+    operation = asyncio.create_task(_apply_alarm_action(action, body))
+    return await _finish_alarm_update(operation)
+
+
+@router.post("/api/alarms/retire")
+async def retire_alarm(request: Request) -> Response:
+    """Close an unchecked occurrence, with an optional explanation in its history."""
+    return await _web_alarm_action(request, "retire")
+
+
+@router.post("/api/alarms/review")
+async def review_alarm(request: Request) -> Response:
+    """Mark this exact journal/SEL evidence reviewed using the dashboard password."""
+    return await _web_alarm_action(request, "review")
+
+
+def _pending_alarm_actions(directory: Path) -> list[Path]:
+    if not directory.exists():
+        return []
+    return [
+        path
+        for path in sorted(directory.glob("*.json"))
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", path.stem)
+        and not path.with_name(path.stem + ".result.json").exists()
+    ][:32]
+
+
+def _read_alarm_action(path: Path) -> Any:
+    # Producers write a temporary file then rename it into the inbox. Never
+    # follow a command symlink or block on a pipe supplied in the directory.
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as request_file:
+        info = os.fstat(request_file.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_size > alarm_state.ALARM_ACTION_MAX_BYTES
+        ):
+            raise ValueError("Action must be a regular JSON file no larger than 64 KiB")
+        return json.loads(request_file.read(alarm_state.ALARM_ACTION_MAX_BYTES + 1))
+
+
+def _write_alarm_action_result(path: Path, response: Response) -> None:
+    result = {
+        "action_id": path.stem,
+        "status_code": response.status_code,
+        **json.loads(bytes(response.body)),
+    }
+    destination = path.with_name(path.stem + ".result.json")
+    temporary = path.with_name(f".{path.stem}.{secrets.token_hex(8)}.tmp")
+    try:
+        with temporary.open("x") as output:
+            json.dump(result, output)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+async def process_alarm_actions(
+    directory: Path = alarm_state.ALARM_ACTIONS_DIR,
+) -> None:
+    """Apply up to 32 local requests per tracker pass; receipts prevent replay.
+
+    Local write access is authorization. Never place passwords in these files.
+    A crash between persistence and receipt can require checking the event's
+    action_id before submitting a new request; this is not an exactly-once queue.
+    """
+    paths = await asyncio.to_thread(_pending_alarm_actions, directory)
+    for path in paths:
+        try:
+            body = await asyncio.to_thread(_read_alarm_action, path)
+        except (OSError, ValueError, UnicodeError, RecursionError) as error:
+            response = _alarm_response(400, error=f"Invalid action file: {error}")
+        else:
+            action = body.get("action") if isinstance(body, dict) else None
+            response = await _finish_alarm_update(
+                asyncio.create_task(
+                    _apply_alarm_action(
+                        action if isinstance(action, str) else "", body, path.stem
+                    )
+                )
+            )
+        await asyncio.to_thread(_write_alarm_action_result, path, response)

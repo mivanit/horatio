@@ -16,10 +16,10 @@ from starlette.requests import Request
 def collector_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_app: None
 ) -> Path:
-    from horatio import app as server
+    from horatio import alarm_state
 
     marker = tmp_path / "collectors-disabled"
-    monkeypatch.setattr(server, "COLLECTORS_DISABLED_FILE", marker)
+    monkeypatch.setattr(alarm_state, "COLLECTORS_DISABLED_FILE", marker)
     return marker
 
 
@@ -117,8 +117,7 @@ def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
 def test_cached_host_findings_and_summary_share_one_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import hostcheck, system
+    from horatio import alarm_state, hostcheck, system
 
     calls = 0
 
@@ -131,15 +130,15 @@ def test_cached_host_findings_and_summary_share_one_read(
             "ok",
         )
 
-    monkeypatch.setattr(server, "_cached_host_checks", cached)
+    monkeypatch.setattr(alarm_state, "_cached_host_checks", cached)
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "get_hw_sensors",
         lambda: {"alarm_items": [], "checked": [], "notes": []},
     )
     monkeypatch.setattr(system, "_get_storage_health", lambda: {"status": "missing"})
-    monkeypatch.setattr(server, "_collector_expected", lambda *args: False)
-    result = json.loads(bytes(asyncio.run(server.storage_health()).body))
+    monkeypatch.setattr(alarm_state, "_collector_expected", lambda *args: False)
+    result = json.loads(bytes(asyncio.run(alarm_state.storage_health()).body))
     assert calls == 1
     assert result["expected"] is False
     assert result["sensor_alarms"] == ["1"] and result["zfs"]["generation"] == 1
@@ -148,23 +147,23 @@ def test_cached_host_findings_and_summary_share_one_read(
 def test_optional_collector_is_neutral_only_until_observed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     missing = {"status": "missing"}
-    assert not server._collector_expected("state", missing)
+    assert not alarm_state._collector_expected("state", missing)
     (tmp_path / "horatio-collect.timer").symlink_to("/dev/null")
-    assert server._collector_expected("state", missing), (
+    assert alarm_state._collector_expected("state", missing), (
         "even a masked installed timer is expected"
     )
-    assert not server._collector_expected("sensors", missing)
-    assert server._collector_expected("sensors", {"status": "error"})
-    assert server._collector_expected("sensors", missing), (
+    assert not alarm_state._collector_expected("sensors", missing)
+    assert alarm_state._collector_expected("sensors", {"status": "error"})
+    assert alarm_state._collector_expected("sensors", missing), (
         "a disappeared snapshot remains expected"
     )
-    server._collectors_seen.clear()
-    server._alarm_memory["sensors"] = {"ts": 1, "alarms": {}}
-    assert server._collector_expected("sensors", missing), (
+    alarm_state._collectors_seen.clear()
+    alarm_state._alarm_memory["sensors"] = {"ts": 1, "alarms": {}}
+    assert alarm_state._collector_expected("sensors", missing), (
         "persisted observations survive restarts"
     )
 
@@ -172,52 +171,61 @@ def test_optional_collector_is_neutral_only_until_observed(
 def test_collector_discovery_failure_is_not_absence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     collector_marker.touch()
     with patch.object(Path, "lstat", side_effect=PermissionError("denied")):
-        assert server._collector_expected("state", {"status": "missing"})
+        assert alarm_state._collector_expected("state", {"status": "missing"})
 
 
 @pytest.mark.parametrize("source", ["state", "sensors"])
 def test_intentional_collector_removal_preserves_memory_and_reinstall_expectation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path, source: str
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     missing = {"status": "missing"}
-    assert server._collector_expected(source, {"status": "ok"})
-    server._alarm_memory[source] = {"ts": 1, "alarms": {"fault": {"text": "held"}}}
-    remembered = json.loads(json.dumps(server._alarm_memory))
-    assert server._collector_expected(source, missing)
+    assert alarm_state._collector_expected(source, {"status": "ok"})
+    alarm_state._alarm_memory[source] = {"ts": 1, "alarms": {"fault": {"text": "held"}}}
+    remembered = json.loads(json.dumps(alarm_state._alarm_memory))
+    assert alarm_state._collector_expected(source, missing)
 
     collector_marker.touch()
-    assert not server._collector_expected(source, missing)
-    assert server._alarm_memory == remembered and source in server._collectors_seen
-    server._collectors_seen.clear()
-    assert not server._collector_expected(source, missing), "uninstall survives restart"
+    assert not alarm_state._collector_expected(source, missing)
+    assert (
+        alarm_state._alarm_memory == remembered
+        and source in alarm_state._collectors_seen
+    )
+    alarm_state._collectors_seen.clear()
+    assert not alarm_state._collector_expected(source, missing), (
+        "uninstall survives restart"
+    )
     for status in ("ok", "stale", "error"):
-        assert server._collector_expected(source, {"status": status})
+        assert alarm_state._collector_expected(source, {"status": status})
 
     unit_name = "horatio-collect" if source == "state" else "horatio-sensors"
     unit = tmp_path / f"{unit_name}.timer"
     unit.symlink_to("/dev/null")
-    assert server._collector_expected(source, missing), "installed/masked units win"
+    assert alarm_state._collector_expected(source, missing), (
+        "installed/masked units win"
+    )
     unit.unlink()
     collector_marker.unlink()
-    assert server._collector_expected(source, missing), "reinstall restores expectation"
-    assert server._alarm_memory == remembered
+    assert alarm_state._collector_expected(source, missing), (
+        "reinstall restores expectation"
+    )
+    assert alarm_state._alarm_memory == remembered
 
 
 @pytest.mark.parametrize("kind", ["directory", "symlink", "unreadable"])
 def test_invalid_uninstall_marker_does_not_hide_missing_collectors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path, kind: str
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     if kind == "directory":
         collector_marker.mkdir()
     elif kind == "symlink":
@@ -229,20 +237,19 @@ def test_invalid_uninstall_marker_does_not_hide_missing_collectors(
             raise PermissionError("denied")
 
         monkeypatch.setattr(Path, "open", denied)
-    assert server._collector_expected("state", {"status": "missing"})
+    assert alarm_state._collector_expected("state", {"status": "missing"})
 
 
 def test_sensor_api_exposes_optional_collector_expectation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, system
 
-    monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     monkeypatch.setattr(
         system, "_get_storage_health", lambda *args: {"status": "missing"}
     )
-    result = json.loads(bytes(asyncio.run(server.sensors_snapshot()).body))
+    result = json.loads(bytes(asyncio.run(alarm_state.sensors_snapshot()).body))
     assert result["status"] == "missing" and result["expected"] is False
 
 

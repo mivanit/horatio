@@ -29,24 +29,24 @@ def transition(
     key: str,
     clear_after: int = 3,
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
-    known, _ = server.track_alarms(
+    known, _ = alarm_state.track_alarms(
         {}, fault["alarm_items"], fault["checked"], 1000, clear_after
     )
     assert key in known
     for now in (1060, 1120, 1180):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, unknown["alarm_items"], unknown["checked"], now, clear_after
         )
         assert not any(e["event"] == "cleared" and e["key"] == key for e in events)
         assert known[key]["since"] == 1000
-    known, _ = server.track_alarms(
+    known, _ = alarm_state.track_alarms(
         known, fault["alarm_items"], fault["checked"], 1240, clear_after
     )
     assert known[key]["since"] == 1000
     for now in range(1300, 1300 + 60 * clear_after, 60):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, healthy["alarm_items"], healthy["checked"], now, clear_after
         )
     assert key not in known
@@ -307,7 +307,7 @@ def test_missing_psu_reading_keeps_role_without_confusing_amps() -> None:
 def test_gpu_identity_survives_index_changes_and_holds_legacy_evidence(
     tracker: None,
 ) -> None:
-    from horatio import app as server
+    from horatio import alarm_state
 
     runner = SensorCapture()
     fault = runner.collect(
@@ -317,7 +317,7 @@ def test_gpu_identity_survives_index_changes_and_holds_legacy_evidence(
     survivor = runner.collect(csv=gpu_csv(index=0, bus="00000000:02:00.0"))[0]
     physical = "gpu/pci/0000:01:00.0/ecc"
     legacy = "gpu/0/ecc"
-    known, _ = server.track_alarms(
+    known, _ = alarm_state.track_alarms(
         {},
         fault["alarm_items"] + [{"key": legacy, "text": "legacy ECC fault"}],
         fault["checked"],
@@ -325,7 +325,7 @@ def test_gpu_identity_survives_index_changes_and_holds_legacy_evidence(
         3,
     )
     for now in (1060, 1120, 1180):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, survivor["alarm_items"], survivor["checked"], now, 3
         )
         assert events == []
@@ -334,13 +334,13 @@ def test_gpu_identity_survives_index_changes_and_holds_legacy_evidence(
             "unchecked_since" in known[physical] and "unchecked_since" in known[legacy]
         )
     returned = runner.collect(csv=gpu_csv(index=1, bus="0000:01:00.0", ecc=5))[0]
-    known, events = server.track_alarms(
+    known, events = alarm_state.track_alarms(
         known, returned["alarm_items"], returned["checked"], 1240, 3
     )
     assert events == [] and known[physical]["since"] == 1000
     healthy = runner.collect(csv=gpu_csv(index=1, bus="00000000:01:00.0"))[0]
     for now in (1300, 1360, 1420):
-        known, events = server.track_alarms(
+        known, events = alarm_state.track_alarms(
             known, healthy["alarm_items"], healthy["checked"], now, 3
         )
     assert physical not in known and legacy in known

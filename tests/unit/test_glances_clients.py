@@ -15,8 +15,8 @@ import pytest
 @pytest.fixture
 def sampler(monkeypatch: pytest.MonkeyPatch) -> None:
     """Recorder settings and host probes that keep a sample off this machine."""
+    from horatio import alarm_state, system
     from horatio import app as server
-    from horatio import system
 
     for name, value in {
         "history_sample_duration": 1,
@@ -30,7 +30,7 @@ def sampler(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(server.APP.state, name, value, raising=False)
     monkeypatch.setattr(system, "_read_cpu_freqs", lambda: [])
     monkeypatch.setattr(system, "get_gpu_stats", lambda: [])
-    monkeypatch.setattr(server, "get_hw_sensors", lambda: {"rows": []})
+    monkeypatch.setattr(alarm_state, "get_hw_sensors", lambda: {"rows": []})
     monkeypatch.setattr(system, "_network_hardware", lambda: {"eth0"})
     monkeypatch.setattr(
         system, "_get_storage_health", lambda *args: {"status": "missing"}
@@ -253,8 +253,7 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
 ) -> None:
     import json
 
-    from horatio import app as server
-    from horatio import core, storage, system
+    from horatio import alarm_state, core, storage, system
 
     health = {
         "status": "ok",
@@ -280,9 +279,9 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
     monkeypatch.setattr(core, "_BOOT_ID", boot)
     monkeypatch.setattr(system, "_disk_inventory", lambda: inventory)
     monkeypatch.setattr(system, "_get_storage_health", lambda *args: health)
-    monkeypatch.setattr(server, "_collector_expected", lambda *args: True)
+    monkeypatch.setattr(alarm_state, "_collector_expected", lambda *args: True)
     monkeypatch.setattr(
-        server,
+        alarm_state,
         "server_findings",
         lambda *args: {
             "alarms": [],
@@ -292,7 +291,7 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
         },
     )
     record = collect_reply(monkeypatch, healthy_reply)
-    live = json.loads(bytes(asyncio.run(server.storage_health()).body))
+    live = json.loads(bytes(asyncio.run(alarm_state.storage_health()).body))
     assert not record.get("temps") and live["measurements"] == []
     for rows in (record["physical_drives"], live["physical_drives"]):
         current, evidence = rows
@@ -312,14 +311,13 @@ def test_local_reader_failure_costs_only_its_own_source(
     source: str,
     error: Exception,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import alarm_state, system
 
     def broken(*args: Any) -> Any:
         raise error
 
     if source == "hwmon":
-        monkeypatch.setattr(server, "get_hw_sensors", broken)
+        monkeypatch.setattr(alarm_state, "get_hw_sensors", broken)
     else:
         monkeypatch.setattr(system, "_shape_fs", broken)
     record = collect_reply(monkeypatch, healthy_reply)
@@ -545,8 +543,8 @@ def test_lifespan_cleans_up_clients_when_glances_start_fails(
 def test_lifespan_drains_replaced_recorder_before_closing_clients(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from horatio import alarms, core, services
     from horatio import app as server
-    from horatio import core, services
 
     clients: list[httpx.AsyncClient] = []
     drained: list[bool] = []
@@ -567,7 +565,7 @@ def test_lifespan_drains_replaced_recorder_before_closing_clients(
 
     monkeypatch.setattr(server, "check_disconnected_clients", background)
     monkeypatch.setattr(server, "history_recorder", background)
-    monkeypatch.setattr(server, "alarm_tracker", background)
+    monkeypatch.setattr(alarms, "alarm_tracker", background)
     monkeypatch.setattr(server, "record_initial_sample", background)
     monkeypatch.setattr(services, "services_checker", background)
 
