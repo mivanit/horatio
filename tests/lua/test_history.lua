@@ -237,12 +237,12 @@ do
     h, m = fixture("network-unavailable")
     m.network_io = function()
         return {accounting_basis = "default_route_v1", in_complete = false, out_complete = false,
-            issues = {"No default route; set network_io.include"}, interfaces = {
+            issues = {"No default-route interface to count; set network_io.include"}, interfaces = {
                 {interface = "lan5", name = "lan5", counted = false, in_mbps = 0, out_mbps = 0}}}
     end
     net = h.record_now().record.network
     check(net.accounting_basis == "default_route_v1" and net.in_mbps == nil and net.out_mbps == nil
-        and net.interfaces == nil and net.issues[1] == "No default route; set network_io.include",
+        and net.interfaces == nil and net.issues[1] == "No default-route interface to count; set network_io.include",
         "an unavailable total is recorded as unknown with its reason, never as zero")
 end
 

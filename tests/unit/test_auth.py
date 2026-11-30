@@ -87,3 +87,30 @@ def test_saved_password_is_private_from_the_start(
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert core._verify_password("secret") and not core._verify_password("old")
     assert [p.name for p in folder.iterdir()] == [".password"], "no temp file left"
+
+
+def test_a_failed_open_closes_the_new_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If wrapping the new file's descriptor fails, the descriptor is closed and
+    the temporary file removed, rather than left open until the process exits."""
+    from horatio import core
+
+    closed: list[int] = []
+    real_close = os.close
+
+    def broken(descriptor: int, mode: str) -> Any:
+        raise MemoryError("no buffer")
+
+    def track(descriptor: int) -> None:
+        closed.append(descriptor)
+        real_close(descriptor)
+
+    monkeypatch.setattr(core.os, "fdopen", broken)
+    monkeypatch.setattr(core.os, "close", track)
+    folder = tmp_path / "write"
+    folder.mkdir()
+    with pytest.raises(MemoryError):
+        core._atomic_write(folder / "file", b"data")
+    assert len(closed) == 1
+    assert list(folder.iterdir()) == []

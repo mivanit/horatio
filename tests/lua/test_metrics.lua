@@ -339,7 +339,7 @@ for label, routes in pairs({["no default route"] = route_table(lan_routes), ["no
     files["/proc/net/route"] = routes or nil
     local down = metrics.network_io(router_rows)
     check(counted_names(down) == "" and down.in_mbps == nil and down.out_mbps == nil
-        and down.in_complete == false and down.issues[1] == "No default route; set network_io.include"
+        and down.in_complete == false and down.issues[1] == "No default-route interface to count; set network_io.include"
         and #down.interfaces == 10, label .. ": the total is unavailable, never a sum of every interface")
 end
 files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 20, "00000000"},
@@ -366,7 +366,10 @@ check(unmatched.in_mbps == nil and unmatched.issues[1] == "No interface matches 
     "an include that matches nothing leaves the total unavailable")
 metrics.init({network_io = {exclude = {"eth1"}}})
 files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 0, "00000000"})
-check(counted_names(metrics.network_io(router_rows)) == "", "excluding the default-route interface counts nothing")
+local excluded = metrics.network_io(router_rows)
+check(counted_names(excluded) == "" and excluded.in_mbps == nil
+    and excluded.issues[1] == "No default-route interface to count; set network_io.include",
+    "excluding the default-route interface counts nothing, and the issue does not claim there is no route")
 metrics.init({})
 files["/proc/net/route"] = nil
 

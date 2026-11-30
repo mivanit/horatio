@@ -76,6 +76,7 @@ function makeContext({ savedOrder = null } = {}) {
     historyCards: new Map(),
     removeHistoryCard: id => { calls.removedHistory.push(id); context.historyCards.delete(id); },
   });
+  vm.runInContext(between(config, 'function cardKey', '// Panels this browser'), context);
   vm.runInContext(between(config, 'function escapeHtml', '// Connection state'), context);
   vm.runInContext(between(app, 'function guard', '// Labels are presentation'), context);
   vm.runInContext(between(config, 'function formatTimeAgo', 'function updateCacheDisplay'), context);
@@ -158,6 +159,7 @@ function testResetUsesTheInitialPluginPosition() {
   c.DEFAULT_HISTORY_LENGTH = 60;
   c.resizeHistory = () => {};
   c.resetCardVisibility = () => {};
+  c.resetSavedViews = () => {};
   c.charts = new Proxy({}, { get: () => ({ update() {} }) });
   vm.runInContext(between(app, '  function resetCardOrder()', '  // Reset layout button handler'), c);
   c.resetCardOrder();

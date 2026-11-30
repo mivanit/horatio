@@ -143,6 +143,12 @@ function testStorageCards() {
   assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
   assert(physicalHtml.includes('overdue') && physicalHtml.includes('aborted'));
   assert(physicalHtml.includes('class="drive-test-panel" hidden'), 'test details start collapsed');
+  context.elements.delete('drive-tests-wwid%3AA');
+  context.panelOpen = key => key === 'drive-tests-wwid%3AA';
+  context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
+  assert(!context.elements.get('drive-health-content').innerHTML.includes('class="drive-test-panel" hidden'),
+    'after a reload, the details this browser left open are open');
+  context.panelOpen = () => false;
   context.dataCache.drives = { lastUpdate: Date.now(), data: [
     { mnt_point: '/data', mounts: ['/data', '/alias'], fs_type: 'ext4', percent: 42 },
     { mnt_point: '/other', fs_type: 'ext4', percent: 91 },
@@ -544,7 +550,7 @@ async function testStartupReadTimeouts() {
         },
         clearTimeout(timer) { timers.delete(timer); clearTimeout(timer); },
         setInterval() { return ++calls.intervals; },
-        document: { hidden: false }, applyConfigToDom() {}, hideUnavailableCards() {}, initProcessTableListeners() {},
+        document: { hidden: false }, applyConfigToDom() {}, hideUnavailableCards() {}, restoreHistoryCards() {}, initProcessTableListeners() {},
         fetchData() { calls.fast++; }, fetchSlowData() { calls.slow++; },
       });
       evaluate(context,
@@ -1166,6 +1172,13 @@ function testHardwareMemoryRows() {
   assert(server.includes('BMC log, memory events: 0 lifetime'));
   assert(server.includes('check: sudo ipmitool sel elist; sudo ras-mc-ctl --errors'));
   assert(server.includes('<details data-hardware-details open>'), 'refresh keeps diagnostics expanded');
+  const edac = { edac: { uptime_seconds: 7200, ce_total: 0, ue_total: 0 }, sel_memory: null, sel_hardware: null };
+  context.elements.get('hardware-content').querySelector = () => null;
+  context.panelOpen = key => key === 'details:hardwareDetails';
+  assert(html(edac).includes('<details data-hardware-details open>'), 'after a reload, as this browser left it');
+  context.elements.get('hardware-content').querySelector = selector => selector === '[data-hardware-details]' ? { open: false } : null;
+  assert(html(edac).includes('<details data-hardware-details >'), 'the page as shown wins over the saved state');
+  context.panelOpen = () => false;
 }
 
 function testGpuDescriptorPrecedence() {
@@ -1231,6 +1244,12 @@ function testPowerFromHwmonAndTotals() {
   context.tickTemps();
   assert.equal(context.elements.get('power-value').className, 'value text-warning', 'known parts alone can exceed the configured PSU warning');
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  // A PSU rating equal to the bar's fixed scale sits at the right edge, inside
+  // the clipped bar rather than just past it.
+  context.thresholds.power_max_watts = 430;
+  context.tickTemps();
+  assert(bar().includes('class="power-psu" style="left:min(100%, calc(100% - 2px))"'), bar());
+  delete context.thresholds.power_max_watts;
   const components = [
     { source: 'hwmon', role: 'reading', label: 'CPU (est.)', value: 100 },
     { source: 'rapl', role: 'reading', label: 'CPU 0', value: 90 },
@@ -1337,6 +1356,35 @@ function testHardwareShowsServerSensorAlarms() {
   assert(html.includes(fanAlarm) && html.includes('a hint'));
 }
 
+// The live ↻ button: while a poll runs it waits for that poll (one fetch, not
+// two, and not an instant no-op); it skips the slow-refresh queue; paused, it
+// takes no sample.
+async function testLiveRefreshButton() {
+  let polls = 0, finish;
+  const queued = [];
+  const context = vm.createContext({ isConnected: true, manualRefreshPending: new Map(),
+    queueSlowRefresh: fn => { queued.push(fn); return new Promise(() => {}); },
+    fetchDataOnce: () => { polls += 1; return new Promise(resolve => { finish = resolve; }); } });
+  evaluate(context, between(app, 'let fetchInFlight', '// One card') +
+    between(app, 'async function refreshData', 'async function refreshDataOnce'));
+  const spins = [];
+  const button = { classList: { add: c => spins.push('+' + c), remove: c => spins.push('-' + c) } };
+  const poll = context.fetchData();
+  let done = false;
+  const click = context.refreshData('live', button).then(() => { done = true; });
+  await new Promise(setImmediate);
+  assert.equal(polls, 1, 'the click shares the poll already running');
+  assert.equal(queued.length, 0, 'live refreshes skip the slow-refresh queue');
+  assert.equal(done, false, 'the spinner stays until that poll finishes');
+  finish();
+  await Promise.all([poll, click]);
+  assert.deepEqual(spins, ['+refreshing', '-refreshing']);
+  context.isConnected = false;
+  await context.refreshData('live', button);
+  assert.equal(polls, 1, 'paused: no live sample');
+  assert.equal(spins.length, 2);
+}
+
 async function testPausedStatus() {
   for (const ok of [true, false]) {
     const dom = makeDOM(['status', 'status-text', 'spinner', 'status-tooltip', 'toggle-btn']);
@@ -1382,7 +1430,7 @@ async function testStartupPolling() {
       charts: Object.fromEntries(['cpu', 'cpuCoresSpread', 'mem', 'swap', 'net', 'disk', 'gpu', 'gpuMem', 'ping', 'diskDrives', 'netInterfaces']
         .map(key => [key, makeChart()])),
       loadConfig: async () => {}, applyConfigToDom() {}, fetchEndpointList: () => discovery,
-      hideUnavailableCards() { context.updateConnectionStatus(); },
+      hideUnavailableCards() { context.updateConnectionStatus(); }, restoreHistoryCards() {},
       initProcessTableListeners() { calls.setup++; }, fillHistoryGaps() {},
       fetchSlowData() { calls.slow++; },
       async fetchDataOnce() { calls.fast++; context.updateConnectionStatus(); },
@@ -3134,6 +3182,106 @@ function testFansHeader() {
 }
 
 
+function testOpenPanels() {
+  const store = { openPanels: JSON.stringify(['info:cpu']) }, writes = [];
+  const context = vm.createContext({ lsGet: key => store[key] ?? null, lsSet: (key, value) => { writes.push(key); store[key] = value; } });
+  evaluate(context, between(config, '// Panels this browser', 'const DEFAULT_HISTORY_LENGTH'));
+  assert(context.panelOpen('info:cpu') && !context.panelOpen('info:mem'));
+  context.setPanelOpen('info:cpu', true);
+  assert.equal(writes.length, 0, 'no change, no write');
+  context.setPanelOpen('drive-tests-a', true);
+  context.setPanelOpen('info:cpu', false);
+  assert.deepEqual(JSON.parse(store.openPanels), ['drive-tests-a']);
+  for (const bad of ['5', '{', null]) {
+    const fresh = vm.createContext({ lsGet: () => bad, lsSet() {} });
+    evaluate(fresh, between(config, '// Panels this browser', 'const DEFAULT_HISTORY_LENGTH'));
+    assert(!fresh.panelOpen('info:cpu'), `nothing open from ${bad}`);
+  }
+}
+
+function testSavedCardOrder() {
+  const store = { cardOrder: JSON.stringify(['cpu', 'plugin-nas.q', 'history:cpu', 'mem', 'history:mem']) };
+  const grid = [];
+  // DOM semantics: a.before(b) puts b just before a.
+  const card = dataset => ({ dataset, before(node) { grid.splice(grid.indexOf(node), 1); grid.splice(grid.indexOf(this), 0, node); } });
+  const context = vm.createContext({
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    document: { querySelectorAll: () => grid },
+  });
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, '  function savedCardOrder()', '  // Reset card order to default'));
+  const keys = () => grid.map(context.cardKey);
+  const cpu = card({ cardId: 'cpu' }), mem = card({ cardId: 'mem' }), cpuHistory = card({ historyMetric: 'cpu' });
+  grid.push(cpu, mem, cpuHistory);   // reopened at the end; the plugin card has not arrived yet
+  context.placeCardBySavedOrder(cpuHistory);
+  assert.deepEqual(keys(), ['cpu', 'history:cpu', 'mem'], 'a reopened history card goes back to its place');
+  context.placeCardBySavedOrder(mem);
+  assert.deepEqual(keys(), ['cpu', 'history:cpu', 'mem'], 'nothing saved after it: it stays');
+  context.saveCardOrder();
+  assert.deepEqual(JSON.parse(store.cardOrder), ['cpu', 'plugin-nas.q', 'history:cpu', 'mem', 'history:mem'],
+    'cards not on the page keep their places');
+  grid.splice(0, grid.length, mem, cpu, cpuHistory);   // Memory dragged first
+  context.saveCardOrder();
+  assert.deepEqual(JSON.parse(store.cardOrder), ['mem', 'history:mem', 'cpu', 'plugin-nas.q', 'history:cpu'],
+    'an absent card follows the card it followed');
+  store.cardOrder = '{"not": "a list"}';
+  context.saveCardOrder();
+  assert.deepEqual(JSON.parse(store.cardOrder), ['mem', 'cpu', 'history:cpu'], 'a corrupt saved order is replaced');
+}
+
+function testSavedHistoryCards() {
+  const store = {}, opened = [];
+  const metrics = { cpu: {}, memory: {}, temps: { hasMinMax: true } };
+  const entry = (hours, boxes = {}, extra = {}) => ({
+    card: { querySelector: selector => {
+      if (selector === '.history-range-input') return { value: String(hours) };
+      const range = selector.match(/data-range="(\w+)"/)?.[1];
+      return range in boxes ? { checked: boxes[range] } : null;
+    } },
+    unitType: 'percent', mode: '', ...extra,
+  });
+  const context = vm.createContext({
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    historyCards: new Map(), defaultHistoryHours: 24, HISTORY_METRICS: metrics,
+    historyMetricAvailable: metric => Object.hasOwn(metrics, metric),
+    createHistoryCard: (metric, hours, saved) => { opened.push([metric, hours, plain(saved)]); context.historyCards.set(metric, entry(hours)); },
+  });
+  evaluate(context, between(app, '// The open history cards and their settings', '// Set up history button handlers'));
+  const saved = () => JSON.parse(store.historyCards);
+
+  store.historyCards = JSON.stringify({ cpu: { hours: 6, unit: 'percent', mode: '' }, 'plugin-nas.q': { hours: 48 },
+    memory: { hours: 'x' }, temps: { hours: 99999 } });
+  context.restoreHistoryCards();
+  assert.deepEqual(opened.map(([metric, hours]) => [metric, hours]), [['cpu', 6], ['memory', 24], ['temps', 8760]],
+    'saved cards reopen with their range (a bad one clamped or the default); a plugin card waits');
+  assert.deepEqual(opened[0][2], { hours: 6, unit: 'percent', mode: '' }, 'with their settings');
+  context.historyCards.set('temps', entry(12, { min: true, max: false }, { mode: 'avg' }));
+  context.saveHistoryCards();
+  assert.deepEqual(Object.keys(saved()).sort(), ['cpu', 'memory', 'plugin-nas.q', 'temps'], 'the waiting card stays saved');
+  assert.deepEqual(saved().temps, { hours: 12, unit: 'percent', mode: 'avg', min: true, max: false });
+
+  metrics['plugin-nas.q'] = {};
+  opened.length = 0;
+  context.restoreHistoryCards();
+  assert.deepEqual(opened.map(([metric, hours]) => [metric, hours]), [['plugin-nas.q', 48]], 'it opens when its card arrives; open cards are not reopened');
+
+  context.historyCards.delete('cpu');
+  context.saveHistoryCards();
+  assert(!('cpu' in saved()), 'a closed card is forgotten');
+  context.historyCards.delete('plugin-nas.q');
+  delete metrics['plugin-nas.q'];
+  context.saveHistoryCards();
+  assert.deepEqual(saved()['plugin-nas.q'], { hours: 48, unit: 'percent', mode: '' }, 'a plugin card that went away still has its card saved');
+
+  for (const bad of ['[1, 2]', '{', 'null']) {
+    store.historyCards = bad;
+    context.historyCards.clear();
+    opened.length = 0;
+    context.restoreHistoryCards();
+    assert.equal(opened.length, 0, `nothing reopens from ${bad}`);
+  }
+}
+
 function testCardWidthChoices() {
   const context = vm.createContext({ lsGet: () => JSON.stringify({ cpu: true, 'history:cpu': false, 'plugin-demo.queue': false }) });
   evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
@@ -3177,8 +3325,8 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
-    testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
+  for (const test of [testOpenPanels, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+    testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
     await test();
