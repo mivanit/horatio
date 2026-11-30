@@ -637,6 +637,7 @@ function resetSavedViews() {
   lsRemove('processSort');
   processSort = { ...DEFAULT_PROCESS_SORT };
   renderUnifiedProcesses();
+  resetMaxColumns();
 }
 
 const coreSortButton = document.getElementById('cpu-cores-sort');

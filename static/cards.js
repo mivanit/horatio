@@ -213,6 +213,13 @@ function initMaxColumns() {
       custom: { type: 'int', min: 1, max: 32, placeholder: 'cols' },
     });
   });
+  // Reset Layout (resetSavedViews) returns to the default column count.
+  globalThis.resetMaxColumns = () => {
+    maxCols = DEFAULT_MAX_COLUMNS;
+    btn.textContent = maxCols;
+    lsRemove('maxColumns');
+    updateGridColumns(grid, maxCols);
+  };
 }
 
 // Fill history arrays with nulls for gap periods

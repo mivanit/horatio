@@ -560,7 +560,7 @@ is full width by default.
 The browser also remembers its open history cards (range, unit, mode, min/max and
 place among the cards), which ⓘ panels, drive test details and folded Alarms
 sections are open, the CPU Cores order and the process table's sort. Reset Layout
-returns all of these to the defaults and closes the history cards. History trace
+returns all of these, and Columns, to the defaults and closes the history cards. History trace
 selections (legend clicks) are not saved. Cards in the same grid row share a height.
 The title and current values occupy the row beneath it. Source snapshot ages
 remain separate from refresh age. Info contains explanations and raw power meters.

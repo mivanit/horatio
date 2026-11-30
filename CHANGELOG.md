@@ -5,6 +5,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Power bar: a PSU rating equal to `power_max_watts` now shows its dashed line
+  at the right edge instead of hiding it. A live card's ↻ waits for the poll
+  already running rather than doing nothing, and does nothing while the page is
+  paused. Live cards show no refresh age before their first successful fetch.
+  The CPU core sort button no longer also reports a pressed state; its label
+  says the order. A failed safe write no longer leaves its file handle open.
 - The footer always links to GitHub alongside the version. Relative refresh ages
   use 10-second steps below a minute, then whole minutes. Filesystem labels and
   percentages share a baseline; physical-drive rates align beside model/capacity.
@@ -13,7 +19,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   their range, unit, mode and min/max choices, and their place among the cards),
   which ⓘ panels, drive test details and folded Alarms sections are open, and the
   process table's sort. Reset Layout clears all of it along with the card order,
-  visibility and widths, and closes the history cards.
+  visibility and widths, and closes the history cards. It also returns Columns
+  to the default of 3.
 
 - Every card's ⓘ now has an explanation; plugin cards say which script makes them,
   how often it runs and where the failure report is. Plugin cards have no refresh
