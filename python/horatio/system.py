@@ -468,7 +468,7 @@ async def filesystem_rows(
 
     try:
         return await asyncio.wait_for(collect(), FILESYSTEM_READ_TIMEOUT)
-    except TimeoutError:
+    except (TimeoutError, asyncio.TimeoutError):
         raise TimeoutError(
             f"Filesystem collection exceeded {FILESYSTEM_READ_TIMEOUT:g}s; "
             "a filesystem may be stuck. Capacity and inode checks are unavailable."

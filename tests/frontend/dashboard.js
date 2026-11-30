@@ -239,7 +239,13 @@ function testStorageCards() {
   const healthy = { status: 'ok', physical_drives: [attached], ...capacity };
   const original = JSON.stringify(healthy);
   const freshFilesystems = context.dataCache.drives.data;
+  const successfulRenders = {};
+  context.updateCardNoData = (id, ok) => {
+    context.statuses[id] = ok;
+    if (ok) successfulRenders[id] = (successfulRenders[id] || 0) + 1;
+  };
   context.applyStorageHealth({ ok: true, data: healthy });
+  const successesBeforeFailure = successfulRenders['drive-health'];
   context.dataCache.storageHealth.lastUpdate = 123000;
   for (let retry = 0; retry < 2; retry++) {
     context.applyStorageHealth({ ok: false, errorType: 'network' });
@@ -249,9 +255,12 @@ function testStorageCards() {
     assert(context.elements.get('zfs-content').innerHTML.includes('allocated /'));
     assert.equal(context.dataCache.storageHealth.lastUpdate, 123000, 'a failed refresh never makes the observation newer');
     assert.equal(context.statuses['drive-health'], false, 'retained values do not hide the failed request');
+    assert.equal(successfulRenders['drive-health'], successesBeforeFailure, 'stale rendering never resets successful-fetch time');
   }
   assert.equal(JSON.stringify(healthy), original, 'display fallback does not mutate the successful response');
   context.applyDrives({ ok: false });
+  context.applyDrives({ ok: false });
+  assert.equal(successfulRenders['drive-usage'], undefined, 'repeated failures do not reset filesystem outage age');
   assert(context.elements.get('drive-usage-content').innerHTML.includes('(stale)'));
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
   assert(context.elements.get('drive-usage-content').innerHTML.includes('42.0%'));
@@ -259,6 +268,8 @@ function testStorageCards() {
   assert(context.driveCapacityHTML(attached, capacity).includes('Capacity refresh failed'));
   context.applyDrives({ ok: true, data: freshFilesystems });
   context.applyStorageHealth({ ok: true, data: healthy });
+  assert.equal(successfulRenders['drive-health'], successesBeforeFailure + 1);
+  assert.equal(successfulRenders['drive-usage'], 1, 'recovery resets successful-fetch time');
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(unverified)'));
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(stale)'));

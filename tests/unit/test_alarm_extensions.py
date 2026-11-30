@@ -685,3 +685,127 @@ def test_failing_filesystem_checks_alarm_loudly_and_never_stop_the_tracker(
             ]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("previously_healthy", [False, True])
+def test_first_plugin_fault_notifies_after_startup(previously_healthy: bool) -> None:
+    from horatio import alarm_state as a
+    from horatio import alarms, notify
+    from horatio import plugincards as p
+
+    memory: dict[str, Any] = {}
+    if previously_healthy:
+        alarms._apply_plugin_observation(
+            memory, p.AlarmObservation("nas", 1, STAMP, True, ())
+        )
+        a._save_alarm_memory(memory)
+        memory = a._load_alarm_memory()
+    fault = ({"key": "card/nas.jobs", "text": "Jobs failed", "severity": "critical"},)
+    events = alarms._apply_plugin_observation(
+        memory, p.AlarmObservation("nas", 1, STAMP + 1, True, fault)
+    )
+    assert events[0]["initial"], "preserve the unknown-start annotation in history"
+    message = notify.alarm_message("box", events)
+    assert message is not None and message.priority == 4
+    assert "Jobs failed" in message.body
+    assert not alarms._apply_plugin_observation(
+        memory, p.AlarmObservation("nas", 2, STAMP + 2, True, fault)
+    ), "an unchanged fault does not page every run"
+
+
+def test_stuck_filesystem_alarms_without_stalling_other_updates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+    import threading
+
+    import httpx
+
+    from horatio import alarm_state as a
+    from horatio import alarms, core, notify, system
+    from horatio import plugincards as p
+
+    importlib.reload(system)
+    monkeypatch.setattr(system, "FILESYSTEM_READ_TIMEOUT", 0.05)
+    monkeypatch.setattr(
+        core.state, "glances_url", "http://glances.invalid", raising=False
+    )
+    release = threading.Event()
+    calls: list[int] = []
+
+    def stuck(*args: Any) -> list[dict[str, Any]]:
+        calls.append(1)
+        assert release.wait(5), "test must release its worker"
+        return []
+
+    monkeypatch.setattr(system, "_shape_fs", stuck)
+    monkeypatch.setattr(
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
+    )
+
+    def findings() -> dict[str, Any]:
+        found = system.filesystem_capacity_findings()
+        return {"alarm_items": found.alarms, "checked": found.checked}
+
+    monkeypatch.setattr(alarms, "_server_findings_or_none", findings)
+
+    async def run() -> None:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=[]))
+        async with httpx.AsyncClient(transport=transport) as client:
+            monkeypatch.setattr(core, "_glances_client_shared", client)
+            try:
+                await asyncio.wait_for(alarms.track_alarms_once(), 1)
+                event = next(
+                    e
+                    for e in a._read_events()
+                    if e.get("key") == system.FILESYSTEM_CHECK_KEY
+                )
+                assert event["severity"] == "critical"
+                assert "filesystem may be stuck" in event["text"]
+                message = notify.alarm_message("box", [event])
+                assert message is not None and message.priority == 4, "even on startup"
+
+                # Repeated reads fail promptly without spawning more stuck workers.
+                for _ in range(2):
+                    with pytest.raises(TimeoutError):
+                        await asyncio.wait_for(
+                            system.filesystem_rows([], system._live_dataset_rates), 1
+                        )
+                await asyncio.wait_for(alarms.track_alarms_once(), 1)
+                assert len(calls) == 1
+
+                await asyncio.wait_for(
+                    alarms.observe_plugin_alarms(
+                        p.AlarmObservation(
+                            "nas",
+                            1,
+                            STAMP,
+                            True,
+                            (
+                                {
+                                    "key": "card/nas.jobs",
+                                    "text": "Jobs failed",
+                                    "severity": "critical",
+                                },
+                            ),
+                        )
+                    ),
+                    1,
+                )
+                assert (
+                    "card/nas.jobs" in a._load_alarm_memory()["plugin_cards"]["alarms"]
+                )
+            finally:
+                release.set()
+                if system._filesystem_work is not None:
+                    await asyncio.wait_for(
+                        asyncio.wrap_future(system._filesystem_work), 1
+                    )
+
+            monkeypatch.setattr(system, "_shape_fs", lambda *args: [])
+            await system.refresh_filesystem_capacity()
+            recovered = system.filesystem_capacity_findings()
+            assert not recovered.alarms
+            assert system.FILESYSTEM_CHECK_KEY in recovered.checked
+
+    asyncio.run(run())

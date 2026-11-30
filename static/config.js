@@ -200,7 +200,10 @@ Chart.defaults.color = getCssColor('--text-muted');
 Chart.defaults.borderColor = getCssColor('--border-color');
 Object.assign(Chart.defaults.plugins.tooltip, {
   animation: { duration: motionEnabled() ? 100 : 0 },
-  animations: { opacity: { duration: motionEnabled() ? 100 : 0 } },
+  animations: {
+    ...Chart.defaults.plugins.tooltip.animations,
+    opacity: { ...Chart.defaults.plugins.tooltip.animations?.opacity, duration: motionEnabled() ? 100 : 0 },
+  },
   backgroundColor: getCssColor('--bg-card'),
   borderColor: getCssColor('--border-color'),
   borderWidth: 1,

@@ -331,6 +331,33 @@ def test_live_endpoint_and_recorder_share_accounting(
     assert {d["id"] for d in recorded["drives"]} == {d["id"] for d in live["drives"]}
 
 
+def test_excluded_filesystems_are_not_probed_for_inodes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import core, storage, system
+
+    monkeypatch.setattr(system, "_drop_hidden_mounts", lambda rows, mountinfo: rows)
+    monkeypatch.setattr(
+        core, "FILESYSTEM_CONFIG", storage.settings({"exclude": ["/stuck"]})
+    )
+    probed = []
+
+    def statvfs(mount: str) -> Any:
+        probed.append(mount)
+        return SimpleNamespace(f_files=100, f_ffree=25)
+
+    monkeypatch.setattr(system.os, "statvfs", statvfs)
+    rows = system._shape_fs(
+        [
+            {"device_name": "host:/share", "fs_type": "nfs", "mnt_point": mount}
+            for mount in ("/healthy", "/stuck")
+        ],
+        storage.DatasetRates(),
+    )
+    assert probed == ["/healthy"]
+    assert rows[0]["inodes_percent"] == 75
+
+
 def test_filesystem_sources_preserve_zfs_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

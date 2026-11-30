@@ -83,8 +83,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
   `notify.json` nothing changes.
 - Alarm raises, returns, severity changes and clears, plus service outages and
   recoveries, are sent. Changes are grouped per tracker pass, plugin run or
-  service-check round, with no shared batching window. Alarms already open when
-  tracking began are not sent.
+  service-check round, with no shared batching window. Initial collector and host
+  faults are not sent, except filesystem check failures. Plugin faults notify even
+  on their first observation, favoring an extra startup alert over a silent fault.
 - Dashboards listed under `watch` are checked once a minute, with a message
   after 3 misses in a row and again when they answer. A dashboard behind a
   redirect (http to https, a reverse proxy) counts as answering; sends to ntfy
@@ -130,7 +131,11 @@ Changes since 0.4.0, in short; the full list is under Changes.
   mount point, so its alarm survives a reboot.
 - If the filesystem checks themselves fail, a critical `filesystem/checks`
   alarm is raised (after about 90 seconds when only Glances is unreachable),
-  instead of an error stopping the alarm tracker.
+  instead of an error stopping the alarm tracker. Local filesystem collection has
+  a 10-second deadline shared by live reads, recording and alarm checks. A stalled
+  call raises the critical alarm immediately and notifies even at startup; it
+  cannot create an unbounded number of workers or indefinitely hold alarm updates.
+  Excluded filesystems are skipped before inode collection.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is
   recorded as a severity change. Alarm history shows severity transitions and
   initial severity, and unchecked and resolved alarms are counted separately.
@@ -153,7 +158,7 @@ Changes since 0.4.0, in short; the full list is under Changes.
   filesystem or pool pair. One pool's capacity failure no longer hides another
   pool's readings, and mirror copies are not added to pool fill.
 - A failed storage refresh keeps the last known capacity without resetting
-  observation times. A bar whose drive association is not current is marked
+  observation times or the card's outage age. A bar whose drive association is not current is marked
   "(unverified)"; a current association with an old reading is marked
   "(stale)". History keeps stale capacity as dashed segments with a hover note;
   missing readings stay gaps.

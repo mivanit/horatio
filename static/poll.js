@@ -133,8 +133,10 @@ function applyStorageHealth(storageHealth) {
     guard('hardware', () => getCache('alarms')?.schema === 1 ? renderHardware({ status: 'error' }) : renderHardwareError());
     guard('drive-health', () => {
       if (stale) renderDriveHealth(stale, false);
-      else setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
-      updateCardNoData('drive-health', false);
+      else {
+        setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
+        updateCardNoData('drive-health', false);
+      }
     });
   }
 }
