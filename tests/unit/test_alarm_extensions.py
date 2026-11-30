@@ -507,9 +507,7 @@ def test_plugin_callback_does_not_replay_retired_run_or_other_entries(
         ({"key": "card/other.job", "text": "critical", "severity": "critical"},),
     )
     first_other = alarms._apply_plugin_observation(a._alarm_memory, other)
-    assert not first_other[0].get("initial"), (
-        "new plugin faults notify, including startup"
-    )
+    assert first_other[0]["initial"] is True
     delayed = p.AlarmObservation("nas", 2, STAMP + 2, True, original.items)
     alarms._apply_plugin_observation(a._alarm_memory, delayed)
     assert a._alarm_memory["plugin_cards"]["ts"] == STAMP + 10

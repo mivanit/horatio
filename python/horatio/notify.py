@@ -214,11 +214,14 @@ def _event_line(
     reason: Any = event.get("reason")
     if kind == "reopened" and reason == "evidence_unavailable":
         return None
-    check_failed = (
+    # Startup plugin faults may be new since the last run. Prefer an extra alert
+    # to silence, without new persistent bookkeeping. Broken collection is also
+    # actionable on startup; its initial observation must not suppress the alert.
+    notify_initial = event.get("source") == "plugin_cards" or (
         event.get("source") == "dashboard" and event.get("key") == "filesystem/checks"
     )
     if (
-        kind == "raised" and (not event.get("initial") or check_failed)
+        kind == "raised" and (not event.get("initial") or notify_initial)
     ) or kind == "reopened":
         returned: bool = kind == "reopened" and reason == "fault_returned"
         if not returned and repeats is not None and repeats.quiet(event, now):

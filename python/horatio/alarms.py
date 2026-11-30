@@ -83,9 +83,7 @@ def _apply_plugin_observation(
     known = (seen or {}).get("alarms", {})
     own = {k: a for k, a in known.items() if k.startswith(prefix)}
     updated, events = alarm_state.track_alarms(
-        # A first fault after restart must notify even without a stored alarm.
-        # Extra startup notifications are preferable to a permanently silent fault.
-        own,
+        own if own or observation.entry_id in runs else None,
         observation.items,
         None if observation.ok else [],
         observation.ts,
