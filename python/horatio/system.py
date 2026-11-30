@@ -1161,9 +1161,9 @@ async def network_io_snapshot() -> Response:
 _filesystem_alarm_cache: dict[str, Any] = {"at": -math.inf, "data": None}
 _alarm_dataset_rates = storage.DatasetRates()
 # The capacity checks themselves failing is an alarm: a disk or mount in a state
-# nothing expected must be loud, not a note. A Glances that cannot be reached
-# (a restart) gets this many failed passes in a row first (about 90 s); anything
-# else alarms at once. A successful check clears it.
+# nothing expected must be loud, not a note. Glances HTTP failures get this many
+# failed passes first (about 90 s). Local collection timeouts and unexpected
+# errors alarm at once. A successful check clears it.
 FILESYSTEM_CHECK_KEY: Final[str] = "filesystem/checks"
 FILESYSTEM_CHECK_GRACE: Final[int] = 3
 _filesystem_check_failures: int = 0
