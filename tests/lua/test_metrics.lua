@@ -12,6 +12,7 @@ local readable = {
     ["/proc/cpuinfo"] = true, ["/sys/devices/system/cpu/cpu0/cache/index3/size"] = true,
     [cache_path] = true, [rates_path] = true,
     ["/proc/stat"] = true, ["/proc/net/dev"] = true, ["/proc/uptime"] = true,
+    ["/proc/net/route"] = true,
     ["/proc/sys/kernel/hostname"] = true, ["/proc/sys/kernel/osrelease"] = true,
     ["/etc/openwrt_release"] = true, ["/etc/os-release"] = true,
 }
@@ -258,6 +259,115 @@ on_sleep = function() counters(14, 225, 675, 0, 0) end
 check(metrics.sample().cpu.total == 25 and sleeps == before + 1,
     "a history sample always measures its own 1 s window")
 on_sleep = nil
+
+-- Network accounting. A router forwards: a download arrives on the WAN port and
+-- leaves through the bridge and a radio, and the switch's CPU port (eth0)
+-- repeats its LAN ports, so only the default-route interface is the total.
+-- Counters and routes are a real router's, 14 s apart (2026-11-28).
+local router_counters = {
+    {"lo", 19480407, 19480407, 19480407, 19480407},
+    {"eth0", 15447446517, 265817586647, 15447491243, 265817646939},
+    {"eth1", 228916178890, 20204726185, 228916765451, 20205002362},
+    {"lan2", 724118578, 5382857223, 724131366, 5382892657},
+    {"lan3", 9716992231, 148151311814, 9717007954, 148151321969},
+    {"lan4", 4740170856, 109729924670, 4740186255, 109729936071},
+    {"lan5", 0, 0, 0, 0},
+    {"lan1", 0, 0, 0, 0},
+    {"br-lan", 19039158368, 226759395175, 19039421547, 226759977791},
+    {"phy0-ap0", 13418015431, 2990112227, 13418015809, 2990114504},
+    {"phy1-ap0", 89456189212, 60107119113, 89456452773, 60107685710},
+}
+local function router_dev(later)
+    local lines = {"Inter-|   Receive\n face |bytes\n"}
+    for _, c in ipairs(router_counters) do
+        lines[#lines + 1] = string.format("%8s: %.0f 1 0 0 0 0 0 0 %.0f 1 0 0 0 0 0 0\n",
+            c[1], later and c[4] or c[2], later and c[5] or c[3])
+    end
+    return table.concat(lines)
+end
+-- The kernel pads every /proc/net/route line with spaces to 127 characters.
+local function route_table(routes)
+    local text = string.format("%-127s\n",
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT")
+    for _, r in ipairs(routes) do
+        text = text .. string.format("%-127s\n", string.format("%s\t%s\t%s\t%s\t0\t0\t%d\t%s\t0\t0\t0",
+            r[1], r[2], r[3], r[4], r[5], r[6]))
+    end
+    return text
+end
+local lan_routes = {{"br-lan", "0001A8C0", "00000000", "0001", 0, "00FFFFFF"},
+    {"eth1", "0001A8C0", "00000000", "0001", 0, "00FFFFFF"}}
+local function with_default(...)
+    local routes = {...}
+    for _, r in ipairs(lan_routes) do routes[#routes + 1] = r end
+    return route_table(routes)
+end
+local function counted_names(result)
+    local names = {}
+    for _, i in ipairs(result.interfaces) do
+        if i.counted then names[#names + 1] = i.interface end
+    end
+    return table.concat(names, ",")
+end
+local function close_to(a, b) return a ~= nil and math.abs(a - b) < 1e-7 end
+
+counters(1000, 300, 900, 0, 0)
+files["/proc/net/dev"] = router_dev(false)
+on_sleep = function()
+    counters(1014, 325, 975, 0, 0)
+    files["/proc/net/dev"] = router_dev(true)
+end
+local router_rows = metrics.sample().network
+on_sleep = nil
+files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 0, "00000000"})
+local accounted = metrics.network_io(router_rows)
+local every_in, every_out = 0, 0
+for _, i in ipairs(accounted.interfaces) do
+    every_in, every_out = every_in + i.in_mbps, every_out + i.out_mbps
+end
+check(accounted.accounting_basis == "default_route_v1" and #accounted.interfaces == 10
+    and counted_names(accounted) == "eth1", "the default-route interface alone is counted; lo is not listed",
+    counted_names(accounted))
+check(close_to(accounted.in_mbps, 586561 / 14 / 1e6) and close_to(accounted.out_mbps, 276177 / 14 / 1e6)
+    and accounted.in_complete and accounted.out_complete and #accounted.issues == 0,
+    "the total is the WAN port's traffic", tostring(accounted.in_mbps) .. " / " .. tostring(accounted.out_mbps))
+check(every_in > 2 * accounted.in_mbps and every_out > 5 * accounted.out_mbps,
+    "adding every interface, as before, counted the same bytes two to five times over")
+
+for label, routes in pairs({["no default route"] = route_table(lan_routes), ["no route table"] = false}) do
+    files["/proc/net/route"] = routes or nil
+    local down = metrics.network_io(router_rows)
+    check(counted_names(down) == "" and down.in_mbps == nil and down.out_mbps == nil
+        and down.in_complete == false and down.issues[1] == "No default route; set network_io.include"
+        and #down.interfaces == 10, label .. ": the total is unavailable, never a sum of every interface")
+end
+files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 20, "00000000"},
+    {"phy1-ap0", "00000000", "0101A8C0", "0003", 10, "00000000"},
+    {"eth0", "00000000", "0101A8C0", "0002", 0, "00000000"})
+check(counted_names(metrics.network_io(router_rows)) == "phy1-ap0",
+    "of several default routes the lowest metric wins; a route that is not up is ignored")
+check(metrics.network_io({}).issues[1] == "Network readings unavailable", "no rows is a failed reading")
+local live_rates = metrics.rates
+metrics.rates = function() return {network = router_rows} end
+check(counted_names(metrics.network_io()) == "phy1-ap0", "without rows the live rates are accounted")
+metrics.rates = live_rates
+
+metrics.init({network_io = {include = {"lan*", "phy?-ap0"}, exclude = {"lan3"}, labels = {eth1 = "WAN"}}})
+local chosen = metrics.network_io(router_rows)
+check(counted_names(chosen) == "lan2,lan4,lan5,lan1,phy0-ap0,phy1-ap0" and chosen.interfaces[2].name == "WAN"
+    and chosen.interfaces[2].counted == false,
+    "network_io.include replaces the default route; exclude wins; labels rename", counted_names(chosen))
+metrics.init({network_io = {include = {"br-lan"}}})
+check(counted_names(metrics.network_io(router_rows)) == "br-lan", "a name is matched literally, not as a Lua pattern")
+metrics.init({network_io = {include = {"wan"}}})
+local unmatched = metrics.network_io(router_rows)
+check(unmatched.in_mbps == nil and unmatched.issues[1] == "No interface matches network_io.include",
+    "an include that matches nothing leaves the total unavailable")
+metrics.init({network_io = {exclude = {"eth1"}}})
+files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 0, "00000000"})
+check(counted_names(metrics.network_io(router_rows)) == "", "excluding the default-route interface counts nothing")
+metrics.init({})
+files["/proc/net/route"] = nil
 
 -- Sensors and system info are read from /sys and /proc, with no `ls` or `uname`.
 replies = {}

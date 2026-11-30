@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime, timezone
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
@@ -28,6 +29,7 @@ def sampler(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(server, "_read_cpu_freqs", lambda: [])
     monkeypatch.setattr(server, "get_gpu_stats", lambda: [])
     monkeypatch.setattr(server, "get_hw_sensors", lambda: {"rows": []})
+    monkeypatch.setattr(server, "_network_hardware", lambda: {"eth0"})
     monkeypatch.setattr(
         server, "_get_storage_health", lambda *args: {"status": "missing"}
     )
@@ -127,6 +129,60 @@ def healthy_reply(plugin: str) -> Any:
             }
         ],
     }.get(plugin, [])
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_gpu_history_keeps_vendors_separate(
+    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, native: bool
+) -> None:
+    glances = [
+        {"gpu_id": "nvidia0", "proc": 20, "temperature": 45},
+        {"gpu_id": "amd0", "proc": 30, "temperature": 50},
+        {"gpu_id": "amd1", "proc": 90, "temperature": 60},
+        {"gpu_id": "intel0", "proc": 10, "temperature": 55},
+        {"proc": 99, "temperature": 99},
+    ]
+    monkeypatch.setattr(
+        sampler,
+        "get_gpu_stats",
+        lambda: (
+            [{"index": 0, "uuid": "GPU-native", "temperature": 46}] if native else []
+        ),
+    )
+    record = collect_reply(
+        sampler,
+        monkeypatch,
+        lambda plugin: glances if plugin == "gpu" else healthy_reply(plugin),
+    )
+    gpus = {gpu["index"]: gpu for gpu in record["gpus"]}
+    assert {index: gpu["util_percent"] for index, gpu in gpus.items()} == {
+        0: 20,
+        "amd0": 30,
+        "amd1": 90,
+        "intel0": 10,
+    }
+    assert len({gpu["id"] for gpu in gpus.values()}) == 4
+    if native:
+        assert gpus[0]["id"] == "GPU-native"
+        # An AMD-only Glances response cannot fill missing NVIDIA utilization.
+        assert (
+            sampler.build_gpu_records([{"index": 0}], glances[1:])[0]["util_percent"]
+            is None
+        )
+    readings = {
+        meta["gpu_index"]: (record["temps"][key], meta["source"])
+        for key, meta in record["sensor_meta"]["temps"].items()
+        if meta.get("kind") == "gpu_core"
+    }
+    assert readings == {
+        0: (46, "nvidia") if native else (45, "glances"),
+        "amd0": (50, "glances"),
+        "amd1": (60, "glances"),
+        "intel0": (55, "glances"),
+    }
+    rendered = sampler._render_latest(record, False, datetime.now(timezone.utc))
+    for label, temp in (("GPU amd0", "50"), ("GPU amd1", "60"), ("GPU intel0", "55")):
+        assert any(label in line and temp in line for _, line in rendered)
 
 
 def test_filesystem_history_is_stored_once(

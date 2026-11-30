@@ -20,6 +20,7 @@ def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "hostcheck",
         "measurements",
         "storage",
+        "netio",
         "zfs",
         "server",
         "tui",
@@ -51,6 +52,9 @@ def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "_disk_inventory",
         lambda: storage.Inventory({}, set(), []),
     )
+
+    # Nor its network interfaces: a test names the hardware ones it wants counted.
+    monkeypatch.setattr(sys.modules["server"], "_network_hardware", set)
 
     monkeypatch.setattr(storage, "UUID_ROOT", app_dir / "uuid")
     monkeypatch.setattr(storage, "BOOT_PATH", app_dir / "boot-id")

@@ -127,6 +127,8 @@ def test_smart_temperatures_use_only_current_associated_rows() -> None:
 
     current = {
         "device": "sda",
+        "id": "wwid:current",
+        "identity_scope": "hardware",
         "serial": "current",
         "health_status": "ok",
         "temperature_c": 40,
@@ -142,6 +144,64 @@ def test_smart_temperatures_use_only_current_associated_rows() -> None:
     assert reading[0]["value"] == 40
     assert reading[0]["observed_at"] == 123
     assert (reading[0]["warning"], reading[0]["critical"]) == (50, 60)
+
+
+def test_smart_history_preserves_inventory_identity_with_duplicate_serials() -> None:
+    import measurements as m
+    import storage
+
+    inventory = storage.Inventory(
+        {
+            device: {
+                "device": device,
+                "id": f"boot:one:{device}",
+                "identity_scope": "boot",
+                "serial": "DUP",
+            }
+            for device in ("sda", "sdb")
+        },
+        {"sda", "sdb"},
+        [],
+    )
+
+    def temperatures(awake: set[str]) -> dict[str, Any]:
+        health = {
+            "status": "ok",
+            "boot_id": "one",
+            "drives": [
+                {"device": device, "serial": "DUP", "temperature_c": value}
+                for device, value in (("sda", 30), ("sdb", 40))
+                if device in awake
+            ],
+        }
+        rows = storage.physical_rows(
+            inventory, storage.settings({}), health, boot="one"
+        )
+        return m.record(m.drives(rows, "one"), "capture")
+
+    both = temperatures({"sda", "sdb"})
+    first, second = temperatures({"sda"}), temperatures({"sdb"})
+    assert sorted(both["temps"].values()) == [30, 40]
+    assert list(first["temps"].values()) == [30]
+    assert list(second["temps"].values()) == [40]
+    assert first["temps"].keys().isdisjoint(second["temps"])
+    assert both["temps"] == first["temps"] | second["temps"]
+    assert all(
+        r["identity_scope"] == "boot" for r in both["sensor_meta"]["temps"].values()
+    )
+
+    persistent = {
+        "id": "wwid:unique",
+        "identity_scope": "hardware",
+        "device": "sda",
+        "serial": "DUP",
+        "health_status": "ok",
+        "temperature_c": 30,
+    }
+    assert (
+        m.drives([persistent], "one")[0]["id"]
+        == m.drives([{**persistent, "device": "sdc"}], "two")[0]["id"]
+    )
 
 
 def test_history_projection_and_text_preserve_descriptors(
@@ -210,7 +270,12 @@ def test_gpu_proxy_descriptors_and_response_length(
 ) -> None:
     import server
 
-    raw = [{"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45}]
+    raw = [
+        {"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45},
+        {"gpu_id": "amd0", "temperature": 50},
+        {"gpu_id": "amd1", "temperature": 60},
+        {"gpu_id": "intel0", "temperature": 55},
+    ]
 
     async def request() -> None:
         async with httpx.AsyncClient(
@@ -224,12 +289,17 @@ def test_gpu_proxy_descriptors_and_response_length(
                 transport=httpx.ASGITransport(app=server.APP),
                 base_url="http://dashboard",
             ) as client:
-                response = await client.get("/api/4/gpu")
+                response = await client.get(
+                    "/api/4/gpu", headers={"accept-encoding": "identity"}
+                )
         assert response.status_code == 200
         assert int(response.headers["content-length"]) == len(response.content)
         row = response.json()[0]
         assert row["temperature"] == 45
         assert row["measurements"][0]["source"] == "glances"
         assert row["measurements"][0]["warning"] == 85
+        descriptors = [g["measurements"][0] for g in response.json()]
+        assert [g["gpu_index"] for g in descriptors] == [0, "amd0", "amd1", "intel0"]
+        assert len({g["id"] for g in descriptors}) == 4
 
     asyncio.run(request())

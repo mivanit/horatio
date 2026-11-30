@@ -171,6 +171,10 @@ local function metrics_stub()
         fs = function() return {} end, sensors = function() return {} end,
         load = function() return {min1 = 0, min5 = 0, min15 = 0} end,
         ping = function() return {} end,
+        network_io = function()
+            return {accounting_basis = "default_route_v1", in_complete = false, out_complete = false,
+                interfaces = {}, issues = {}}
+        end,
     }
 end
 local jsonc = require("luci.jsonc")
@@ -204,6 +208,42 @@ local function fixture(name)
 end
 local function busy(result)
     return type(result) == "table" and result.status == "skipped" and result.reason == "busy"
+end
+
+do
+    local h, m = fixture("network-accounting")
+    m.sample = function() return {cpu = {total = 1, cores = {}}, network = "the sampled rows"} end
+    local accounted_rows
+    m.network_io = function(rows)
+        accounted_rows = rows
+        return {accounting_basis = "default_route_v1", in_complete = true, out_complete = true,
+            in_mbps = 0.0419, out_mbps = 0.0197, issues = {}, interfaces = {
+                {interface = "eth1", name = "WAN", counted = true, in_mbps = 0.0419, out_mbps = 0.0197},
+                {interface = "br-lan", name = "br-lan", counted = false, in_mbps = 0.0188, out_mbps = 0.0416},
+                {interface = "lan5", name = "lan5", counted = false, in_mbps = 0, out_mbps = 0},
+                {interface = "eth2", name = "eth2", counted = true, in_mbps = 0, out_mbps = 0},
+            }}
+    end
+    local net = h.record_now().record.network
+    check(accounted_rows == "the sampled rows", "the record accounts the sample it measured, not a second reading")
+    check(net.accounting_basis == "default_route_v1" and net.in_mbps.avg == 0.04 and net.in_mbps.min == 0.04
+        and net.out_mbps.max == 0.02, "network totals are the counted interfaces', with their accounting basis")
+    check(#net.interfaces == 3 and net.interfaces[1].name == "WAN" and net.interfaces[1].counted == true
+        and net.interfaces[1].in_mbps.avg == 0.04 and net.interfaces[2].interface == "br-lan"
+        and net.interfaces[2].counted == false and net.interfaces[2].out_mbps.max == 0.04
+        and net.interfaces[3].interface == "eth2" and net.issues == nil,
+        "counted interfaces are always recorded, the others only when they carried traffic")
+
+    h, m = fixture("network-unavailable")
+    m.network_io = function()
+        return {accounting_basis = "default_route_v1", in_complete = false, out_complete = false,
+            issues = {"No default route; set network_io.include"}, interfaces = {
+                {interface = "lan5", name = "lan5", counted = false, in_mbps = 0, out_mbps = 0}}}
+    end
+    net = h.record_now().record.network
+    check(net.accounting_basis == "default_route_v1" and net.in_mbps == nil and net.out_mbps == nil
+        and net.interfaces == nil and net.issues[1] == "No default route; set network_io.include",
+        "an unavailable total is recorded as unknown with its reason, never as zero")
 end
 
 do

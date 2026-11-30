@@ -31,6 +31,11 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
         and d.get("accounting_basis") == "whole_devices_v1"
         and isinstance(d.get("drives"), list)
     ),
+    "/api/network-io": lambda d: (
+        isinstance(d, dict)
+        and d.get("accounting_basis") == "physical_interfaces_v1"
+        and isinstance(d.get("interfaces"), list)
+    ),
     "/api/4/diskio": lambda d: isinstance(d, list) and all("disk_name" in e for e in d),
     "/api/4/fs": lambda d: (
         isinstance(d, list)
@@ -52,7 +57,8 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
         and d.get("field") == "temps"
         and isinstance(d.get("records"), list)
         and all(
-            set(r.keys()) <= {"timestamp", "temps", "sensor_schema", "sensor_meta"}
+            set(r.keys())
+            <= {"timestamp", "temps", "sensor_schema", "sensor_meta", "collection"}
             for r in d["records"]
         )
     ),
@@ -60,7 +66,10 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
         isinstance(d, dict)
         and d.get("field") == "processes"
         and isinstance(d.get("records"), list)
-        and all(set(r.keys()) <= {"timestamp", "processes"} for r in d["records"])
+        and all(
+            set(r.keys()) <= {"timestamp", "processes", "collection"}
+            for r in d["records"]
+        )
     ),
     "/api/cpu-info": lambda d: (
         isinstance(d, dict) and "model" in d and "logical_cores" in d
@@ -135,6 +144,7 @@ pytestmark: pytest.MarkDecorator = pytest.mark.integration
 
 REQUIRED_ENDPOINTS: list[str] = [
     "/api/disk-io",
+    "/api/network-io",
     "/",
     "/config.json",
     "/static/app.js",
@@ -169,6 +179,7 @@ REQUIRED_ENDPOINTS: list[str] = [
 ]
 CUSTOM_ENDPOINTS: list[str] = [
     "/api/disk-io",
+    "/api/network-io",
     "/api/history",
     "/api/history/field/temps",
     "/api/history/field/processes",
@@ -353,6 +364,25 @@ def test_history_response(live_server: str, record_data: dict[str, Any]) -> None
     assert all(("ip" not in rec for rec in h.get("records", []))), (
         "GET /api/history strips ip from every record"
     )
+
+
+@pytest.mark.parametrize("field", ["temps", "processes"])
+def test_populated_history_field_schema(
+    live_server: str, record_data: dict[str, Any], field: str
+) -> None:
+    path = f"/api/history/field/{field}"
+    response = httpx.get(f"{live_server}{path}?hours=24", timeout=30)
+    assert response.status_code == 200
+    data = response.json()
+    assert SCHEMAS[path](data), describe(data)
+    recorded = record_data["record"]
+    row = next(r for r in data["records"] if r["timestamp"] == recorded["timestamp"])
+    assert row["collection"] == recorded["collection"]
+    if field in recorded:
+        assert row[field] == recorded[field]
+    if field == "temps":
+        assert row["sensor_schema"] == recorded["sensor_schema"]
+        assert row["sensor_meta"] == {"temps": recorded["sensor_meta"].get("temps", {})}
 
 
 def test_incremental_history_and_compression(
@@ -631,6 +661,28 @@ def test_live_history_consistency(
         key = f"{direction}_mbps"
         if live[f"{direction}_complete"]:
             assert live[key] == sum(d[key] for d in live["drives"])
+        else:
+            assert live[key] is None
+        assert recorded[key]["avg"] is None or recorded[key]["avg"] >= 0
+
+    response = httpx.get(f"{live_server}/api/network-io", timeout=10)
+    assert response.status_code == 200
+    live = response.json()
+    recorded = record_data["record"]["network"]
+    assert (
+        live["accounting_basis"]
+        == recorded["accounting_basis"]
+        == "physical_interfaces_v1"
+    )
+    counted = [i for i in live["interfaces"] if i["counted"]]
+    assert {i["interface"] for i in counted} == {
+        i["interface"] for i in recorded["interfaces"] if i["counted"]
+    }
+    assert all(i["interface"] != "lo" for i in live["interfaces"])
+    for direction in ("in", "out"):
+        key = f"{direction}_mbps"
+        if live[f"{direction}_complete"]:
+            assert live[key] == sum(i[key] for i in counted)
         else:
             assert live[key] is None
         assert recorded[key]["avg"] is None or recorded[key]["avg"] >= 0

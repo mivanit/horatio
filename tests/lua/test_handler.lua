@@ -44,7 +44,8 @@ for _, case in ipairs({
     {"GET", "/4/fs", 200, "OK", {'"size":8589934592', '"used":4294967296'}},
     -- Same contract as the Python backend; a router checkout has no build.
     {"GET", "/version", 200, "OK", {'"version":"' .. version .. '"', '"build":null'}},
-    {"GET", "/list-endpoints", 200, "OK", {'"/version"', '"backend":"lua"', '"history_metrics"', '"drive-usage"'}},
+    {"GET", "/list-endpoints", 200, "OK", {'"/version"', '"/network-io"', '"backend":"lua"', '"history_metrics"', '"drive-usage"',
+        '"network-interfaces"'}},
     {"GET", "/history/tick", 200, "OK", {'"status":"ok"'}},
 }) do
     output = {}

@@ -258,6 +258,115 @@ function testDiskAccountingHistory() {
 
 }
 
+function testNetworkAccounting() {
+  const context = liveContext(['net-in-value', 'net-out-value', 'net-accounting-note']);
+  context.charts = { net: makeChart(), netInterfaces: makeChart() };
+  const legends = [];
+  context.updateDiskDrivesLegend = (id, names, suffixes) => legends.push({ id, names, suffixes });
+  const row = (name, counted, rateIn, rateOut, label = name) => ({ interface: name, name: label, counted, in_mbps: rateIn, out_mbps: rateOut });
+  // bodel during an upload: the bridge sends again what the NIC received.
+  const nic = row('enp4s0', true, 69.7, 3.6), bridge = row('br-f834', false, 0.2, 63.1);
+  const snapshot = (interfaces, extra = {}) => ({ accounting_basis: 'physical_interfaces_v1', issues: [], rate_capped: [],
+    in_complete: true, out_complete: true, in_mbps: 69.7, out_mbps: 3.6, interfaces, ...extra });
+  const tick = (interfaces, extra) => context.renderNetworkActivity(snapshot(interfaces, extra));
+  const text = id => context.elements.get(id).textContent;
+  tick([nic, bridge]);
+  assert.equal(text('net-in-value'), '69.70');
+  assert.equal(text('net-out-value'), '3.60', 'the server total is shown as is; the bridge is not added');
+  assert.deepEqual(plain(evaluate(context, 'netIfaceNames')), ['enp4s0', 'br-f834 (not in total)']);
+  assert.deepEqual(plain(legends.at(-1)), { id: 'net-interfaces-legend', names: ['enp4s0', 'br-f834 (not in total)'], suffixes: ['↓', '↑'] });
+  assert.equal(evaluate(context, 'history.netIfaceOuts[1].at(-1)'), 63.1, 'an uncounted interface keeps its own trace');
+  assert.equal(text('net-accounting-note'), 'Total covers enp4s0; other interfaces are not added.');
+  const old = evaluate(context, 'history.netIfaceIns[0]');
+  tick([{ ...nic, name: 'LAN' }, bridge]);
+  assert.equal(evaluate(context, 'history.netIfaceIns[0]'), old, 'a label change keeps the series');
+  assert.equal(evaluate(context, 'netIfaceNames[0]'), 'LAN (enp4s0)');
+  tick([nic, bridge, row('veth1', false, 0.7, 63.2)]);
+  assert.deepEqual(plain(evaluate(context, 'history.netIn')), [69.7, 69.7, 69.7], 'a veth appearing does not break the total');
+  assert.equal(evaluate(context, 'history.netIfaceIns[0]'), old, 'nor the other interfaces');
+  tick([{ ...nic, in_mbps: null }, bridge], { in_complete: false, in_mbps: null });
+  assert.equal(text('net-in-value'), '--', 'an incomplete total is unknown, not a partial sum');
+  assert.equal(text('net-out-value'), '3.60');
+  assert.equal(evaluate(context, 'history.netIn.at(-1)'), null);
+  assert.equal(evaluate(context, 'history.netIfaceOuts[1].at(-1)'), 63.1);
+  tick([bridge], { in_complete: false, out_complete: false, in_mbps: null, out_mbps: null,
+    issues: ['No hardware network interface; set network_io.include'] });
+  assert.equal(text('net-accounting-note'), 'No interface is counted; the total is unavailable.');
+  assert(context.elements.get('net-accounting-note').title.includes('network_io.include'));
+  assert.equal(text('net-out-value'), '--');
+  assert(context.statuses.network && context.statuses['network-interfaces'], 'per-interface readings are still data');
+  context.renderNetworkActivity(null);
+  assert.equal(context.statuses.network, false);
+  assert.equal(context.statuses['network-interfaces'], false);
+  assert.equal(text('net-accounting-note'), 'Readings unavailable.');
+  assert.equal(evaluate(context, 'history.netIfaceOuts[0].at(-1)'), null, 'a failed read is a gap in every series');
+  tick([nic]);
+  tick([nic, row('wlan0', true, 1, 1)], { in_mbps: 70.7, out_mbps: 4.6 });
+  assert.deepEqual(plain(evaluate(context, 'history.netIn.slice(-2)')), [null, 70.7], 'a changed counted set starts a new total');
+  tick([{ ...nic, in_mbps: 0, out_mbps: 0 }], { in_mbps: 0, out_mbps: 0 });
+  assert.equal(text('net-in-value'), '0.00', 'measured idle is zero');
+  // network_io.hide leaves interfaces off this card only; the total is the server's.
+  context.dashboardConfig = { network_io: { hide: ['veth*', 'br-?834', 7] } };
+  tick([nic, bridge, row('veth1', false, 0.7, 63.2), row('vethernet', false, 1, 1), row('br-x', false, 1, 1)]);
+  assert.deepEqual(plain(evaluate(context, 'netIfaceNames')), ['enp4s0', 'br-x (not in total)']);
+  assert.equal(text('net-in-value'), '69.70');
+  context.dashboardConfig = { network_io: { hide: ['*'] } };
+  tick([nic, bridge]);
+  assert.deepEqual(plain(evaluate(context, 'netIfaceNames')), []);
+  assert(context.statuses.network && !context.statuses['network-interfaces'], 'hiding every interface empties only its card');
+}
+
+function testNetworkAccountingHistory() {
+  const context = liveContext([]);
+  Object.assign(context, {
+    HISTORY_METRICS: { network: { dual: true, unit: ' MB/s', colors: ['#123456', '#654321'] },
+      'network-interfaces': { perDevice: true, unit: ' MB/s' } },
+    CHART_TICK: {}, CHART_GRID: {}, CHART_FONT_SIZE: 16, HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
+    axisNumber: v => v,
+    Chart: class { constructor(canvas, chart) { Object.assign(this, chart); } },
+  });
+  evaluate(context, between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+  const stats = avg => ({ avg, min: avg, max: avg });
+  const record = (minute, network) => ({ timestamp: `2026-11-27T12:0${minute}:00Z`, network });
+  const row = (name, counted, rateIn, rateOut, label = name) => ({ interface: name, name: label, counted, in_mbps: stats(rateIn), out_mbps: stats(rateOut) });
+  const current = (interfaces, extra = {}) => ({ accounting_basis: 'physical_interfaces_v1',
+    in_mbps: stats(69.7), out_mbps: stats(3.6), interfaces, ...extra });
+  const records = [
+    record(0, { in_mbps: stats(70), out_mbps: stats(130) }),  // before: every interface summed
+    record(1, current([row('enp4s0', true, 69.7, 3.6), row('br-f834', false, 0.2, 63.1)])),
+    record(2, current([row('enp4s0', true, 69.7, 3.6, 'LAN'), row('veth1', false, 0.7, 63.2)])),
+    record(3, current([row('enp4s0', true, 69.7, 3.6), row('wlan0', true, 1, 1)], { issues: ['Counted interfaces changed during the sample'] })),
+  ];
+  const untouched = JSON.stringify(records);
+  const totals = context.createHistoryChart('canvas', 'network', records);
+  assert.deepEqual(plain(totals.data.datasets.map(d => d.data)), [[70, 69.7, 69.7, 69.7], [130, 3.6, 3.6, 3.6]]);
+  const segment = (a, b) => ({ p0DataIndex: a, p1DataIndex: b,
+    p0: { parsed: { x: Date.parse(records[a].timestamp) } }, p1: { parsed: { x: Date.parse(records[b].timestamp) } } });
+  const color = totals.data.datasets[0].segment.borderColor;
+  assert.equal(color(segment(0, 1)), 'transparent', 'the old all-interface sum never joins the new total');
+  assert.equal(color(segment(1, 2)), undefined, 'labels and uncounted interfaces do not split the total');
+  assert.equal(color(segment(2, 3)), 'transparent', 'a changed counted set starts a new total');
+  const footer = totals.options.plugins.tooltip.callbacks.footer;
+  assert(footer([{ dataIndex: 0 }]).startsWith('All interfaces summed'));
+  assert.equal(footer([{ dataIndex: 1 }]), 'Total covers enp4s0; other interfaces are not added');
+  assert.equal(footer([{ dataIndex: 3 }]), 'Total covers enp4s0, wlan0; other interfaces are not added\nCounted interfaces changed during the sample');
+
+  const perInterface = context.createHistoryChart('canvas', 'network-interfaces', records);
+  const outs = perInterface.data.datasets.filter(d => d.label.endsWith(' Out'));
+  assert.deepEqual(plain(outs.map(d => d.label)),
+    ['enp4s0 Out', 'br-f834 (not in total) Out', 'veth1 (not in total) Out', 'wlan0 Out'], 'the old record has no interfaces to draw');
+  assert.deepEqual(plain(outs.map(d => d.data)),
+    [[null, 3.6, 3.6, 3.6], [null, 63.1, null, null], [null, null, 63.2, null], [null, null, null, 1]]);
+  assert.equal(outs[0].sensorKey, JSON.stringify([JSON.stringify(['physical_interfaces_v1', 'enp4s0']), 'out']),
+    'a trace is keyed by basis, interface and direction, never by its label');
+  assert(outs.every(d => d.borderDash) && perInterface.data.datasets.filter(d => d.label.endsWith(' In')).every(d => !d.borderDash));
+  assert(perInterface.options.plugins.tooltip.callbacks.footer([{ dataIndex: 1 }]).startsWith('Total covers enp4s0'));
+  context.dashboardConfig = { network_io: { hide: ['veth*', 'br-*'] } };
+  assert.deepEqual(plain(context.createHistoryChart('canvas', 'network-interfaces', records).data.datasets.map(d => d.label)),
+    ['enp4s0 In', 'enp4s0 Out', 'wlan0 In', 'wlan0 Out'], 'hidden interfaces are left off the chart, not out of the records');
+  assert.equal(JSON.stringify(records), untouched, 'chart construction never mutates shared records');
+}
+
 async function testFetchBodyTimeout() {
   let stalledResponses = 0;
   const server = http.createServer((request, response) => {
@@ -1181,7 +1290,7 @@ async function testStartupPolling() {
       COLORS: { success: 'green', errorLight: 'red', partial: 'orange' }, cardStatus: { cpu: { ok: true } },
       dataCache: Object.fromEntries(['drives', 'processes', 'networkProcesses', 'diskProcesses', 'cpuInfo', 'systemInfo', 'gpuInfo']
         .map(key => [key, { data: [], lastUpdate: 1 }])),
-      charts: Object.fromEntries(['cpu', 'cpuCoresSpread', 'mem', 'swap', 'net', 'disk', 'gpu', 'gpuMem', 'ping', 'diskDrives']
+      charts: Object.fromEntries(['cpu', 'cpuCoresSpread', 'mem', 'swap', 'net', 'disk', 'gpu', 'gpuMem', 'ping', 'diskDrives', 'netInterfaces']
         .map(key => [key, makeChart()])),
       loadConfig: async () => {}, applyConfigToDom() {}, fetchEndpointList: () => discovery,
       hideUnavailableCards() { context.updateConnectionStatus(); },
@@ -1764,7 +1873,7 @@ function testLiveSampleTimes() {
       cpu: makeLiveChart(history.cpu), mem: makeLiveChart(history.mem),
       cpuCoresSpread: makeLiveChart(history.cpuCoresMin), swap: makeLiveChart(history.swap),
       net: makeLiveChart(history.netIn), disk: makeLiveChart(history.diskRead),
-      gpu: makeLiveChart([]), gpuMem: makeLiveChart([]), diskDrives: makeLiveChart([]),
+      gpu: makeLiveChart([]), gpuMem: makeLiveChart([]), diskDrives: makeLiveChart([]), netInterfaces: makeLiveChart([]),
       ping: makeLiveChart([]),
     };
   `);
@@ -2289,6 +2398,21 @@ async function testPowerHistoryPerRecord() {
     assert.deepEqual(plain(chart.data.datasets.find(d => d.sensorKey === 'GPU-a').data), metric === 'gpu' ? [10, 30] : [20, 40]);
     assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-b').data[0], null, 'replacement does not inherit the old index history');
   }
+  const vendorRecords = [
+    { timestamp: '2026-11-24T12:00:00Z', gpus: [
+      { id: '["boot","amd0"]', index: 'amd0', util_percent: 10 },
+      { id: '["boot","amd1"]', index: 'amd1', util_percent: 90 },
+      { id: '["boot","intel0"]', index: 'intel0', util_percent: 20 },
+    ] },
+    { timestamp: '2026-11-24T12:10:00Z', gpus: [
+      { id: '["boot","amd1"]', index: 'amd1', util_percent: 80 },
+      { id: '["boot","amd0"]', index: 'amd0', util_percent: 30 },
+    ] },
+  ];
+  const vendorChart = context.createHistoryChart('canvas', 'gpu', vendorRecords);
+  assert.deepEqual(plain(vendorChart.data.datasets.map(d => [d.label, d.data])), [
+    ['GPU amd0', [10, 30]], ['GPU amd1', [90, 80]], ['GPU intel0', [20, null]],
+  ]);
   const duplicates = [{ timestamp: '2026-11-24T12:00:00Z', gpus: [
     { id: 'GPU-a', index: 0, util_percent: 0, mem_percent: null },
     { id: 'GPU-a', index: 1, util_percent: 90, mem_percent: 80 },
@@ -2903,7 +3027,7 @@ function testFansHeader() {
 }
 
 (async () => {
-  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

@@ -236,8 +236,8 @@ def _rate_clamp_record_checks() -> None:
 def _collect_sample_cap_checks() -> None:
     """collect_history_sample against a fake Glances: each interface and each
     drive is capped on its own (a spike counts as the cap, never dropped),
-    totals are uncapped sums, bad rates are ignored without losing the record,
-    and the record lists what hit a cap; the log line is for recorded samples
+    totals are uncapped sums of the counted (hardware) interfaces, bad rates on
+    other interfaces do not lose the record, and the record lists what hit a cap; the log line is for recorded samples
     only. Caps are lowered so the numbers are easy to read."""
     import server
     import storage
@@ -252,13 +252,15 @@ def _collect_sample_cap_checks() -> None:
     M: float = 1e6  # MB/s -> bytes/s
     calls: dict[str, int] = {"network": 0, "diskio": 0}
     # Per sample (3 samples), MB/s. eth0 spikes in (sample 2) and out (sample 3);
-    # docker0 carries steady traffic that also crossed eth0, so the in total of
-    # sample 2 (100 + 80) rightly exceeds the 100 cap and is not capped; wlan0
-    # reports Infinity and a string, which are ignored.
+    # eth1 carries steady traffic of its own, so the in total of sample 2
+    # (100 + 80) rightly exceeds the 100 cap and is not capped. docker0 repeats
+    # traffic that already crossed eth0 and is not hardware, so it is left out of
+    # the totals; so is wlan0 (not selected here), which reports Infinity and a
+    # string.
     eth0_in: list[float]
     eth0_out: list[float]
     eth0_in, eth0_out = [1, 5e6, 2], [1, 1, 3e6]
-    docker_in: list[int] = [80, 80, 80]
+    eth1_in: list[int] = [80, 80, 80]
     wlan0_in: list[float | str] = [float("inf"), "x", 1]
     sda_read: list[float]
     sda_write: list[float]
@@ -279,9 +281,14 @@ def _collect_sample_cap_checks() -> None:
                         "bytes_sent_rate_per_sec": eth0_out[i] * M,
                     },
                     {
-                        "interface_name": "docker0",
-                        "bytes_recv_rate_per_sec": docker_in[i] * M,
+                        "interface_name": "eth1",
+                        "bytes_recv_rate_per_sec": eth1_in[i] * M,
                         "bytes_sent_rate_per_sec": 0,
+                    },
+                    {
+                        "interface_name": "docker0",
+                        "bytes_recv_rate_per_sec": 50 * M,
+                        "bytes_sent_rate_per_sec": 50 * M,
                     },
                     {
                         "interface_name": "wlan0",
@@ -399,6 +406,7 @@ def _collect_sample_cap_checks() -> None:
             "DISK_IO_CONFIG",
             storage.settings({"labels": {"sda": "/", "sdb": "/data"}}),
         ),
+        patch.object(server, "_network_hardware", return_value={"eth0", "eth1"}),
         patch.object(server, "_get_ip_info", return_value={}),
     ):
         try:
@@ -425,13 +433,21 @@ def _collect_sample_cap_checks() -> None:
             for k, v in orig_state.items():
                 setattr(server.APP.state, k, v)
 
-    # in totals: 1+80+0, 100+80+0, 2+80+1  (eth0 capped; wlan0 bad values -> 0)
+    # in totals: 1+80, 100+80, 2+80  (eth0 capped; docker0 and wlan0 not counted)
     assert rec.get("network", {}).get("in_mbps") == {
-        "avg": round(344 / 3, 2),
+        "avg": round(343 / 3, 2),
         "min": 81.0,
         "max": 180.0,
     }, (
-        f"network: each interface capped, total is their uncapped sum, bad rates ignored: {describe(rec.get('network'))}"
+        f"network: each interface capped, total is the uncapped sum of hardware interfaces: {describe(rec.get('network'))}"
+    )
+    assert {i["interface"]: i["counted"] for i in rec["network"]["interfaces"]} == {
+        "docker0": False,
+        "eth0": True,
+        "eth1": True,
+        "wlan0": False,
+    }, (
+        f"network: every interface but lo is listed, only hardware is counted: {describe(rec.get('network'))}"
     )
     assert rec.get("network", {}).get("out_mbps", {}).get("max") == 100.0, (
         f"network out capped per interface too: {describe(rec.get('network', {}).get('out_mbps'))}"
