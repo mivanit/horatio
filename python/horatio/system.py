@@ -1141,7 +1141,7 @@ async def refresh_filesystem_capacity(raised: dict[str, str] | None = None) -> N
         _filesystem_check_failures = 0
     except Exception as error:
         _filesystem_check_failures += 1
-        unreachable: bool = isinstance(error, httpx.TransportError)
+        unreachable: bool = isinstance(error, httpx.HTTPError)
         if not unreachable:
             core.logger.exception("Filesystem capacity checks failed")
         detail: str = str(error) or type(error).__name__

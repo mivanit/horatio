@@ -51,7 +51,8 @@ window. Watched-dashboard outages and recoveries send separate notifications.
 | `nas not responding since 14:02 (http://nas:8080)` | A watched dashboard missed 3 checks in a row, one a minute. | high |
 | `nas is back after 37 min` | It answers again. | low |
 
-A watched dashboard counts as answering when its `/api/version` returns 200.
+A watched dashboard counts as answering when its `/api/version` returns 200 with a
+version, after any redirects; a login page does not count.
 The Lua backend on a router answers that too, so a router can be watched.
 
 Some changes are never sent:

@@ -68,14 +68,18 @@ def _read(path: Path, limit: int = 4096) -> str:
 def _udev_serial(record: Path) -> str:
     """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
     or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks.
-    Not for USB: there it is the enclosure's bridge, which a swapped disk keeps."""
+    Not when udev took it from a USB bridge (ID_BUS=usb: the enclosure's serial,
+    which a swapped disk keeps); a USB enclosure that passes the disk's own
+    identity through is ID_BUS=ata and is used. Not without ID_SERIAL_SHORT
+    either: a drive with a blank serial gets the model alone as ID_SERIAL, which
+    a replacement of the same model would share."""
     # Whole (records are ~2 KB): a cut record could keep ID_SERIAL but lose ID_BUS.
     fields = dict(
         line[2:].split("=", 1)
         for line in _read(record, 1 << 20).splitlines()
         if line.startswith("E:") and "=" in line
     )
-    if fields.get("ID_BUS") == "usb":
+    if fields.get("ID_BUS") == "usb" or not fields.get("ID_SERIAL_SHORT", "").strip():
         return ""
     return fields.get("ID_SERIAL", "").strip()
 
