@@ -218,6 +218,15 @@ function testDiskAccountingHistory() {
   assert.equal(reads.length, 3, 'legacy, original device, replacement are distinct');
   assert(reads[0].label.includes('legacy'));
   assert.deepEqual(plain(reads.map(d => d.data)), [[1, null, null, null], [null, 4, 4, null], [null, null, null, 4]]);
+  const duplicate = [record(0, { ...current, drives: [
+    { ...device('wwid:A', 'First'), read_mbps: stats(0), write_mbps: stats(null) },
+    { ...device('wwid:A', 'Last'), read_mbps: stats(99) },
+  ] })];
+  const untouched = JSON.stringify(duplicate);
+  const duplicateChart = context.createHistoryChart('canvas', 'disk-drives', duplicate);
+  assert.deepEqual(plain(duplicateChart.data.datasets.map(d => d.data)), [[0], [null]], 'first matching device wins; zero and missing stay distinct');
+  assert(duplicateChart.data.datasets[0].label.startsWith('Last'), 'legend keeps its established last-label rule');
+  assert.equal(JSON.stringify(duplicate), untouched, 'chart construction never mutates shared records');
   const fs = { id: 'zfs:1', name: '/a', mnt_point: '/a', used: 1024**3, free: 2 * 1024**3, size: null, percent: null, read_mbps: 2 };
   const extracted = context.extractHistoryValue({ filesystems: [fs] }, 'drive-usage');
   assert.equal(extracted[0].gb, 1);
@@ -391,13 +400,15 @@ async function testIpInfoTimeout() {
       updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCacheDisplay() {}, escapeHtml: String,
       renderGpuInfo() {}, renderDrives() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; },
       renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
-      diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
+      diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
+    diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
     });
     evaluate(context,
       between(config, 'const IP_INFO_TIMEOUT_MS', 'const SLOW_POLL_INTERVAL') +
       between(config, 'async function safeFetch', '// The CPU core temperatures') +
       between(app, 'function renderIpInfo', '// System Mail card') +
-      between(app, 'async function fetchSlowData', '// One poll at a time') +
+      between(app, 'function pollCapture', 'const networkCapture') +
+    between(app, 'async function fetchSlowData', '// One poll at a time') +
       between(app, 'function guard', 'async function fetchDataOnce') +
       between(app, '// Caller owns the slow-refresh queue.', 'async function submitAlarmRetirement') +
       between(app, 'async function refreshData', '// Set up refresh button handlers') +
@@ -1335,10 +1346,12 @@ async function testStaticInfoRecovery() {
     renderSystemInfo(data, uptime) { rendered.system.push({ data, uptime }); statuses['system-info'] = true; },
     updateCardNoData(id, ok) { statuses[id] = ok; },
     renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {},
+    diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
   });
   evaluate(context,
     between(config, 'const dataCache =', '// The CPU core temperatures') +
+    between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
     between(app, 'function guard', 'async function fetchDataOnce') +
     between(app, '// Caller owns the slow-refresh queue.', 'async function submitAlarmRetirement') +
@@ -1405,10 +1418,12 @@ async function testSlowPollRenderIsolation() {
     renderHardware(data) { return data.status; }, servicesConfigured() { return false; },
     renderCpuInfo: record('cpu'), renderSystemInfo: record('system'), renderDrives: record('drives'),
     renderIpInfo: record('ip'), renderMail: record('mail'), renderDriveHealth: record('drive-health'), renderZfs() {},
+    diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     diskCapture: { handleResponse: record('disk') }, networkCapture: { handleResponse: record('network') },
   });
   evaluate(context,
     between(config, 'const dataCache =', '// The CPU core temperatures') +
+    between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
     between(app, 'function guard', 'async function fetchDataOnce') +
     "['diskProcesses', 'networkProcesses'].forEach(key => { dataCache[key].ttl = Infinity; updateCache(key, []); });");
@@ -1442,6 +1457,7 @@ async function testCapturePendingAndHiddenTab() {
     between(config, 'const dataCache =', '// The CPU core temperatures') +
     between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
     between(app, 'function createCaptureState', '// Unified processes table state') +
+    between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
     between(app, 'function guard', 'async function fetchDataOnce'));
   const net = '/api/network-processes?duration=3', disk = '/api/disk-processes?duration=1';
@@ -1456,6 +1472,17 @@ async function testCapturePendingAndHiddenTab() {
   assert.equal(evaluate(context, 'diskCapture.error'), true);
   await context.fetchSlowData();
   assert.deepEqual([calls[net], calls[disk]], [1, 2], 'a failed capture is retried; a fresh result is reused');
+
+  release[disk]({ ok: true, data: { status: 'in_progress' } });
+  await new Promise(setImmediate);
+  assert.equal(evaluate(context, 'diskCapture.requestPending'), false);
+  assert.equal(evaluate(context, 'diskCapture.capturing'), true, 'a peer capture keeps the indicator running');
+  await context.fetchSlowData();
+  context.renderUnifiedProcesses = () => { throw new Error('fixture render failure'); };
+  release[disk]({ ok: true, data: [] });
+  await new Promise(setImmediate);
+  assert.equal(evaluate(context, 'diskCapture.requestPending || diskCapture.capturing'), false);
+  assert.equal(evaluate(context, 'diskCapture.error'), true, 'response rendering failures also release capture state');
 
   const timers = [];
   const polling = vm.createContext({
@@ -1496,6 +1523,7 @@ async function testCaptureCacheAge() {
     between(config, 'const dataCache =', '// The CPU core temperatures') +
     between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
     between(app, 'function createCaptureState', '// Unified processes table state') +
+    between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
     between(app, 'function guard', 'async function fetchDataOnce'));
   await context.fetchSlowData();  // Initial captures complete three seconds after startup.
@@ -2231,6 +2259,12 @@ async function testPowerHistoryPerRecord() {
     assert.deepEqual(plain(chart.data.datasets.find(d => d.sensorKey === 'GPU-a').data), metric === 'gpu' ? [10, 30] : [20, 40]);
     assert.equal(chart.data.datasets.find(d => d.sensorKey === 'GPU-b').data[0], null, 'replacement does not inherit the old index history');
   }
+  const duplicates = [{ timestamp: '2026-11-24T12:00:00Z', gpus: [
+    { id: 'GPU-a', index: 0, util_percent: 0, mem_percent: null },
+    { id: 'GPU-a', index: 1, util_percent: 90, mem_percent: 80 },
+  ] }];
+  assert.deepEqual(plain(context.createHistoryChart('canvas', 'gpu', duplicates).data.datasets[0].data), [90]);
+  assert.deepEqual(plain(context.createHistoryChart('canvas', 'gpu-mem', duplicates).data.datasets[0].data), [null], 'GPU memory keeps first matching row while utilization keeps last assignment');
   const legacyGpu = {timestamp: '2026-11-24T11:00:00Z', gpus: [{index: 0, util_percent: 5, mem_percent: 6}]};
   for (const metric of ['gpu', 'gpu-mem']) {
     for (const records of [[legacyGpu, ...gpuRecords], [gpuRecords[1], legacyGpu, gpuRecords[0]]]) {
@@ -2358,7 +2392,7 @@ async function testPowerHistoryPerRecord() {
   const entry = { chart: mixedTemps, loadSeq: 0,
     card: { dataset: { historyId: 'temps' }, querySelector: () => box } };
   context.historyCards = new Map([['temps', entry]]);
-  evaluate(context, between(app, 'async function loadHistoryData', '// Remove a history card'));
+  evaluate(context, between(app, 'function applyHistoryRangeVisibility', '// Remove a history card'));
   await context.loadHistoryData('temps', 1, { ok: true, records: [current] });
   let index = entry.chart.data.datasets.findIndex(d => d.sensorKey === physical);
   assert.equal(entry.chart.data.datasets[index].label, 'Composite');
@@ -2588,7 +2622,7 @@ async function testAlarmHistoryRefresh() {
     HISTORY_METRICS: { alarms: { grid: '/api/alarms/history' } },
     safeFetch: url => new Promise(resolve => loads.push({ url, resolve })),
     renderAlarmHistory: entry => rendered.push(entry.alarmHistory.now), historyErrorHTML: error => error });
-  evaluate(context, between(app, 'async function loadHistoryData', '// Remove a history card'));
+  evaluate(context, between(app, 'function applyHistoryRangeVisibility', '// Remove a history card'));
   const old = context.loadHistoryData('alarms', 24), newer = context.loadHistoryData('alarms', 1);
   loads[2].resolve({ ok: true, data: { cutoff: 100, now: 200, events: [] } });
   loads[3].resolve({ ok: true, data: { now: 190, active: [] } });

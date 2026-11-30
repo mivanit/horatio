@@ -213,7 +213,7 @@ def _rate_clamp_record_checks() -> None:
                 )
             )
             result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history(24)
+                server._read_history_cached(24)
             )
             assert not isinstance(result, str), result
             served: dict[str, Any] = result[0][0]
@@ -245,7 +245,7 @@ def _collect_sample_cap_checks() -> None:
     server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = 100.0, 200.0
 
     # The fake drives aren't mounted on this machine; keep them.
-    def keep_all(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def keep_all(rows: list[dict[str, Any]], mountinfo: str) -> list[dict[str, Any]]:
         return rows
 
     setattr(server, "_drop_hidden_mounts", keep_all)

@@ -125,11 +125,16 @@ class TestOpenWrtInstaller:
         script = script.replace("/etc/init.d/uhttpd", "test-uhttpd-service")
         script = script.replace("/etc/init.d/cron", "test-cron-service")
         script = script.replace("/etc/crontabs", str(self.root / "crontabs"))
-        helper = (ROOT / "lua/prepare-web.sh").read_text()
-        helper = re.sub(
-            r'CHARTJS_SHA256="[a-f0-9]+"', f'CHARTJS_SHA256="{ASSET_HASH}"', helper
+        (self.root / "scripts").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "lua/prepare-web.sh", self.root / "lua/prepare-web.sh")
+        pin = (ROOT / "scripts/chartjs-pin.sh").read_text()
+        (self.root / "scripts/chartjs-pin.sh").write_text(
+            re.sub(
+                r'CHARTJS_SHA256="[a-f0-9]+"',
+                f'CHARTJS_SHA256="{ASSET_HASH}"',
+                pin,
+            )
         )
-        (self.root / "lua/prepare-web.sh").write_text(helper)
         self.script: Path = self.root / "lua/install-openwrt.sh"
         self.script.write_text(script)
         mock: Path = self.bin / "mock"
@@ -304,20 +309,6 @@ class TestOpenWrtInstaller:
         assert result.returncode == 0, result.stderr + result.stdout
         assert self.downloads() == []
         assert self.events("test-uhttpd-service")[0]["config"] == custom
-
-    def test_pins_match_linux_installer(self: TestOpenWrtInstaller) -> None:
-        key: str
-        for key in ("CHARTJS_VERSION", "CHARTJS_SHA256"):
-            pattern: str = rf'^{key}="([^"]+)"$'
-            router: re.Match[str] | None = re.search(
-                pattern, (ROOT / "lua/prepare-web.sh").read_text(), re.MULTILINE
-            )
-            linux: re.Match[str] | None = re.search(
-                pattern, (ROOT / "install.sh").read_text(), re.MULTILINE
-            )
-            assert router is not None
-            assert linux is not None
-            assert router.group(1) == linux.group(1)
 
     def test_lan_ip_override_skips_detection_and_strips_cidr(
         self: TestOpenWrtInstaller,

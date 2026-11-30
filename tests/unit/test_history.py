@@ -11,6 +11,7 @@ import unittest.mock
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Literal, TextIO
 from unittest.mock import patch
 
@@ -163,8 +164,21 @@ def test_history_burst_pacing() -> None:
     }, f"healthy target: 5 samples, ~0.8 s: {elapsed:.2f} s {ping}"
 
 
+def _window_result(
+    server: ModuleType,
+    hours: float,
+    initial_read_size: int = 1024 * 1024,
+    max_bytes: int = 64 * 1024 * 1024,
+    since: float | None = None,
+) -> tuple[list[dict[str, Any]], int, bool, float]:
+    """Exercise the production window primitives with explicit algorithm budgets."""
+    cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
+    window = server._read_history_window(cutoff, since, initial_read_size, max_bytes)
+    return server._serve_history_window(window, cutoff, since)
+
+
 def test_read_history_unit() -> None:
-    """Unit tests for server._read_history tail-reading (no server process needed)."""
+    """Unit tests for production history window tail-reading (no server process needed)."""
     import server
 
     orig_history_file: Path = server.HISTORY_FILE
@@ -178,7 +192,9 @@ def test_read_history_unit() -> None:
                 hours: float, initial: int = 1024 * 1024, since: float | None = None
             ) -> tuple[list[dict[str, Any]], int]:
                 result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                    server._read_history(hours, initial_read_size=initial, since=since)
+                    _window_result(
+                        server, hours, initial_read_size=initial, since=since
+                    )
                 )
                 if isinstance(result, str):
                     raise AssertionError(f"_read_history failed: {result}")
@@ -190,7 +206,9 @@ def test_read_history_unit() -> None:
                 return records, skipped
 
             # 1. Missing, empty, and newline-only files
-            assert read(24) == ([], 0), "missing file -> ([], 0)"
+            assert server._read_history_cached(24)[:2] == ([], 0), (
+                "missing file -> ([], 0)"
+            )
             hist.write_text("")
             assert read(24) == ([], 0), "empty file -> ([], 0)"
             hist.write_text("\n")
@@ -284,7 +302,7 @@ def test_read_history_unit() -> None:
                 "".join(history_line(i * 0.001, pad=500) for i in range(2000))
             )
             result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history(24, initial_read_size=4096, max_bytes=64 * 1024)
+                _window_result(server, 24, initial_read_size=4096, max_bytes=64 * 1024)
             )
             assert not isinstance(result, str), result
             truncated: bool
@@ -293,7 +311,7 @@ def test_read_history_unit() -> None:
                 f"byte cap trips truncated=True with partial recent records: {len(records)} records, truncated={truncated}"
             )
             # Within-cap read of the same file is not truncated.
-            result = server._read_history(24, initial_read_size=1024 * 1024)
+            result = _window_result(server, 24, initial_read_size=1024 * 1024)
             assert not isinstance(result, str), result
             truncated_full: bool
             _, _, truncated_full, _ = result
@@ -302,7 +320,7 @@ def test_read_history_unit() -> None:
             # 10. cutoff: the window start as epoch seconds, also for a missing file.
             hist.unlink()
             missing: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history(24)
+                server._read_history_cached(24)
             )
             now: float = datetime.now(timezone.utc).timestamp()
             assert (
@@ -351,10 +369,8 @@ def test_read_history_unit() -> None:
             # 12. Reaching `since` covers the read: a byte cap that cannot reach
             #     the 24 h cutoff is not hit (truncated stays False) when the
             #     window already holds a record at or before `since`.
-            res: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history(
-                    24, initial_read_size=256, max_bytes=600, since=second_newest
-                )
+            res: tuple[list[dict[str, Any]], int, bool, float] | str = _window_result(
+                server, 24, initial_read_size=256, max_bytes=600, since=second_newest
             )
             assert not isinstance(res, str), res
             assert [r["timestamp"] for r in res[0]] == [full[-1]["timestamp"]] and res[
@@ -362,7 +378,7 @@ def test_read_history_unit() -> None:
             ] is False, (
                 f"since stops the tail read early (no truncation under a small byte cap): records={len(res[0])} truncated={res[2]}"
             )
-            res = server._read_history(24, initial_read_size=256, max_bytes=600)
+            res = _window_result(server, 24, initial_read_size=256, max_bytes=600)
             assert not isinstance(res, str), res
             assert res[2] is True, "the same byte cap without since does truncate"
             # Boundary: the window's first whole line is exactly the `since` record.
@@ -370,8 +386,12 @@ def test_read_history_unit() -> None:
             window: int = (
                 len(lines[-1]) + len(lines[-2]) + 10
             )  # 10 bytes of the line before
-            res = server._read_history(
-                24, initial_read_size=window, max_bytes=window, since=second_newest
+            res = _window_result(
+                server,
+                24,
+                initial_read_size=window,
+                max_bytes=window,
+                since=second_newest,
             )
             assert not isinstance(res, str), res
             assert len(res[0]) == 1 and res[2] is False, (
@@ -379,7 +399,7 @@ def test_read_history_unit() -> None:
             )
 
             # 13. cutoff on a normal read is the window start.
-            res = server._read_history(24)
+            res = _window_result(server, 24)
             assert not isinstance(res, str), res
             now = datetime.now(timezone.utc).timestamp()
             assert abs(res[3] - (now - 24 * 3600)) < 2, (
@@ -409,7 +429,7 @@ def test_append_history_unit(app_dir: Path) -> None:
 
         def readable_ids() -> tuple[list[str], int]:
             result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history(24)
+                server._read_history_cached(24)
             )
             assert isinstance(result, tuple), result
             return [row["id"] for row in result[0]], result[1]
@@ -700,11 +720,9 @@ def test_history_read_budget_comes_from_config(app_dir: Path) -> None:
         config.write_text(json.dumps(settings))
         code = """
 import json, server
-direct = server._read_history(24)
-cached = server._read_history_cached(24)
-assert not isinstance(direct, str) and not isinstance(cached, str)
-assert direct[:3] == cached[:3]
-print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(direct[0]), direct[2]]))
+result = server._read_history_cached(24)
+assert not isinstance(result, str)
+print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
 """
         result = subprocess.run(
             [sys.executable, "-c", code],
@@ -826,7 +844,7 @@ def test_history_window_cache_unit() -> None:
         assert [ts for ts, _ in window.records] == sorted(
             ts for ts, _ in window.records
         )
-        fresh: Any = server._read_history(5, initial_read_size=8192)
+        fresh: Any = _window_result(server, 5, initial_read_size=8192)
         assert len(fresh[0]) == 30 and fresh[1:3] == (0, False)
 
         parses.clear()

@@ -72,10 +72,14 @@ class Box:
         ):
             assert old in script, old
             script = script.replace(old, new)
-        script = re.sub(
-            r'CHARTJS_SHA256="[a-f0-9]+"',
-            f'CHARTJS_SHA256="{hashlib.sha256(ASSET).hexdigest()}"',
-            script,
+        (self.co / "scripts").mkdir(exist_ok=True)
+        pin = (ROOT / "scripts/chartjs-pin.sh").read_text()
+        (self.co / "scripts/chartjs-pin.sh").write_text(
+            re.sub(
+                r'CHARTJS_SHA256="[a-f0-9]+"',
+                f'CHARTJS_SHA256="{hashlib.sha256(ASSET).hexdigest()}"',
+                pin,
+            )
         )
         (self.co / "install.sh").write_text(script)
         self.bin: Path = tmp_path / "bin"

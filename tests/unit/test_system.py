@@ -374,7 +374,7 @@ def test_shape_fs_unit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     device.write_text("")
     link: Path = tmp_path / "by-label"
     link.symlink_to(device)
-    monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows: rows)
+    monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows, mountinfo: rows)
 
     def rows() -> list[dict[str, Any]]:
         return [

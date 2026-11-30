@@ -274,21 +274,24 @@ def test_filesystem_sources_preserve_zfs_names(
 
     for name in ("tank", "tank/immich/library"):
         assert (
-            server._filesystem_source({"device_name": name, "fs_type": "zfs"}) == name
+            server.storage.filesystem_source({"device_name": name, "fs_type": "zfs"})
+            == name
         )
     assert (
-        server._filesystem_source({"device_name": "server:share", "fs_type": "nfs"})
+        server.storage.filesystem_source(
+            {"device_name": "server:share", "fs_type": "nfs"}
+        )
         == "server:share"
     )
     target = tmp_path / "device"
     target.touch()
     alias = tmp_path / "alias"
     alias.symlink_to(target)
-    assert server._filesystem_source(
+    assert server.storage.filesystem_source(
         {"device_name": str(alias), "fs_type": "ext4"}
     ) == str(target)
 
-    monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows: rows)
+    monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows, mountinfo: rows)
     monkeypatch.setattr(server, "_add_inode_usage", lambda rows: None)
     monkeypatch.setattr(server, "ZFS_KSTAT_ROOT", tmp_path / "zfs")
     filesystems = [
@@ -358,7 +361,7 @@ def test_filesystem_identity_aliases_and_separate_space(tmp_path: Path) -> None:
         "refquota_bytes": 0,
     }
     shaped = storage.filesystem_rows(
-        rows, storage.settings({}), [ds], root, tmp_path / "boot"
+        rows, storage.settings({}), [ds], "", root, tmp_path / "boot"
     )
     assert len(shaped) == 2
     assert shaped[0]["mounts"] == ["/", "/alias"]
@@ -371,12 +374,18 @@ def test_filesystem_identity_aliases_and_separate_space(tmp_path: Path) -> None:
         [{**rows[1], "mnt_point": "/renamed"}],
         storage.settings({}),
         [],
+        "",
         root,
         tmp_path / "boot",
     )
     assert renamed[0]["id"] == shaped[0]["id"]
     selected = storage.filesystem_rows(
-        rows, storage.settings({"exclude": ["tank/*"]}), [ds], root, tmp_path / "boot"
+        rows,
+        storage.settings({"exclude": ["tank/*"]}),
+        [ds],
+        "",
+        root,
+        tmp_path / "boot",
     )
     assert len(selected) == 1
 
@@ -401,7 +410,9 @@ def test_btrfs_subvolumes_remain_distinct(
         }
         for m in ("/a", "/b", "/alias")
     ]
-    result = storage.filesystem_rows(rows, storage.settings({}), [])
+    result = storage.filesystem_rows(
+        rows, storage.settings({}), [], mountinfo.read_text()
+    )
     assert len(result) == 2
     assert result[0]["mounts"] == ["/a", "/alias"]
 
@@ -565,11 +576,13 @@ def test_filesystem_selectors_and_labels_accept_reported_and_canonical_source(
     rows = [{"device_name": str(source), "mnt_point": "/data", "fs_type": "ext4"}]
     for selector in (str(source), str(target)):
         config = storage.settings({"include": [selector], "labels": {selector: "Data"}})
-        result = storage.filesystem_rows(rows, config, [], tmp_path / "uuid", boot)
+        result = storage.filesystem_rows(rows, config, [], "", tmp_path / "uuid", boot)
         assert len(result) == 1 and result[0]["name"] == "Data"
         assert result[0]["device_name"] == str(source)
         config["exclude"] = [selector]
-        assert storage.filesystem_rows(rows, config, [], tmp_path / "uuid", boot) == []
+        assert (
+            storage.filesystem_rows(rows, config, [], "", tmp_path / "uuid", boot) == []
+        )
 
 
 @pytest.mark.parametrize("live_polls", [[], [20], [14, 20, 26]])
@@ -604,3 +617,46 @@ def test_same_type_overmount_uses_source_identity() -> None:
 
     mounts = "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:2 / /mnt rw - ext4 /dev/sdb rw\n3 2 8:3 / /mnt rw - ext4 /dev/sdc rw\n"
     assert server._visible_mounts(mounts, sources=True)["/mnt"] == ("ext4", "/dev/sdc")
+
+
+@pytest.mark.parametrize("alias", ["/dev/root", "rootfs"])
+def test_kernel_root_alias_does_not_hide_filesystem(alias: str) -> None:
+    import server
+
+    row = {"mnt_point": "/", "device_name": "/dev/sda1", "fs_type": "ext4"}
+    mounts = f"1 0 8:1 / / rw - ext4 {alias} rw\n"
+    assert server._drop_hidden_mounts([row], mounts) == [row]
+    assert server._drop_hidden_mounts([{**row, "fs_type": "xfs"}], mounts) == []
+    # The exception is root-only and never weakens ordinary source matching.
+    assert (
+        server._drop_hidden_mounts(
+            [{**row, "mnt_point": "/mnt"}], mounts.replace(" / rw", " /mnt rw")
+        )
+        == []
+    )
+    overmount = mounts + "2 1 8:2 / / rw - ext4 /dev/sdb1 rw\n"
+    assert server._drop_hidden_mounts([row], overmount) == []
+
+
+def test_filesystem_shaping_uses_one_mount_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+    import storage
+
+    mounts = "1 0 8:1 /sub /data rw - btrfs /dev/test rw\n"
+    reads = []
+
+    class Mounts:
+        def read_text(self) -> str:
+            reads.append(True)
+            return mounts
+
+    monkeypatch.setattr(storage, "MOUNTINFO_PATH", Mounts())
+    monkeypatch.setattr(server, "_add_inode_usage", lambda rows: None)
+    rows = server._shape_fs(
+        [{"mnt_point": "/data", "device_name": "/dev/test", "fs_type": "btrfs"}],
+        storage.DatasetRates(),
+    )
+    assert len(reads) == 1
+    assert len(rows) == 1 and rows[0]["id"].endswith(":subvolume:/sub")

@@ -277,18 +277,14 @@ def repo_copy(tmp_path: Path) -> Path:
     """A copy of the checkout to run build-demo.sh in: a test that points it at
     its own checkout must never be able to touch the real one."""
     repo: Path = tmp_path / "repo"
-    shutil.copytree(
-        ROOT,
-        repo,
-        ignore=shutil.ignore_patterns(".git", ".venv", "logs", "_site", "__pycache__"),
-    )
-    name: str
-    for name in ("index.html", "static", "themes"):
-        built: Path = repo / "docs" / name  # a local `make demo` build's copies
-        if built.is_dir():
-            shutil.rmtree(built)
-        elif built.exists():
-            built.unlink()
+    repo.mkdir()
+    for name in ("index.html", "config.example.json", "VERSION"):
+        shutil.copy2(ROOT / name, repo / name)
+    for name in ("static", "themes", "docs/demo"):
+        shutil.copytree(ROOT / name, repo / name)
+    (repo / "scripts").mkdir()
+    shutil.copy2(ROOT / "scripts/chartjs-pin.sh", repo / "scripts/chartjs-pin.sh")
+    shutil.copy2(ROOT / "docs/build-demo.sh", repo / "docs/build-demo.sh")
     return repo
 
 

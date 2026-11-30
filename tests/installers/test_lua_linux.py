@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,10 +45,16 @@ class Installation:
         (directory / "lua/install-linux.sh").write_text(
             installer.replace("/etc/systemd/system", str(directory / "units"))
         )
-        helper = (ROOT / "lua/prepare-web.sh").read_text()
         digest = hashlib.sha256(b"chart fixture\n").hexdigest()
-        (directory / "lua/prepare-web.sh").write_text(
-            re.sub(r'CHARTJS_SHA256="[a-f0-9]+"', f'CHARTJS_SHA256="{digest}"', helper)
+        (directory / "scripts").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "lua/prepare-web.sh", directory / "lua/prepare-web.sh")
+        pin = (ROOT / "scripts/chartjs-pin.sh").read_text()
+        (directory / "scripts/chartjs-pin.sh").write_text(
+            re.sub(
+                r'CHARTJS_SHA256="[a-f0-9]+"',
+                f'CHARTJS_SHA256="{digest}"',
+                pin,
+            )
         )
         (directory / "scripts/setup-lua-runtime.sh").write_text(
             "#!/bin/sh\nset -eu\n"

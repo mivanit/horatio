@@ -54,7 +54,9 @@ let configBody = null;
             "// Extract metric value from a history record",
         )
         + between(
-            src, "async function loadHistoryData", "// Show history for all metrics"
+            src,
+            "function applyHistoryRangeVisibility",
+            "// Show history for all metrics",
         )
         + between(
             src,
