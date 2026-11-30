@@ -2017,7 +2017,11 @@ async def collect_history_sample(
     native_indices = {g.get("index") for g in gpu_stats}
     readings += measurements.gpu(
         [
-            {"index": identity, "name": g.get("name"), "temperature": g.get("temperature")}
+            {
+                "index": identity,
+                "name": g.get("name"),
+                "temperature": g.get("temperature"),
+            }
             for g in gpu_data
             if (identity := _glances_gpu_id(g)) is not None
             and identity not in native_indices

@@ -356,8 +356,14 @@ Network completeness covers the counted interfaces
 Glances returned, not proof that every host interface was discovered.
 
 Per-GPU utilization/memory history includes `gpus[].id`: UUID when available,
-otherwise a boot/process-scoped index. Legacy records remain separate. Recorded
+otherwise a boot/process-scoped identity. `gpus[].index` is a numeric NVIDIA slot
+or the vendor-qualified Glances ID (such as `amd0` or `intel0`). Other vendors
+remain visible alongside native NVIDIA readings. Legacy records remain separate. Recorded
 sensor limits and `rate_capped` notes are available in history tooltips.
+
+SMART temperature readings use the physical drive inventory's identity and scope,
+including its fallback for ambiguous hardware IDs. This can start a new temperature
+series after upgrading; earlier history remains unchanged.
 
 See [history configuration](configuration.md) for recording intervals, read limits,
 and rate caps, and [operations](operations.md) for stored files and merging history.

@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Use physical drive identities for SMART temperature history, keeping duplicate
+  serials separate. Preserve AMD/Intel GPU identities in history and temperature
+  readings, including machines that also have NVIDIA GPUs. Existing history is
+  unchanged. Check history field API schemas against populated records, including
+  collection metadata.
 - Network totals now cover traffic entering or leaving the machine: hardware
   interfaces only, no longer every interface except loopback. Bridges, veths and
   tunnels repeated traffic the network card had already counted, so an upload
