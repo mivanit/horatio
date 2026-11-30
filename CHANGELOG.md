@@ -43,6 +43,10 @@ Changes since 0.3.0, in short; the full list is under Changes.
 
 - **Collector:** after updating, run `./install.sh` so the root collector is
   reinstalled; most collector changes here need it.
+- **OpenWrt:** older installations must update the source checkout manually,
+  preserving `www/`, `config.json`, and `logs/`, then run
+  `sh lua/install-openwrt.sh`. See the [migration instructions](lua/README.md#openwrt)
+  for the renamed installer.
 - **API clients:** history records now carry `sensor_schema: 1` readings with
   source-qualified ids. Older records are unchanged and still readable.
 - **Behaviour changes to expect:** network totals drop on hosts with bridges,
