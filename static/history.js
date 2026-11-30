@@ -268,7 +268,8 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
         resource_size_gb: row.size_gb, resource_percent: row.percent, capacity_note: row.capacity_note,
       }))]) ?? null;
     case 'zfs':
-      return record.zfs?.status === 'stale' ? [] : record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
+      return record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
+        capacity_note: record.zfs.status === 'ok' ? '' : 'Capacity reading is stale or unverified.',
         percent: Number.isFinite(p.percent) ? p.percent : null,
         used_gb: Number.isFinite(p.used_bytes) ? p.used_bytes / 1024**3 : null,
         free_gb: Number.isFinite(p.free_bytes) ? p.free_bytes / 1024**3 : null,
@@ -313,11 +314,14 @@ function filesystemHistoryRows(record) {
   })) : record.drives?.map(d => ({ ...d, id: 'legacy:' + d.mount,
     name: d.mount + ' (legacy)', gb: d.used_gb, used_gb: d.used_gb })) || [];
   const indexed = new Map(rows.map(row => [row.id, row]));
-  if (record.zfs?.status !== 'stale' && record.zfs?.datasets_status === 'ok') {
+  if (record.zfs?.datasets) {
+    const capacity_note = record.zfs.status === 'ok' && record.zfs.datasets_status === 'ok' ? '' : 'Capacity reading is stale or unverified.';
     for (const d of record.zfs.datasets || []) {
       const row = indexed.get(d.id);
-      if (row) Object.assign(row, { dataset_name: d.name, used_gb: gib(d.used_bytes), snapshots_gb: gib(d.usedbysnapshots_bytes) });
+      if (row) Object.assign(row, { dataset_name: d.name, used_gb: gib(d.used_bytes), snapshots_gb: gib(d.usedbysnapshots_bytes),
+        capacity_note, capacity_note_fields: ['used_gb', 'snapshots_gb'] });
       else rows.push({ id: d.id, name: d.name, dataset_name: d.name,
+        capacity_note,
         gb: gib(d.referenced_bytes), used_gb: gib(d.used_bytes),
         snapshots_gb: gib(d.usedbysnapshots_bytes), free_gb: gib(d.available_bytes) });
     }
@@ -468,7 +472,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // predate the field) are dropped so they don't leave empty legend entries.
       datasets = devices.map((device, i) => {
         const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
-        const capacityNotes = indexed.map(rows => rows.get(device)?.capacity_note || '');
+        const capacityNotes = indexed.map(rows => {
+          const row = rows.get(device);
+          return !row?.capacity_note_fields || row.capacity_note_fields.includes(selectedField?.key || unitType) ? row?.capacity_note || '' : '';
+        });
         return {
           sensorKey: device,
           label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),

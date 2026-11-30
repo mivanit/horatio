@@ -5,6 +5,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Failed storage refreshes retain last-known capacity with a warning, without
+  resetting observation times. ZFS pool and dataset history also keeps available
+  stale capacity with uncertainty markers; missing readings remain gaps.
 - New `power_components.include` / `.exclude` selectors customize independent
   component readings. Separate RAPL DRAM is included by default; one selection
   drives the bar, lower bound and PSU warning. Individual history stays unchanged.

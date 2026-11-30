@@ -85,6 +85,14 @@ function applyDrives(fs) {
     }
     guard('drive-usage', () => renderDrives(fs.data));   // an empty list hides the card (Glances could not read the mounts)
   } else if (!fs.ok) {
+    const previous = getCache('drives');
+    if (previous?.length) {
+      const stale = previous.map(row => ({ ...row, capacity_note: 'Capacity refresh failed; showing the last known reading.', read_mbps: null, write_mbps: null }));
+      updateCache('drives', stale, dataCache.drives.lastUpdate);
+      guard('drive-usage', () => renderDrives(stale));
+      updateCardNoData('drive-usage', false);
+      return;
+    }
     const driveUsageContent = document.getElementById('drive-usage-content');
     driveUsageContent.innerHTML = '<div class="drive-usage-item text-error">Error loading drive info</div>';
     document.getElementById('drive-usage-card').style.display = '';   // an empty list hid it; show the error
@@ -115,11 +123,18 @@ function applyStorageHealth(storageHealth) {
     guard('drive-health', () => renderDriveHealth(storageHealth.data));
     guard('zfs', () => renderZfs(storageHealth.data?.zfs));
   } else if (storageHealth.errorType !== 'unavailable') {
-    updateCache('storageHealth', null);
-    guard('zfs', () => renderZfs({ status: 'error', error: 'Cannot fetch storage observations' }));
+    const previous = getCache('storageHealth');
+    const stale = previous && { ...previous, status: 'stale', detail: 'Refresh failed; showing last known observations.',
+      physical_drives: (previous.physical_drives || previous.drives || []).map(d => ({ ...d, health_status: 'stale' })),
+      zfs: previous.zfs?.status === 'absent' ? previous.zfs
+        : previous.zfs && { ...previous.zfs, status: 'stale', error: 'Refresh failed; showing last known observations.' },
+    };
+    if (stale) updateCache('storageHealth', stale, dataCache.storageHealth.lastUpdate);
+    guard('zfs', () => renderZfs(stale?.zfs || { status: 'error', error: 'Cannot fetch storage observations' }));
     guard('hardware', () => getCache('alarms')?.schema === 1 ? renderHardware({ status: 'error' }) : renderHardwareError());
     guard('drive-health', () => {
-      setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
+      if (stale) renderDriveHealth(stale);
+      else setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
       updateCardNoData('drive-health', false);
     });
   }

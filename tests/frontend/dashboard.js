@@ -227,6 +227,44 @@ function testStorageCards() {
   assert(critical.zfs && context.elements.get('zfs-content').innerHTML.includes('expected pool is missing'));
   context.renderZfs({ status: 'absent', pools: [] });
   assert.equal(context.elements.get('zfs-card').style.display, 'none');
+
+  evaluate(context, between(config, 'function updateCache', 'function getCache') +
+    between(app, 'function applyDrives', 'function applyMail') +
+    between(app, 'function applyStorageHealth', 'function applyServices'));
+  context.renderHardware = () => {};
+  context.renderHardwareError = () => {};
+  const healthy = { status: 'ok', physical_drives: [attached], ...capacity };
+  const original = JSON.stringify(healthy);
+  const freshFilesystems = context.dataCache.drives.data;
+  context.applyStorageHealth({ ok: true, data: healthy });
+  context.dataCache.storageHealth.lastUpdate = 123000;
+  for (let retry = 0; retry < 2; retry++) {
+    context.applyStorageHealth({ ok: false, errorType: 'network' });
+    const html = context.elements.get('drive-health-content').innerHTML;
+    assert(html.includes('70.0 / 100.0 GiB') && html.includes('(unverified)'));
+    assert(html.includes('Refresh failed; showing last known observations.'));
+    assert(context.elements.get('zfs-content').innerHTML.includes('allocated /'));
+    assert.equal(context.dataCache.storageHealth.lastUpdate, 123000, 'a failed refresh never makes the observation newer');
+    assert.equal(context.statuses['drive-health'], false, 'retained values do not hide the failed request');
+  }
+  assert.equal(JSON.stringify(healthy), original, 'display fallback does not mutate the successful response');
+  context.applyDrives({ ok: false });
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('42.0%'));
+  assert.equal(context.dataCache.drives.lastUpdate, 1);
+  assert(context.driveCapacityHTML(attached, capacity).includes('Capacity refresh failed'));
+  context.applyDrives({ ok: true, data: freshFilesystems });
+  context.applyStorageHealth({ ok: true, data: healthy });
+  assert(!context.elements.get('drive-health-content').innerHTML.includes('(unverified)'));
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
+  assert(!context.elements.get('zfs-content').innerHTML.includes('Refresh failed'));
+  assert.equal(context.statuses['drive-health'], true);
+  context.applyStorageHealth({ ok: true, data: { ...healthy, zfs: { status: 'absent', pools: [] } } });
+  context.applyStorageHealth({ ok: false, errorType: 'network' });
+  assert.equal(context.elements.get('zfs-card').style.display, 'none', 'a failed refresh does not invent a ZFS card on a machine without pools');
+  context.dataCache.storageHealth.data = null;
+  context.applyStorageHealth({ ok: false, errorType: 'network' });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('Error loading drive health'), 'without prior readings, keep the error instead of inventing capacity');
 }
 
 function testDiskAccountingHistory() {
@@ -290,7 +328,9 @@ function testDiskAccountingHistory() {
   const renamed = context.createHistoryChart('canvas', 'disk-drives', [record(0, { ...current, drives: [device('wwid:A', 'New label')] })]);
   assert.equal(renamed.data.datasets[0].sensorKey, reads[1].sensorKey, 'device selection keys survive renaming');
   assert.notEqual(renamed.data.datasets[0].sensorKey, renamed.data.datasets[1].sensorKey);
-  assert.equal(context.extractHistoryValue({ zfs: { status: 'stale', pools: [{ percent: 90 }] } }, 'zfs').length, 0);
+  const stalePool = context.extractHistoryValue({ zfs: { status: 'stale', pools: [{ percent: 90 }] } }, 'zfs')[0];
+  assert.equal(stalePool.percent, 90);
+  assert(stalePool.capacity_note.includes('stale'));
   const dsRecord = { zfs: { status: 'ok', datasets_status: 'ok', datasets: [{
     id: 'zfs:42', name: 'tank/library', used_bytes: 3 * 1024**3, referenced_bytes: 2 * 1024**3,
     usedbysnapshots_bytes: 1024**3,
@@ -337,7 +377,30 @@ function testDiskAccountingHistory() {
   assert.equal(combined[0].used_gb, 3);
   assert.equal(combined[0].dataset_name, 'tank/library');
   assert.equal(combined[1].used_gb, 4);
-  assert.equal(context.extractHistoryValue({...mixed,zfs:{...mixed.zfs,status:'stale'}}, 'drive-usage')[0].used_gb, null, 'referenced does not masquerade as full dataset usage');
+  const staleDataset = context.extractHistoryValue({...mixed,zfs:{...mixed.zfs,status:'stale'}}, 'drive-usage')[0];
+  assert.equal(staleDataset.used_gb, 3, 'retain the recorded dataset-used value, not the distinct referenced value');
+  assert(staleDataset.capacity_note.includes('stale'));
+  for (const [metric, fresh, field, value] of [['zfs', fillRecord, 'used_gb', 1], ['drive-usage', mixed, 'used_gb', 3]]) {
+    context.HISTORY_METRICS[metric] = { perDevice: true, fieldSelect: [{ key: field, unit: ' GiB' }, { key: 'gb', unit: ' GiB' }] };
+    const historyRecords = [fresh, { ...fresh, zfs: { ...fresh.zfs, status: 'stale' } }, {}, fresh]
+      .map((r, i) => ({ ...r, timestamp: `2026-11-27T12:0${i}:00Z` }));
+    const before = JSON.stringify(historyRecords);
+    const chart = context.createHistoryChart('canvas', metric, historyRecords, field);
+    const series = chart.data.datasets[0];
+    assert.deepEqual(plain(series.data), [value, value, null, value]);
+    const note = i => chart.options.plugins.tooltip.callbacks.afterLabel({ dataset: series, dataIndex: i });
+    assert.equal(note(0), '');
+    assert(note(1).includes('stale'));
+    assert.equal(note(3), '');
+    assert.deepEqual(plain(series.segment.borderDash({ p0DataIndex: 0, p1DataIndex: 1 })), [5, 5]);
+    assert.equal(series.pointStyle({ dataIndex: 1 }), 'triangle');
+    if (metric === 'drive-usage') {
+      assert.deepEqual(plain(chart.data.datasets[1].data), [4, 4, null, 4], 'unmounted datasets retain available stale capacity too');
+      const referenced = context.createHistoryChart('canvas', metric, historyRecords, 'gb');
+      assert.equal(referenced.data.datasets[0].capacityNotes, undefined, 'fresh filesystem reference values do not inherit dataset staleness');
+    }
+    assert.equal(JSON.stringify(historyRecords), before);
+  }
   assert.equal(legacy[0].used_gb, 4, 'legacy/router reported usage remains visible under its legacy label');
 
   evaluate(context, between(config, 'function formatBytes', 'function formatNetworkRate'));
@@ -2829,8 +2892,10 @@ async function testPowerHistoryPerRecord() {
 async function testHistoryCapabilities() {
   const calls = [];
   const context = vm.createContext({ getCssColor: () => '#123456', dashboardConfig: {},
+    dataCache: { storageHealth: { data: null } },
     historyCards: new Map(), createHistoryCard: metric => calls.push(metric) });
-  evaluate(context, between(config, 'const HISTORY_METRICS =', '// Track active history cards') +
+  evaluate(context, between(config, 'function getCache', '// Same, but null') +
+    between(config, 'const HISTORY_METRICS =', '// Track active history cards') +
     between(config, '// Endpoint discovery:', '// Helper to fetch with error tracking') +
     between(app, 'function showAllHistory', '// Hide all history cards') +
     between(app, 'function historyErrorHTML', '// Extract metric value'));

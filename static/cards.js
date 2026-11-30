@@ -608,7 +608,7 @@ function renderDriveHealth(data) {
       pill(ok ? 'hw-pill-ok' : 'hw-pill-bad', state) + (members ? ` <span class="hw-holds">${escapeHtml(members)}</span>` : '') + '</div>';
   });
 
-  setHtml(content, (drives.length ? `<div class="hw-heading">Drives</div>${drives.join('')}` : '') +
+  setHtml(content, (data.detail ? `<div class="text-warning">${escapeHtml(data.detail)}</div>` : '') + (drives.length ? `<div class="hw-heading">Drives</div>${drives.join('')}` : '') +
     hwSection('Arrays', arrays) ||
     '<div class="info-item mail-muted">no drives in the snapshot</div>');
   updateCardNoData('drive-health', true);
@@ -636,7 +636,7 @@ function driveCapacityRows(drive, filesystems, zfs, filesystemsFresh = true) {
   const rows = (filesystems || [])
     .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
     .map(fs => ({ id: JSON.stringify([drive.id, 'filesystem', fs.id || fs.mnt_point]), label: fs.mnt_point,
-      capacity_note: [membershipNote, filesystemsFresh ? '' : 'Capacity reading is stale.'].filter(Boolean).join(' '),
+      capacity_note: [membershipNote, fs.capacity_note || (filesystemsFresh ? '' : 'Capacity reading is stale.')].filter(Boolean).join(' '),
       percent: fs.percent, used_gb: Number.isFinite(fs.used) ? fs.used / 1024**3 : null,
       size_gb: Number.isFinite(fs.size) ? fs.size / 1024**3 : null }));
   if (zfs) {
@@ -740,7 +740,7 @@ function renderDrives(data) {
       const color = getDriveUsageColor(percent);
       return `<div class="drive-usage-item">
         <div class="drive-usage-header">
-          <span class="drive-usage-mount">${mountPoint}</span>
+          <span class="drive-usage-mount">${mountPoint}${drive.capacity_note ? ` <span class="text-warning" title="${escapeHtml(drive.capacity_note)}">(unverified)</span>` : ''}</span>
           <span class="drive-usage-stats">${space}</span>
         </div>
         ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}

@@ -420,6 +420,9 @@ identified. The live bars say **unverified**; history uses dashed segments and
 hover notes explaining whether the association or capacity reading is stale.
 SMART failure alone does not mark capacity uncertain. Missing values are never
 invented, and one pool's capacity failure does not hide another pool's readings.
+Failed refreshes retain the last known drive, filesystem and pool capacity with
+an explicit warning; they do not reset the successful-fetch timestamp. A successful
+refresh replaces the old readings and clears that warning.
 
 **Filesystems / Datasets** history combines mounted filesystems and independently
 collected ZFS datasets, including unmounted datasets. Used GiB includes ZFS children
@@ -427,6 +430,11 @@ and snapshots where recorded; reported used/referenced and snapshot-used GiB rem
 separately selectable. Dataset fields use dataset names and GUIDs; filesystem
 fields keep mount labels. Shared available space is not a quota. Parent and child
 usage overlaps and must not be summed. **ZFS Pools** remains a separate view.
+Both views retain capacity values present in stale records, using the same dashed
+lines, triangle points and hover notes as Physical Drives. A fresh filesystem
+reading is not marked stale just because its separate dataset observation is old.
+No values are filled into missing records, and snapshot-age history keeps its
+existing freshness rules.
 
 Existing reported/reference fields and IDs retain their meaning; legacy records
 keep their labelled reported-usage curves. Unknown newer quantities remain gaps.
