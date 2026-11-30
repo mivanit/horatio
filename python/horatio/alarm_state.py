@@ -1087,7 +1087,7 @@ def alarms_snapshot(
         last_known = [
             row for row in last_known if row.get("key") != "gpu/driver-mismatch"
         ]
-    # A down service is an alarm only when its target opts in ("alarm": true);
+    # A down service is an alarm unless its target opts out ("alarm": false);
     # the Services card shows every target either way.
     for target in services["targets"]:
         if target.get("alarm") is True and target["ok"] is False:

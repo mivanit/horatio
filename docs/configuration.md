@@ -28,6 +28,9 @@ A target is up when its request, after redirects, returns a status below 400.
 An optional `"status": 401`, for example, requires that exact status instead.
 `"insecure": true` skips the TLS certificate check for a self-signed certificate.
 A failed request is repeated once after 2 seconds before it counts as down.
+Down targets raise dashboard alarms by default (`"alarm": true`). Set
+`"alarm": false` on a target to disable its alarms while keeping its checks,
+Services card status and outage history.
 
 | Key | Meaning | Default | Range |
 |---|---|---|---|

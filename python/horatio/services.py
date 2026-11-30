@@ -39,7 +39,7 @@ class HttpTarget(NamedTuple):
     url: str
     status: int | None  # the exact status required; None = anything below 400
     insecure: bool  # skip TLS certificate verification
-    alarm: bool = False  # a failed check is listed in /api/alarms
+    alarm: bool = True  # a failed check is listed in /api/alarms
 
 
 def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
@@ -54,7 +54,7 @@ def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
         sys.exit(
             f'{core.CONFIG_FILE}: http_targets must be a list of {{"name": "<label>", '
             f'"url": "http(s)://..."}} objects (optional "status": <code>, '
-            f'"insecure": true, "alarm": true): {why}'
+            f'"insecure": true, "alarm": false): {why}'
         )
 
     if not isinstance(raw, list):
@@ -68,7 +68,7 @@ def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
         url: Any = entry.get("url")
         status: Any = entry.get("status")
         insecure: Any = entry.get("insecure", False)
-        alarm: Any = entry.get("alarm", False)
+        alarm: Any = entry.get("alarm", True)
         if not isinstance(name, str) or not name.strip():
             bad(f"entry without a name: {json.dumps(entry)}")
         if not isinstance(url, str) or not re.match(r"https?://[^/\s]", url):

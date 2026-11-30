@@ -831,7 +831,7 @@ function renderHardware(data) {
   // A critical alarm is red; warning alarms only, or a stale snapshot (alarms
   // unknown, not clear), are orange.
   updateCardCritical('hardware', criticalCount > 0);
-  updateCardWarning('hardware', alarms.length || stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
+  updateCardWarning('hardware', (alarms.length && !criticalCount) || stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
 }
 
 // Explicit retirement is for intentionally removed devices, not temporary

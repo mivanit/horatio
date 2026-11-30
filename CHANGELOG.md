@@ -5,6 +5,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- HTTP service alarms remain enabled by default. Set `"alarm": false` on an
+  `http_targets` entry to opt out while retaining checks and outage history.
+  This corrects the opt-in default described in commit `dee9e77`.
 - Check snapshot freshness for ZFS volumes as well as filesystems, report current
   ATA self-test progress, and timestamp filesystem-rate observations under their
   existing lock so concurrent requests cannot reverse the measurement interval.
