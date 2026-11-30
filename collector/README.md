@@ -186,7 +186,8 @@ does not make that serial trustworthy again. Saved test evidence is preserved bu
 not reused for these serials; directly read results still appear normally.
 Their alarms use boot-and-device keys, so one disk cannot clear another's fault.
 If the boot ID is unavailable, keys are scoped to the observation instead.
-Older serial-keyed occurrences remain unchecked under the existing alarm policy.
+Older serial-keyed occurrences remain held until normal unchecked-alarm expiry;
+expiry does not mark them healthy or delete their event history.
 This detects observed collisions; it cannot distinguish identical identities
 that are never reported together. No measurement or event history is rewritten.
 Other checks report the current observation. Since when each alarm has
@@ -243,7 +244,7 @@ and the server logs a `boot` event when `boot_id` changes.
 | `backup: <timer> has no observed trigger for 30h` / `backup: last trigger Nh ago` / `unit failed: <backup service>` | `journalctl --unit <service>`; root's mail has the tail |
 | `collector: backup-timer: no such timer: <timer>` | `backup_timer` in the config names a unit systemd does not know: fix the name |
 | `unit failed: X` | `systemctl status X` |
-| `journal: <unit>: <message> (N in 24h, …)` / `journal: K more distinct error-level messages in 24h` | one line per distinct error-level message of the last 24 h, oldest first, at most 128 transported (the dashboard collapses after 8): `sudo journalctl --priority err --since -24hours`; `journal_errors.distinct` has every text. Each stays for 24 h after its last occurrence. Noise particular to this box goes in `journal_ignore`; noise every box has is `JOURNAL_IGNORE` in `health-collect.sh` |
+| `journal: <unit>: <message> (N in 24h, …)` / `journal: K more distinct error-level messages in 24h` | one line per distinct error-level message of the last 24 h, oldest first, at most 128 transported (the dashboard collapses after 8): `sudo journalctl --priority err --since -24hours`; `journal_errors.distinct` contains bounded samples; see `distinct_count` and `distinct_truncated` for the complete count and whether text was omitted or shortened. Each stays for 24 h after its last occurrence. Noise particular to this box goes in `journal_ignore`; noise every box has is `JOURNAL_IGNORE` in `health-collect.sh` |
 | `collector: N SEL lines with unrecognised date format` | ipmitool's date format changed (locale or version): fix `SEL_DATE` in `health-collect.sh` |
 | `collector: <cmd>: …` | that command failed inside a collector: run it by hand as root |
 | `collector: <part> crashed: …` | a bug or an input the 15-min run cannot read; that part's section is missing from the snapshot (for `smart crashed: sdX`, only that drive: it shows as an error row and the other drives are still checked). Traceback: `journalctl --unit horatio-collect.service` |
