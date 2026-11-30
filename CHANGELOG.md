@@ -5,6 +5,21 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- `/text`, `/api/history` and `/api/history/field/temps` no longer fail on a
+  hand-edited history line whose `sensor_meta` is null or not an object; the
+  reading is shown without its metadata. `/text` now applies a `temp_thresholds`
+  entry to an old-format reading named like `Tctl [k10temp/temp1]` by its plain
+  name, as the dashboard page already did.
+- Internal: history, service and event appends share one function, and the
+  alarm memory, action receipts and the password file share one safe-write
+  helper; a failed alarm-memory write no longer leaves a `.tmp` file behind.
+- Dashboard cards use a separate controls row with Info and refresh age. Physical
+  Drives and Device Activity are separate cards; test results, powered-on age and
+  due thresholds have compact fields. Total Disk I/O is labeled explicitly and
+  rate units stay together. Power uses one segmented bar with raw meters in Info.
+  CPU Cores can switch between core order and highest utilization, remembered by
+  the browser. History data and formats are unchanged.
+
 - `/text`: the history table (`table=1`) keeps the columns that fit the width,
   in the usual order, and says how many it left out; it used to be about 100
   columns wide at any width. A power sensor with a long name is shortened to fit.

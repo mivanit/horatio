@@ -38,8 +38,9 @@ Linux hwmon without root. Optional features need:
 See [optional tools](docs/operations.md#optional-tools) for packages, mail setup,
 and sensor-driver troubleshooting.
 
-Storage is presented as **Physical Drives**, **Filesystems**, and **ZFS Pools**,
-with separate history. Device activity is physical I/O; ZFS filesystem rates use
+Storage has separate **Physical Drives**, **Device Activity**, **Filesystems**,
+and **ZFS Pools** cards with their own history. **Total Disk I/O** sums physical
+device activity (including each mirror member); ZFS filesystem rates use
 independent dataset counters when available. SMART tests are report-only and never
 started by Horatio. See [storage configuration](docs/configuration.md#filesystems-pools-and-self-test-evidence).
 

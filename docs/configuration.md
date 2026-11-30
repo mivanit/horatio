@@ -150,16 +150,18 @@ runtime settings changes; edit `www/config.json` and restart its service.
 `thresholds.disk_io_mbps`, and `thresholds.ping_ms` control orange-card warnings.
 The [example config](../config.example.json) lists the defaults.
 
-For the independent power-meter bars:
+For the segmented power bar:
 
 | Key | Meaning |
 |---|---|
-| `thresholds.power_psu_watts` | Rating used to show the selected measured total as a percentage and warn near capacity; absent means no PSU warning. |
-| `thresholds.power_max_watts` | Bars' right edge; absent means 110% of the largest of the PSU rating, individual readings, and 50 W. |
+| `thresholds.power_psu_watts` | Rating shown as a dashed marker, used to show the selected measured total as a percentage and warn near capacity; absent means no PSU warning. |
+| `thresholds.power_max_watts` | Bar scale in watts; defaults to 110% of the largest of the PSU rating, displayed power, and 50 W. The scale expands to fit larger readings. |
 | `thresholds.power_warn_fraction` | Orange threshold as a fraction of the PSU rating. |
 
 Meters may overlap: CPU estimates, RAPL domains, GPU board power and PSU inputs
-are displayed independently. The headline uses one available whole-machine meter
+remain separate readings in **Info**. The bar combines distinct CPU/GPU components
+and adds the unattributed remainder when a whole-machine meter is available. If
+components exceed that meter, the bar shows the meter alone. The headline uses one available whole-machine meter
 (BMC preferred), or says **Total unavailable**. Without a whole-machine meter,
 the PSU warning uses the measured CPU packages and discrete GPU boards as a lower
 bound. Duplicate meters for a component use the larger reading; DRAM domains,
@@ -537,7 +539,8 @@ of them; cards this host cannot provide are not listed.
 
 `hidden_cards` in `config.json` sets the default for every browser: a list of card
 ids, empty by default. An id is the card's `data-card-id` in `index.html`, such as
-`cpu-cores`, `network-interfaces`, `swap`, `gpu-mem` or `ip-info`; unknown ids are
+`cpu-cores`, `disk-drives` (Device Activity), `drive-health` (Physical Drives),
+`network-interfaces`, `swap`, `gpu-mem` or `ip-info`; unknown ids are
 ignored. The browser remembers only the cards changed there, so a card you have
 not touched keeps following the config. **Reset Layout** forgets the browser's
 choices and returns to the config's defaults.
@@ -547,6 +550,14 @@ history is unaffected, and it is left out of the connection status.
 
 A plugin card's id is `plugin-<entry>.<card>` (for example `plugin-nas.queue`), and
 a plugin entry that has not run yet shows as `plugin-<entry>`.
+
+Each card has a controls row: drag dots, History (when available), close, and
+Info on the left; time since the last successful refresh and Refresh on the right.
+The title and current values occupy the row beneath it. Source snapshot ages
+remain separate from refresh age. Info contains explanations and raw power meters.
+
+**CPU Cores** switches between **Core order** and **Highest usage**. The browser
+remembers the choice; labels and tooltips always identify the original core.
 
 The toolbar's Theme picker lists the CSS files in `themes/`. Horatio ships `light`,
 `classic`, `high-contrast`, `print` (also for e-ink), and `phosphor`. Any other
