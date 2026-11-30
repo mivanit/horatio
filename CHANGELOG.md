@@ -5,11 +5,61 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
-- The global history range now persists for open charts. Alarms warns for pending
-  or partial plugin checks and applies its warning border for plugin-only
-  failures. With every card hidden, the status says “No cards shown” rather than
-  claiming connectivity. Power breakdown help points to the readings below it.
+### Summary
 
+Changes since 0.3.0, in short; the full list is under Changes.
+
+- **Plugin cards** (Python backend): a script in `plugins/`, listed in
+  `plugin_cards`, becomes cards with values, meters, charts, text rows and a
+  warning or critical level. Failing, pending or partial plugin checks show on
+  the Alarms card. `plugins/README.md` is the contract.
+- **Alarms** (was "Hardware health"): also lists service and plugin alarms,
+  shows warnings in orange, and does not say "all clear" while a source is
+  stale, failing, pending or unchecked.
+- **Storage**: separate Physical Drives, Filesystems and ZFS Pools cards and
+  histories. Drives show read-only SMART self-test evidence (long-test age, an
+  overdue limit that defaults to 8 days) and power-on hours. ZFS pools get
+  capacity thresholds and optional snapshot checks.
+- **Sensors and power**: temperature, fan and power readings carry
+  source-qualified ids and units (`sensor_schema: 1`), so duplicate names no
+  longer overwrite each other. Headline power needs a whole-machine meter.
+- **Network and disk totals** count real traffic: hardware interfaces (Python)
+  or the default-route interface (Lua) for network, whole devices for disk. New
+  Network Interfaces card; `network_io` and disk settings choose what counts.
+- **Dashboard layout**: cards can be hidden, widened and reordered. The browser
+  remembers the layout, open history cards and their ranges, open panels and
+  sorts; Reset Layout clears all of it. Redesigned card controls and top bar.
+- **Collector**: one shared time budget per run, removable media skipped with a
+  note, sudo command text dropped from journal alarms, duplicate drive serials
+  kept apart.
+- **History**: a failing source no longer loses the whole record; the read
+  budget is configurable (`history.max_read_mb`, Python default now 128 MiB);
+  `history.ping_enabled`; more settings in the popup.
+- **Internal**: the Python server is the package `python/horatio/`, and the
+  frontend is split into several scripts. Entry points and commands are
+  unchanged.
+
+### Upgrade requirements
+
+- **Collector:** after updating, run `./install.sh` so the root collector is
+  reinstalled; most collector changes here need it.
+- **API clients:** history records now carry `sensor_schema: 1` readings with
+  source-qualified ids. Older records are unchanged and still readable.
+- **Behaviour changes to expect:** network totals drop on hosts with bridges,
+  veths or tunnels, which were counted twice before; earlier history keeps the
+  old sum. The default long-test limit is 8 days, not 7. On Python, a
+  long-range history request can use up to 128 MiB, not 64; set
+  `history.max_read_mb` lower on small machines.
+
+### Changes
+
+- The global history range picker's choice is now saved, so open history charts
+  reopen at that range after a reload.
+- Alarms card: pending or partial plugin checks are a warning ("plugin checks
+  pending"), and a plugin-only problem turns on the card's warning border.
+- With every card hidden, the header says "No cards shown" rather than claiming
+  a connection.
+- Power card: the no-breakdown line points to the readings listed below it.
 - Python: the default `history.max_read_mb` is now 128 MiB (was 64), so a busy
   box's 24 h charts, at about 40 KiB per record, are no longer cut to about
   13 h. A long-range request can take about twice the memory it did. Lua stays
