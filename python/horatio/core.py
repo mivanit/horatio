@@ -395,12 +395,9 @@ async def _verify_password_throttled(
     until: float
     fails, until = _auth_failures.get(ip, (0, 0.0))
     if now < until:
-        return Response(
-            content=json.dumps(
-                {"error": "Too many attempts", "retry_after": int(until - now)}
-            ),
+        return json_response(
+            {"error": "Too many attempts", "retry_after": int(until - now)},
             status_code=429,
-            media_type="application/json",
         )
     if until:
         fails = 0  # a served lockout resets the streak so a returning user starts fresh
@@ -414,11 +411,7 @@ async def _verify_password_throttled(
     async with _kdf_lock:
         ok: bool = await asyncio.to_thread(_verify_password, password)
     if not ok:
-        return Response(
-            content=json.dumps({"error": "Incorrect password"}),
-            status_code=403,
-            media_type="application/json",
-        )
+        return json_response({"error": "Incorrect password"}, status_code=403)
     _auth_failures.pop(ip, None)
     return None
 
@@ -427,6 +420,20 @@ def _round(value: object, ndigits: int) -> float | None:
     """Round a metric, preserving None (unavailable) as None. Never raises."""
     value = _num(value)
     return round(value, ndigits) if value is not None else None
+
+
+def json_response(
+    body: object, status_code: int = 200, headers: dict[str, str] | None = None
+) -> Response:
+    """`body` as a JSON response, encoded with json.dumps' defaults. FastAPI's
+    JSONResponse would change the bytes (compact separators, raw UTF-8) and
+    refuse NaN, which clients of these endpoints already see."""
+    return Response(
+        content=json.dumps(body),
+        status_code=status_code,
+        headers=headers,
+        media_type="application/json",
+    )
 
 
 _history_write_lock: _thread.LockType = threading.Lock()
@@ -693,10 +700,8 @@ def _parse_since(since: str | None) -> float | None | Response:
     try:
         dt: datetime = datetime.fromisoformat(text)
     except ValueError:
-        return Response(
-            content=json.dumps({"error": "since must be an ISO 8601 timestamp"}),
-            status_code=400,
-            media_type="application/json",
+        return json_response(
+            {"error": "since must be an ISO 8601 timestamp"}, status_code=400
         )
     # Records are UTC; a timestamp without an offset is read as UTC too, not as
     # the server's local time.

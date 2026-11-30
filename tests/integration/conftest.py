@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import socket
@@ -23,6 +24,39 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+# What the test plugin prints: one warning card, with a summary that is not ASCII
+# so /text?style=simple has something to reduce.
+PLUGIN_OUTPUT: dict[str, object] = {
+    "schema": 1,
+    "cards": [
+        {
+            "id": "probe",
+            "title": "Probe",
+            "level": "warning",
+            "summary": "load \u2265 limit",
+            "series": {"n": {"value": 1, "label": "N"}},
+        }
+    ],
+}
+
+
+def _add_plugin_card(app: Path) -> None:
+    """One plugin_cards entry in the disposable app: a shell script in plugins/."""
+    plugins: Path = app / "plugins"
+    plugins.mkdir(exist_ok=True)
+    script: Path = plugins / "itest.sh"
+    script.write_text(
+        "#!/bin/sh\ncat <<'EOF'\n" + json.dumps(PLUGIN_OUTPUT) + "\nEOF\n"
+    )
+    script.chmod(0o755)
+    config_path: Path = app / "config.json"
+    config: dict[str, object] = json.loads(config_path.read_text())
+    config["plugin_cards"] = [
+        {"id": "itest", "plugin": "itest.sh", "interval": 10, "timeout": 5}
+    ]
+    config_path.write_text(json.dumps(config))
+
+
 @pytest.fixture(scope="session")
 def live_server(live_app_dir: Path) -> Iterator[str]:
     port: int = free_port()
@@ -30,6 +64,7 @@ def live_server(live_app_dir: Path) -> Iterator[str]:
     while glances_port == port:
         glances_port = free_port()
     base: str = f"http://127.0.0.1:{port}"
+    _add_plugin_card(live_app_dir)
     log_path: Path = live_app_dir / "test-server.log"
     log_file: TextIO
     with log_path.open("w") as log_file:

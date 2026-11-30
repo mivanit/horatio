@@ -137,6 +137,12 @@ SCHEMAS: dict[str, Callable[[Any], bool]] = {
         and all(isinstance(d[k], list) for k in ("active", "held", "recent"))
     ),
     "/config.json": lambda d: isinstance(d, dict),
+    "/api/plugin-cards": lambda d: (
+        isinstance(d, dict)
+        and d.get("schema") == 1
+        and isinstance(d.get("cards"), list)
+        and isinstance(d.get("entries"), dict)
+    ),
 }
 
 
@@ -170,6 +176,8 @@ REQUIRED_ENDPOINTS: list[str] = [
     "/api/alarms",
     "/api/services",
     "/api/services/history",
+    "/api/plugin-cards",
+    "/api/history/field/plugin_cards",
     # These return HTTP 200 with empty data or an error payload when tools
     # are unavailable; server errors and timeouts still indicate a failure.
     "/api/gpu-info",
@@ -194,6 +202,8 @@ CUSTOM_ENDPOINTS: list[str] = [
     "/api/alarms",
     "/api/services",
     "/api/services/history",
+    "/api/plugin-cards",
+    "/api/history/field/plugin_cards",
     "/api/version",
 ]
 
@@ -311,6 +321,41 @@ def record_data(live_server: str) -> dict[str, Any]:
     result: dict[str, Any] = response.json()
     assert result.get("record"), result
     return result
+
+
+def test_plugin_card_end_to_end(live_server: str) -> None:
+    """The conftest's plugin runs, its card is served, its warning is an alarm,
+    and /text lists it in plain ASCII."""
+    deadline: float = time.monotonic() + 30
+    while True:
+        body: dict[str, Any] = httpx.get(
+            f"{live_server}/api/plugin-cards", timeout=10
+        ).json()
+        cards: dict[str, Any] = {c["id"]: c for c in body["cards"]}
+        if cards.get("itest.probe", {}).get("status") == "ok":
+            break
+        assert time.monotonic() < deadline, body
+        time.sleep(0.5)
+    card: dict[str, Any] = cards["itest.probe"]
+    assert (card["level"], card["summary"], card["title"]) == (
+        "warning",
+        "load \u2265 limit",
+        "Probe",
+    )
+    assert card["series"] == {"n": {"value": 1, "label": "N", "unit": ""}}
+    assert body["entries"]["itest"]["status"] == "ok"
+    assert body["entries"]["itest"]["failure"] is None
+    alarms: dict[str, Any] = httpx.get(f"{live_server}/api/alarms", timeout=30).json()
+    rows: list[dict[str, Any]] = [
+        r for r in alarms["active"] if r["source"] == "plugin_cards"
+    ]
+    assert [(r["key"], r["severity"]) for r in rows] == [
+        ("card/itest.probe", "warning")
+    ]
+    assert alarms["sources"]["plugin_cards"]["status"] == "ok"
+    text: str = httpx.get(f"{live_server}/text?style=simple", timeout=30).text
+    assert text.isascii()
+    assert "Probe" in text and "load ? limit" in text
 
 
 def test_text_and_downloaded_client(live_server: str) -> None:

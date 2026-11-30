@@ -412,11 +412,8 @@ async def disk_processes(duration: int = 1) -> Response:
     """
     # Non-blocking lock acquisition - return immediately if capture in progress
     if _disk_lock.locked():
-        return Response(
-            content=json.dumps(
-                {"status": "in_progress", "detail": "Capture already running"}
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {"status": "in_progress", "detail": "Capture already running"}
         )
     await _disk_lock.acquire()
 
@@ -434,43 +431,31 @@ async def disk_processes(duration: int = 1) -> Response:
         if result.returncode != 0:
             error_msg: str = result.stderr.strip() or f"Exit code {result.returncode}"
             core.logger.warning("pidstat failed: %s", error_msg)
-            return Response(
-                content=json.dumps({"error": "pidstat failed", "detail": error_msg}),
-                media_type="application/json",
-            )
+            return core.json_response({"error": "pidstat failed", "detail": error_msg})
 
         body: str = await asyncio.to_thread(_parse_pidstat, result.stdout)
         return Response(content=body, media_type="application/json")
 
     except FileNotFoundError:
         core.logger.debug("pidstat not found")
-        return Response(
-            content=json.dumps(
-                {
-                    "error": "pidstat not found",
-                    "detail": "Install with: apt install sysstat",
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "error": "pidstat not found",
+                "detail": "Install with: apt install sysstat",
+            }
         )
     except subprocess.TimeoutExpired:
         core.logger.warning("pidstat timed out")
-        return Response(
-            content=json.dumps(
-                {
-                    "error": "pidstat timeout",
-                    "detail": f"Command took longer than {duration + 5}s",
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "error": "pidstat timeout",
+                "detail": f"Command took longer than {duration + 5}s",
+            }
         )
     except Exception as e:
         core.logger.warning("pidstat error: %s", e)
-        return Response(
-            content=json.dumps(
-                {"error": "Disk processes unavailable", "detail": str(e)}
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Disk processes unavailable", "detail": str(e)}
         )
     finally:
         _disk_lock.release()
@@ -556,11 +541,8 @@ async def network_processes(duration: int = 3) -> Response:
     """Get per-process network bandwidth using nethogs."""
     # Non-blocking lock acquisition - return immediately if capture in progress
     if _nethogs_lock.locked():
-        return Response(
-            content=json.dumps(
-                {"status": "in_progress", "detail": "Capture already running"}
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {"status": "in_progress", "detail": "Capture already running"}
         )
     await _nethogs_lock.acquire()
 
@@ -585,52 +567,37 @@ async def network_processes(duration: int = 3) -> Response:
                 or "operation not permitted" in error_msg.lower()
                 or "capabilities" in error_msg.lower()
             ):
-                return Response(
-                    content=json.dumps(
-                        {
-                            "error": "nethogs requires capabilities",
-                            "detail": "Run ./install.sh --grant-capabilities (README: Process permissions)",
-                        }
-                    ),
-                    media_type="application/json",
+                return core.json_response(
+                    {
+                        "error": "nethogs requires capabilities",
+                        "detail": "Run ./install.sh --grant-capabilities (README: Process permissions)",
+                    }
                 )
-            return Response(
-                content=json.dumps({"error": "nethogs failed", "detail": error_msg}),
-                media_type="application/json",
-            )
+            return core.json_response({"error": "nethogs failed", "detail": error_msg})
 
         body: str = await asyncio.to_thread(_parse_nethogs, result.stdout)
         return Response(content=body, media_type="application/json")
 
     except FileNotFoundError:
         core.logger.debug("nethogs not found")
-        return Response(
-            content=json.dumps(
-                {
-                    "error": "nethogs not found",
-                    "detail": "Install with: apt install nethogs",
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "error": "nethogs not found",
+                "detail": "Install with: apt install nethogs",
+            }
         )
     except subprocess.TimeoutExpired:
         core.logger.warning("nethogs timed out")
-        return Response(
-            content=json.dumps(
-                {
-                    "error": "nethogs timeout",
-                    "detail": f"Command took longer than {timeout}s",
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "error": "nethogs timeout",
+                "detail": f"Command took longer than {timeout}s",
+            }
         )
     except Exception as e:
         core.logger.warning("nethogs error: %s", e)
-        return Response(
-            content=json.dumps(
-                {"error": "Network processes unavailable", "detail": str(e)}
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Network processes unavailable", "detail": str(e)}
         )
     finally:
         _nethogs_lock.release()
@@ -673,10 +640,7 @@ async def processlist() -> Response:
             return Response(content=body, media_type="application/json")
         except httpx.RequestError as error:
             core.logger.error("Glances API unavailable: %s", error)
-            return Response(
-                content=json.dumps(
-                    {"error": "Glances API unavailable", "detail": str(error)}
-                ),
+            return core.json_response(
+                {"error": "Glances API unavailable", "detail": str(error)},
                 status_code=502,
-                media_type="application/json",
             )

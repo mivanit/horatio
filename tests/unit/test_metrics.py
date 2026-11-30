@@ -8,6 +8,19 @@ import pytest
 from tests.support import describe
 
 
+def test_json_response_keeps_json_dumps_bytes() -> None:
+    """Clients see json.dumps' default encoding: spaced separators, escaped
+    non-ASCII, and NaN as NaN. FastAPI's JSONResponse would change all three."""
+    from horatio import core
+
+    body = {"name": "Système", "values": [1, 2.5, float("nan")], "none": None}
+    response = core.json_response(body, status_code=503, headers={"X-Test": "1"})
+    assert response.body == json.dumps(body).encode()
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["x-test"] == "1"
+
+
 def test_null_metrics_unit() -> None:
     """Unit tests for null-safe metric handling (no server/Glances/GPU needed).
 

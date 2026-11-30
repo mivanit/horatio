@@ -482,10 +482,7 @@ def _services_snapshot(
 async def services() -> Response:
     """Each http_targets service: up or down at the last check, and uptime over
     the last hour, day and week."""
-    return Response(
-        content=json.dumps(await services_snapshot(time.time())),
-        media_type="application/json",
-    )
+    return core.json_response(await services_snapshot(time.time()))
 
 
 @router.get("/api/services/history")

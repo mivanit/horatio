@@ -263,7 +263,7 @@ async def alarms() -> Response:
         body["active"].extend(plugin_rows["active"])
         body["last_known"].extend(plugin_rows["last_known"])
         body["sources"]["plugin_cards"] = plugin_rows["source"]
-    return Response(content=json.dumps(body), media_type="application/json")
+    return core.json_response(body)
 
 
 def _persist_alarm_action(memory: dict[str, Any], event: dict[str, Any]) -> None:
@@ -458,9 +458,7 @@ async def _retire_held_alarm(
 
 
 def _alarm_response(code: int = 200, **body: Any) -> Response:
-    return Response(
-        content=json.dumps(body), status_code=code, media_type="application/json"
-    )
+    return core.json_response(body, status_code=code)
 
 
 async def _review_alarm(

@@ -585,10 +585,7 @@ def _network_sample(rows: Any, caps: core._RateCaps) -> dict[str, Any]:
 async def ping() -> Response:
     """Ping all configured targets and return latencies."""
     if not core.state.ping_enabled:
-        return Response(
-            content=json.dumps({"disabled": True}),
-            media_type="application/json",
-        )
+        return core.json_response({"disabled": True})
 
     async def ping_all() -> list[float | None]:
         try:
@@ -613,10 +610,7 @@ async def ping() -> Response:
             targets[target] = {"latency_ms": round(latency, 2)}
         else:
             targets[target] = {"error": "timeout"}
-    return Response(
-        content=json.dumps({"targets": targets}),
-        media_type="application/json",
-    )
+    return core.json_response({"targets": targets})
 
 
 _cuda_version: str = ""  # nvidia-smi's CUDA version once read (see _get_gpu_info)
@@ -707,19 +701,16 @@ async def gpu_info() -> Response:
     snapshot = await asyncio.to_thread(
         _get_storage_health, SENSORS_PATH, SENSORS_STALE_SEC
     )
-    return Response(
-        content=json.dumps(
-            [
-                {
-                    **g,
-                    "measurements": measurements.gpu(
-                        [g], core._BOOT_ID or core._MEASUREMENT_SCOPE, snapshot=snapshot
-                    ),
-                }
-                for g in result
-            ]
-        ),
-        media_type="application/json",
+    return core.json_response(
+        [
+            {
+                **g,
+                "measurements": measurements.gpu(
+                    [g], core._BOOT_ID or core._MEASUREMENT_SCOPE, snapshot=snapshot
+                ),
+            }
+            for g in result
+        ]
     )
 
 
@@ -775,14 +766,10 @@ async def cpu_info() -> Response:
         result: dict[str, Any] = await core._cached(
             "cpu-info", math.inf, lambda: asyncio.to_thread(_get_cpu_info)
         )
-        return Response(content=json.dumps(result), media_type="application/json")
+        return core.json_response(result)
     except Exception as e:
         core.logger.warning("Failed to read CPU info: %s", e)
-        return Response(
-            content=json.dumps({"error": "Failed to read CPU info"}),
-            status_code=500,
-            media_type="application/json",
-        )
+        return core.json_response({"error": "Failed to read CPU info"}, status_code=500)
 
 
 def _get_ip_info() -> dict[str, Any]:
@@ -894,14 +881,10 @@ async def ip_info() -> Response:
     e: Exception
     try:
         result: dict[str, Any] = await _ip_info_cached()
-        return Response(content=json.dumps(result), media_type="application/json")
+        return core.json_response(result)
     except Exception as e:
         core.logger.warning("Failed to get IP info: %s", e)
-        return Response(
-            content=json.dumps({"error": "Failed to get IP info"}),
-            status_code=500,
-            media_type="application/json",
-        )
+        return core.json_response({"error": "Failed to get IP info"}, status_code=500)
 
 
 def _parse_pmon(
@@ -1084,7 +1067,7 @@ async def gpu_processes() -> Response:
     # read serves every browser. The empty result is kept too: a box without
     # nvidia-smi would otherwise try to start it on every request.
     result: list[dict[str, Any]] = await core._cached("gpu-processes", 0.9, read)
-    return Response(content=json.dumps(result), media_type="application/json")
+    return core.json_response(result)
 
 
 @router.get("/api/disk-io")
@@ -1105,7 +1088,7 @@ async def disk_io_snapshot() -> Response:
     sample["rate_capped"] = caps.note(
         {d["device"]: d["name"] for d in sample["drives"]}
     )
-    return Response(content=json.dumps(sample), media_type="application/json")
+    return core.json_response(sample)
 
 
 @router.get("/api/network-io")
@@ -1124,7 +1107,7 @@ async def network_io_snapshot() -> Response:
     caps = core._RateCaps()
     sample = await asyncio.to_thread(_network_sample, rows, caps)
     sample["rate_capped"] = caps.note({})
-    return Response(content=json.dumps(sample), media_type="application/json")
+    return core.json_response(sample)
 
 
 @router.get("/api/4/fs")
@@ -1150,11 +1133,7 @@ async def proxy_fs(request: Request) -> Response:
             )
         except (httpx.RequestError, ValueError, OSError) as error:
             core.logger.error("Glances fs API unavailable: %s", error)
-            return Response(
-                content=json.dumps([]),
-                status_code=502,
-                media_type="application/json",
-            )
+            return core.json_response([], status_code=502)
 
 
 # ---------------------------------------------------------------------------
@@ -1300,7 +1279,7 @@ def _get_mail_cached() -> dict[str, Any]:
 async def mail() -> Response:
     """Local system mail: count and newest subjects. Always 200; ``status`` says why not."""
     result: dict[str, Any] = await asyncio.to_thread(_get_mail_cached)
-    return Response(content=json.dumps(result), media_type="application/json")
+    return core.json_response(result)
 
 
 # ---------------------------------------------------------------------------

@@ -732,10 +732,8 @@ async def get_history(hours: float = 24, since: str | None = None) -> Response:
     )
 
     if isinstance(result, str):
-        return Response(
-            content=json.dumps({"error": "Failed to read history", "detail": result}),
-            status_code=500,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Failed to read history", "detail": result}, status_code=500
         )
 
     records: list[dict[str, Any]]
@@ -804,12 +802,9 @@ async def get_history_field(
     as in /api/history.
     """
     if name not in core.HISTORY_SIDE_FIELDS:
-        return Response(
-            content=json.dumps(
-                {"error": f"unknown field; one of {sorted(core.HISTORY_SIDE_FIELDS)}"}
-            ),
+        return core.json_response(
+            {"error": f"unknown field; one of {sorted(core.HISTORY_SIDE_FIELDS)}"},
             status_code=404,
-            media_type="application/json",
         )
     hours = core._clamp_hours(hours)
     since_ts: float | None | Response = core._parse_since(since)
@@ -819,10 +814,8 @@ async def get_history_field(
         hours, since_ts
     )
     if isinstance(result, str):
-        return Response(
-            content=json.dumps({"error": "Failed to read history", "detail": result}),
-            status_code=500,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Failed to read history", "detail": result}, status_code=500
         )
     records: list[dict[str, Any]]
     skipped: int
@@ -915,10 +908,8 @@ async def get_history_raw(request: Request) -> Response:
     ``?password=`` or an ``X-Dashboard-Password`` header.
     """
     if not core.PASSWORD_FILE.exists():
-        return Response(
-            content=json.dumps({"error": "No password configured on server"}),
-            status_code=503,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "No password configured on server"}, status_code=503
         )
     password: str = request.query_params.get("password") or request.headers.get(
         "X-Dashboard-Password", ""
@@ -930,11 +921,7 @@ async def get_history_raw(request: Request) -> Response:
     try:
         stat_result: os.stat_result = await asyncio.to_thread(_history_export_stat)
     except FileNotFoundError:
-        return Response(
-            content=json.dumps({"error": "No history file"}),
-            status_code=404,
-            media_type="application/json",
-        )
+        return core.json_response({"error": "No history file"}, status_code=404)
     return _HistoryFileResponse(
         core.HISTORY_FILE,
         media_type="application/x-ndjson",
@@ -952,15 +939,12 @@ async def trigger_history_record() -> Response:
     now: float = time.time()
     elapsed: float = now - _last_manual_record_time
     if elapsed < core.state.manual_record_min_interval:
-        return Response(
-            content=json.dumps(
-                {
-                    "status": "skipped",
-                    "reason": "rate_limited",
-                    "retry_after": int(core.state.manual_record_min_interval - elapsed),
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "status": "skipped",
+                "reason": "rate_limited",
+                "retry_after": int(core.state.manual_record_min_interval - elapsed),
+            },
             status_code=429,
         )
 
@@ -975,46 +959,38 @@ async def trigger_history_record() -> Response:
         echoed: dict[str, Any] = {
             key: value for key, value in _history_view(record).items() if key != "ip"
         }
-        return Response(
-            content=json.dumps({"status": "ok", "record": echoed}),
-            media_type="application/json",
-        )
+        return core.json_response({"status": "ok", "record": echoed})
     except Exception as e:
         core.logger.error("Manual history recording failed: %s", e)
-        return Response(
-            content=json.dumps({"error": "Recording failed", "detail": str(e)}),
-            status_code=500,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Recording failed", "detail": str(e)}, status_code=500
         )
 
 
 @router.get("/api/history/settings")
 async def get_history_settings() -> Response:
     """Return current history recording settings."""
-    return Response(
-        content=json.dumps(
-            {
-                "record_interval": core.state.history_record_interval,
-                "sample_duration": core.state.history_sample_duration,
-                "sample_count": core.state.history_sample_count,
-                "min_record_interval": core.state.manual_record_min_interval,
-                "ping_enabled": core.state.ping_enabled,
-                "processes_enabled": core.state.history_processes_enabled,
-                "process_count": core.state.history_process_count,
-                "defaults": {
-                    "record_interval": core.DEFAULT_HISTORY_RECORD_INTERVAL,
-                    "sample_duration": core.DEFAULT_HISTORY_SAMPLE_DURATION,
-                    "sample_count": core.DEFAULT_HISTORY_SAMPLE_COUNT,
-                    "min_record_interval": core.DEFAULT_MANUAL_RECORD_MIN_INTERVAL,
-                    "ping_enabled": True,
-                    "processes_enabled": core.DEFAULT_HISTORY_PROCESSES_ENABLED,
-                    "process_count": core.DEFAULT_HISTORY_PROCESS_COUNT,
-                },
-                "password_configured": core.PASSWORD_FILE.exists(),
-                "storage": await asyncio.to_thread(_history_storage),
-            }
-        ),
-        media_type="application/json",
+    return core.json_response(
+        {
+            "record_interval": core.state.history_record_interval,
+            "sample_duration": core.state.history_sample_duration,
+            "sample_count": core.state.history_sample_count,
+            "min_record_interval": core.state.manual_record_min_interval,
+            "ping_enabled": core.state.ping_enabled,
+            "processes_enabled": core.state.history_processes_enabled,
+            "process_count": core.state.history_process_count,
+            "defaults": {
+                "record_interval": core.DEFAULT_HISTORY_RECORD_INTERVAL,
+                "sample_duration": core.DEFAULT_HISTORY_SAMPLE_DURATION,
+                "sample_count": core.DEFAULT_HISTORY_SAMPLE_COUNT,
+                "min_record_interval": core.DEFAULT_MANUAL_RECORD_MIN_INTERVAL,
+                "ping_enabled": True,
+                "processes_enabled": core.DEFAULT_HISTORY_PROCESSES_ENABLED,
+                "process_count": core.DEFAULT_HISTORY_PROCESS_COUNT,
+            },
+            "password_configured": core.PASSWORD_FILE.exists(),
+            "storage": await asyncio.to_thread(_history_storage),
+        }
     )
 
 
@@ -1049,10 +1025,8 @@ _history_settings_lock: asyncio.Lock = asyncio.Lock()
 async def update_history_settings(request: Request) -> Response:
     """Update history recording settings (requires password)."""
     if not core.PASSWORD_FILE.exists():
-        return Response(
-            content=json.dumps({"error": "No password configured on server"}),
-            status_code=503,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "No password configured on server"}, status_code=503
         )
 
     try:
@@ -1060,20 +1034,16 @@ async def update_history_settings(request: Request) -> Response:
     except Exception:
         body = None
     if not isinstance(body, dict):
-        return Response(
-            content=json.dumps({"error": "Invalid JSON: expected an object"}),
-            status_code=400,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Invalid JSON: expected an object"}, status_code=400
         )
 
     password: Any = body.get("password", "")
     if not isinstance(password, str):
         # Before the throttle: a malformed body is not a guess, and the KDF's
         # .encode() would turn it into a 500 that still counted as a failure.
-        return Response(
-            content=json.dumps({"error": "password must be a string"}),
-            status_code=400,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "password must be a string"}, status_code=400
         )
     denied: Response | None = await core._verify_password_throttled(request, password)
     if denied is not None:
@@ -1134,10 +1104,8 @@ async def update_history_settings(request: Request) -> Response:
             errors.append(f"{flag} must be true or false")
 
     if errors:
-        return Response(
-            content=json.dumps({"error": "Validation failed", "details": errors}),
-            status_code=422,
-            media_type="application/json",
+        return core.json_response(
+            {"error": "Validation failed", "details": errors}, status_code=422
         )
 
     async with _history_settings_lock:
@@ -1207,20 +1175,17 @@ async def update_history_settings(request: Request) -> Response:
                 core.state.history_process_count,
             )
 
-        return Response(
-            content=json.dumps(
-                {
-                    "status": "ok",
-                    "record_interval": core.state.history_record_interval,
-                    "sample_duration": core.state.history_sample_duration,
-                    "sample_count": core.state.history_sample_count,
-                    "min_record_interval": core.state.manual_record_min_interval,
-                    "ping_enabled": core.state.ping_enabled,
-                    "processes_enabled": core.state.history_processes_enabled,
-                    "process_count": core.state.history_process_count,
-                }
-            ),
-            media_type="application/json",
+        return core.json_response(
+            {
+                "status": "ok",
+                "record_interval": core.state.history_record_interval,
+                "sample_duration": core.state.history_sample_duration,
+                "sample_count": core.state.history_sample_count,
+                "min_record_interval": core.state.manual_record_min_interval,
+                "ping_enabled": core.state.ping_enabled,
+                "processes_enabled": core.state.history_processes_enabled,
+                "process_count": core.state.history_process_count,
+            }
         )
 
 

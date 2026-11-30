@@ -114,7 +114,7 @@ async def storage_health() -> Response:
         )
     )
     result["measurements"] = measurements.drives(result["physical_drives"], boot)
-    return Response(content=json.dumps(result), media_type="application/json")
+    return core.json_response(result)
 
 
 @router.get("/api/sensors")
@@ -132,7 +132,7 @@ async def sensors_snapshot() -> Response:
     result["measurements"] = measurements.collector(
         result, core._BOOT_ID or core._MEASUREMENT_SCOPE
     )
-    return Response(content=json.dumps(result), media_type="application/json")
+    return core.json_response(result)
 
 
 # ---------------------------------------------------------------------------
@@ -252,19 +252,16 @@ async def hw_sensors() -> Response:
     be Glances' plugin; the Lua backend serves the same shape). Power rows carry
     ``total``: true only for a reading of the whole machine."""
     data: dict[str, Any] = await asyncio.to_thread(get_hw_sensors)
-    return Response(
-        content=json.dumps(
-            [
-                {
-                    **row,
-                    "measurement": measurements.hwmon(
-                        row, core._BOOT_ID or core._MEASUREMENT_SCOPE
-                    ),
-                }
-                for row in data["rows"]
-            ]
-        ),
-        media_type="application/json",
+    return core.json_response(
+        [
+            {
+                **row,
+                "measurement": measurements.hwmon(
+                    row, core._BOOT_ID or core._MEASUREMENT_SCOPE
+                ),
+            }
+            for row in data["rows"]
+        ]
     )
 
 

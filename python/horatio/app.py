@@ -421,9 +421,8 @@ GLANCES_PROXY_PLUGINS: Final[tuple[str, ...]] = (
 @APP.get("/api/version")
 async def version() -> Response:
     """The running release and, on a git checkout, the commit it was installed from."""
-    return Response(
-        content=json.dumps({"version": core.VERSION, "build": core.BUILD}),
-        media_type="application/json",
+    return core.json_response(
+        {"version": core.VERSION, "build": core.BUILD},
         headers={"Cache-Control": "no-cache"},
     )
 
@@ -463,10 +462,7 @@ async def list_endpoints() -> Response:
         "/version",
         "/list-endpoints",
     ]
-    return Response(
-        content=json.dumps({"endpoints": endpoints, "backend": "python"}),
-        media_type="application/json",
-    )
+    return core.json_response({"endpoints": endpoints, "backend": "python"})
 
 
 # Each feature file registers its own routes on a router. They are included
@@ -550,12 +546,9 @@ async def proxy_api(path: str, request: Request) -> Response:
             )
         except httpx.RequestError as error:
             core.logger.error("Glances API unavailable: %s", error)
-            return Response(
-                content=json.dumps(
-                    {"error": "Glances API unavailable", "detail": str(error)}
-                ),
+            return core.json_response(
+                {"error": "Glances API unavailable", "detail": str(error)},
                 status_code=502,
-                media_type="application/json",
             )
 
 
@@ -588,11 +581,7 @@ def _theme_names() -> list[str]:
 @APP.get("/themes/index.json")
 async def theme_index() -> Response:
     """The theme picker's options. Not cached, so a newly added theme shows up."""
-    return Response(
-        content=json.dumps(_theme_names()),
-        media_type="application/json",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return core.json_response(_theme_names(), headers={"Cache-Control": "no-cache"})
 
 
 @APP.get("/themes/{name}.css")
@@ -614,11 +603,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> Respo
     core.logger.exception(
         "Unhandled exception on %s %s", request.method, request.url.path
     )
-    return Response(
-        content=json.dumps({"error": "Internal server error"}),
-        status_code=500,
-        media_type="application/json",
-    )
+    return core.json_response({"error": "Internal server error"}, status_code=500)
 
 
 def is_port_available(port: int, host: str = "0.0.0.0") -> bool:
