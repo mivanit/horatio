@@ -104,6 +104,39 @@ def test_hardware_identity_and_ambiguous_fallback(tmp_path: Path) -> None:
     )
 
 
+def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
+    """A disk with no WWID and no sysfs serial (a cheap SATA SSD) keeps one ID
+    across boots from udev's model_serial; a serial two disks share does not."""
+    from horatio import storage
+
+    root = tmp_path / "block"
+    udev = tmp_path / "udev"
+    udev.mkdir()
+    for name, number, serial in (
+        ("sda", "8:0", "SSD_HB2024"),
+        ("sdb", "8:16", "Clone_0000"),
+        ("sdc", "8:32", "Clone_0000"),
+        ("sdd", "8:48", ""),
+    ):
+        (block(root, name) / "dev").write_text(number)
+        record = f"S:disk/by-id/ata-{serial}\nE:ID_BUS=ata\n"
+        record += f"E:ID_SERIAL={serial}\n" if serial else ""
+        (udev / f"b{number}").write_text(record)
+    boot = tmp_path / "boot"
+    boot.write_text("boot1")
+    first = storage.read_inventory(root, boot, udev).devices
+    boot.write_text("boot2")
+    second = storage.read_inventory(root, boot, udev).devices
+    assert first["sda"]["id"] == second["sda"]["id"] == "udev:SSD_HB2024"
+    assert first["sda"]["identity_scope"] == "hardware"
+    for name in ("sdb", "sdc", "sdd"):
+        assert first[name]["identity_scope"] == "boot"
+        assert first[name]["id"] != second[name]["id"]
+    # Without udev's records nothing changes: boot-scoped, as before.
+    missing = storage.read_inventory(root, boot, tmp_path / "no-udev").devices
+    assert missing["sda"]["identity_scope"] == "boot"
+
+
 def inventory() -> Any:
     from horatio import storage
 

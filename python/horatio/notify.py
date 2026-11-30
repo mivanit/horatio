@@ -161,14 +161,22 @@ class Repeats:
     @staticmethod
     def identity(event: dict[str, Any]) -> tuple[str, str] | None:
         key = event.get("key")
-        return (str(event.get("source", "")), key) if isinstance(key, str) and key else None
+        return (
+            (str(event.get("source", "")), key)
+            if isinstance(key, str) and key
+            else None
+        )
 
     def quiet(self, event: dict[str, Any], now: float) -> bool:
         """Quiet only after successful publication at this severity or higher."""
         key = self.identity(event)
         last = self.loud.get(key) if key is not None else None
         priority = 3 if event.get("severity") == "warning" else 4
-        return last is not None and 0 <= now - last[0] < self.window and priority <= last[1]
+        return (
+            last is not None
+            and 0 <= now - last[0] < self.window
+            and priority <= last[1]
+        )
 
     def sent(self, events: Sequence[dict[str, Any]], at: float) -> None:
         """Remember normal-priority events only after the sender succeeds.
@@ -518,7 +526,9 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     if old and _http_url(server):
         previous, chosen = httpx.URL(old.url), httpx.URL(server)
         if (previous.scheme, previous.host, previous.port) == (
-            chosen.scheme, chosen.host, chosen.port
+            chosen.scheme,
+            chosen.host,
+            chosen.port,
         ):
             saved_token = old.token or ""
     token: str = ask(

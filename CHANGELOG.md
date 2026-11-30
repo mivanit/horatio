@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Notification repeats respect severity and successful publication; failed or
+  uncertain delivery cannot silence a later alert. Setup retains saved tokens
+  only for the same server origin. Alarm expiry text no longer infers an old
+  event's duration from current settings; critical capacity messages distinguish
+  downgrading to warning from clearing.
 - Failed storage refreshes retain last-known capacity with a warning, without
   resetting observation times. ZFS pool and dataset history also keeps available
   stale capacity with uncertainty markers; missing readings remain gaps.
@@ -47,13 +52,18 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   a review that lapses only because its evidence is unreadable is not sent.
 - A watched dashboard behind a redirect (http to https, a reverse proxy) is no
   longer reported as not responding; sends to ntfy still do not follow redirects.
+- `./install.sh` says plainly when notification setup fails: the install stopped
+  before the service was written or restarted, and how to rerun it.
+- A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by udev's
+  model_serial, so its history no longer starts a new series after each reboot.
+  Such a disk starts one new series after this update.
 - Alarms card rows show their severity colour again (red, orange) instead of grey.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is now
   recorded as a severity change, not a value change, so the alarm history says so.
 - A misspelt `power_components` key (anything but `include` and `exclude`) stops
   the server at startup instead of being ignored.
-- On a box without ZFS, ZFS Pools and Snapshot Freshness history and the
-  Filesystems "Dataset snapshots" field are no longer offered.
+- On a box without ZFS, Show All skips ZFS histories automatically. Manual and
+  saved historical views, including dataset snapshots, remain available.
 
 - Power keeps its bar and legend visible; individual meter details move into Info.
   When no whole-machine meter is available, known components show a `≥` subtotal.

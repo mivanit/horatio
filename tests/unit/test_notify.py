@@ -156,7 +156,10 @@ def test_repeats_are_quiet_within_the_window() -> None:
     hour = 3600.0
 
     def send(event: dict[str, Any], at: float) -> notify.Message | None:
-        return notify.alarm_message("box1", [event], repeats, at)
+        message = notify.alarm_message("box1", [event], repeats, at)
+        if message is not None:
+            repeats.sent([event], at)  # simulate successful publication
+        return message
 
     assert send(unit, 0) == notify.Message("box1", "Alarm: x failed", 4)
     assert send({**unit, "event": "cleared"}, hour) == notify.Message(
@@ -174,6 +177,10 @@ def test_repeats_are_quiet_within_the_window() -> None:
     warning = {**unit, "key": "card/nas.jobs", "severity": "warning", "text": "jobs"}
     assert send(warning, 0) == notify.Message("box1", "Warning: jobs", 3)
     assert send(warning, hour) == notify.Message("box1", "Warning again: jobs", 2)
+    critical = {**warning, "severity": "critical"}
+    assert send({**warning, "event": "cleared"}, hour) is not None
+    assert send(critical, 2 * hour) == notify.Message("box1", "Alarm: jobs", 4)
+    assert send(critical, 3 * hour) == notify.Message("box1", "Alarm again: jobs", 2)
     latched = {**unit, "event": "reopened", "reason": "fault_returned"}
     assert send(latched, 25.5 * hour) == notify.Message("box1", "Alarm: x failed", 4), (
         "a returning latched fault"
@@ -301,15 +308,16 @@ def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = notify.Settings(
         "https://ntfy.sh/topic", None, (notify.Watch("nas", "http://nas:8080"),)
     )
-    raised = [{"event": "raised", "text": "FAN1: 0 RPM"}]
+    raised = [
+        {"event": "raised", "source": "sensors", "key": "fan/1", "text": "FAN1: 0 RPM"}
+    ]
 
     async def run() -> None:
         task = asyncio.create_task(notify.notifier(settings))
         while notify._queue is None:
             await asyncio.sleep(0)
         notify.alarm_events(raised)  # its post fails: logged, not retried
-        # Another alarm: the same one again would be a quiet repeat.
-        notify.alarm_events([{**raised[0], "key": "fan/2"}])
+        notify.alarm_events(raised)  # failed publication cannot quiet this recurrence
         for _ in range(200):
             if len(posted) == 2:
                 break
@@ -331,6 +339,132 @@ def test_without_notify_json_nothing_is_queued() -> None:
 
     assert notify._queue is None
     notify.alarm_events([{"event": "raised", "text": "x"}])
+
+
+def test_queued_repeats_follow_delivery_and_severity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import notify
+
+    requests: list[dict[str, Any]] = []
+    done = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) == 6:
+            done.set()
+        return httpx.Response(500 if len(requests) == 1 else 200)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        notify.httpx,
+        "AsyncClient",
+        lambda: real_client(transport=httpx.MockTransport(handler)),
+    )
+    warning = {
+        "source": "dashboard",
+        "key": "filesystem/root/capacity",
+        "event": "raised",
+        "severity": "warning",
+        "text": "root full",
+    }
+    critical = {**warning, "severity": "critical"}
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            notify.notifier(notify.Settings("https://ntfy.sh/t", None, ()))
+        )
+        try:
+            while notify._queue is None:
+                await asyncio.sleep(0)
+            for event in [
+                warning,
+                warning,
+                warning,
+                {**warning, "event": "cleared"},
+                critical,
+                critical,
+            ]:
+                notify.alarm_events([event])
+            await asyncio.wait_for(done.wait(), 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+    assert [r["priority"] for r in requests] == [3, 3, 2, 2, 4, 2]
+    assert requests[1]["message"] == "Warning: root full"
+    assert requests[4]["message"] == "Alarm: root full"
+
+
+def test_uncertain_delivery_never_quiets_an_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import notify
+
+    repeats = notify.Repeats(24)
+    event = {"source": "state", "key": "unit/x", "event": "raised", "text": "failed"}
+    queue: asyncio.Queue[Any] = asyncio.Queue(1)
+    queue.put_nowait(notify.Message("box", "already queued", 4))
+    monkeypatch.setattr(notify, "_queue", queue)
+    monkeypatch.setattr(notify, "_repeats", repeats)
+    notify.alarm_events([event])
+    assert not repeats.quiet(event, time.time()), "a full queue is not a publication"
+    assert queue.qsize() == 1
+
+    oversized = [
+        {**event, "text": "x" * (notify.BODY_LIMIT + 1)},
+        {**event, "key": "unit/omitted"},
+    ]
+    repeats.sent(oversized, 100)
+    assert all(not repeats.quiet(e, 101) for e in oversized), (
+        "truncated batches do not silence unseen details"
+    )
+    unidentified = {"event": "raised", "text": "unknown identity"}
+    repeats.sent([unidentified], 100)
+    message = notify.alarm_message("box", [unidentified], repeats, 101)
+    assert message is not None and message.priority == 4
+
+
+@pytest.mark.parametrize(
+    "server,keep",
+    [
+        ("https://PRIVATE.example:443", True),
+        ("http://private.example", False),
+        ("https://private.example:444", False),
+        ("https://other.example", False),
+        ("https://ntfy.sh", False),
+    ],
+)
+def test_setup_tokens_stay_with_their_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: str, keep: bool
+) -> None:
+    from horatio import notify
+
+    path = tmp_path / "notify.json"
+    path.write_text(
+        json.dumps({"url": "https://private.example/old", "token": "tk_private"})
+    )
+    monkeypatch.setattr(notify.os, "geteuid", lambda: 1000)
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        notify.httpx,
+        "post",
+        lambda **kwargs: (
+            requests.append(kwargs)
+            or httpx.Response(200, request=httpx.Request("POST", kwargs["url"]))
+        ),
+    )
+    replies = deque(
+        ["1", "new", "", ""]
+        if server == "https://ntfy.sh"
+        else ["2", server, "new", "", ""]
+    )
+    notify.setup(path, lambda prompt: replies.popleft())
+    assert requests[0]["headers"] == (
+        {"Authorization": "Bearer tk_private"} if keep else {}
+    )
+    assert json.loads(path.read_text())["token"] == ("tk_private" if keep else None)
 
 
 def test_setup_writes_private_file(
@@ -405,8 +539,13 @@ def test_setup_writes_private_file(
     # the box's address instead.
     notify.setup(path, answers("2", "http://localhost:2586", "", "", "none"))
     assert "enter http://<this box's address>:2586" in capsys.readouterr().out
-    assert json.loads(path.read_text())["token"] == "tk_abc", (
-        "an empty answer keeps the saved token"
+    assert json.loads(path.read_text())["token"] is None, (
+        "a different server cannot inherit the saved token"
+    )
+    notify.setup(path, answers("2", "", "", "tk_local", "none"))
+    notify.setup(path, answers("2", "", "", "", "none"))
+    assert json.loads(path.read_text())["token"] == "tk_local", (
+        "the same server keeps its token"
     )
     notify.setup(path, answers("2", "", "", "none", "none"))
     assert json.loads(path.read_text())["token"] is None, "none clears it"

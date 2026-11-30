@@ -22,6 +22,8 @@ _PROCESS_SCOPE = secrets.token_hex(8)
 UUID_ROOT = Path("/dev/disk/by-uuid")
 BOOT_PATH = Path("/proc/sys/kernel/random/boot_id")
 MOUNTINFO_PATH = Path("/proc/self/mountinfo")
+# udev's per-device records (world-readable), b<major>:<minor> each.
+UDEV_DATA = Path("/run/udev/data")
 
 
 @dataclass
@@ -63,16 +65,28 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _udev_serial(record: Path) -> str:
+    """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
+    or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks."""
+    for line in _read(record).splitlines():
+        if line.startswith("E:ID_SERIAL="):
+            return line.removeprefix("E:ID_SERIAL=").strip()
+    return ""
+
+
 def read_inventory(
     root: Path = Path("/sys/class/block"),
     boot_path: Path = Path("/proc/sys/kernel/random/boot_id"),
+    udev_data: Path | None = None,
 ) -> Inventory:
     """Whole, non-stacked devices visible to this host, including unmounted ones.
 
     Partitions, software stacks, RAM/loop and optical devices are excluded.
     A guest's virtual hardware disk is still a host-visible device. Persistent
-    IDs are used only when unique; otherwise identity is explicitly boot-scoped.
+    IDs (WWID, then sysfs model/serial, then udev's model_serial) are used only
+    when unique; otherwise identity is explicitly boot-scoped.
     """
+    udev_data = UDEV_DATA if udev_data is None else udev_data
     devices: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
     try:
@@ -107,6 +121,10 @@ def read_inventory(
         persistent = (
             f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")
         )
+        if not persistent:
+            number = _read(path / "dev")
+            udev_serial = _udev_serial(udev_data / f"b{number}") if number else ""
+            persistent = f"udev:{udev_serial}" if udev_serial else ""
         size = _read(path / "size")
         devices[name] = {
             "device": name,

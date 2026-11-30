@@ -390,7 +390,9 @@ or logical RAID layer cannot add it to this accounting layer. An unmatched inclu
 pattern is reported as an issue. Labels affect presentation, not series identity.
 Prefer an ID for overrides that should survive kernel device renumbering.
 
-IDs use a unique WWID or model/serial where available. If those are missing or
+IDs use a unique WWID or model/serial where available, then udev's model_serial
+for the device (`/run/udev/data`; many SATA SSDs have no WWID, and sysfs shows no
+serial for SATA disks). If those are missing or
 ambiguous, an explicitly boot-scoped ID prevents joining unrelated disks across
 boots; such devices start a new history series after reboot. Unusual multipath
 and hardware RAID topologies still need validation; devices behind a hardware RAID
@@ -439,6 +441,9 @@ lines, triangle points and hover notes as Physical Drives. A fresh filesystem
 reading is not marked stale just because its separate dataset observation is old.
 No values are filled into missing records, and snapshot-age history keeps its
 existing freshness rules.
+Removing ZFS does not disable access to its recorded history or the dataset
+snapshot field. Show All skips ZFS views when no ZFS is currently present; they
+can still be opened manually or restored from saved views.
 
 Existing reported/reference fields and IDs retain their meaning; legacy records
 keep their labelled reported-usage curves. Unknown newer quantities remain gaps.

@@ -94,6 +94,7 @@ def isolated_app(
     monkeypatch.setattr(storage, "UUID_ROOT", app_dir / "uuid")
     monkeypatch.setattr(storage, "BOOT_PATH", app_dir / "boot-id")
     monkeypatch.setattr(storage, "MOUNTINFO_PATH", app_dir / "mountinfo")
+    monkeypatch.setattr(storage, "UDEV_DATA", app_dir / "udev")
     monkeypatch.setattr(system, "ZFS_KSTAT_ROOT", app_dir / "kstats")
 
     (app_dir / "mountinfo").write_text("")

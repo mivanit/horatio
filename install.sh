@@ -226,7 +226,16 @@ if [ "$OPTIONAL" = 1 ] && [ ! -e "$SCRIPT_DIR/notify.json" ]; then
     read -p "Set them up now? [y/N] " -n 1 -r
     echo ""
     if [[ $REPLY =~ ^[Yy]$ ]]; then
-        "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/python/server.py" --setup-notify
+        # A refused answer or a crash stops the install here, before the unit is
+        # written and the service restarted: say so, rather than end on setup's
+        # own message as if only notifications were affected.
+        if ! "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/python/server.py" --setup-notify; then
+            echo "" >&2
+            echo "Error: notification setup failed (see above). The install STOPPED here:" >&2
+            echo "  the service was not written or restarted, so any running dashboard is" >&2
+            echo "  still the old version. Rerun ./install.sh (answer N to skip notifications)." >&2
+            exit 1
+        fi
     else
         echo "Skipped: no notifications (offered again next run; --no-optional silences it;"
         echo "  python/server.py --setup-notify sets them up any time)."

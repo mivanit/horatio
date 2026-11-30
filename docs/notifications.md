@@ -24,7 +24,9 @@ offer). The command asks:
    - **Nowhere**: deletes `notify.json` and turns notifications off.
 2. **The topic.** To get every box's notifications in one place, give each box the
    same topic: paste the topic the first box was given.
-3. **An access token**, if your server requires one.
+3. **An access token**, if your server requires one. A blank answer keeps the saved
+   token only when the server origin (scheme, host and port) is unchanged; `none`
+   clears it. Changing servers requires entering a token for the new server.
 4. **Other dashboards to watch**, such as `http://nas:8080`.
 
 It then saves `notify.json` beside `config.json` and sends a test notification.
@@ -43,7 +45,7 @@ window. Watched-dashboard outages and recoveries send separate notifications.
 |---|---|---|
 | `Alarm: <text>` | An alarm is raised or comes back. Down [service checks](configuration.md#service-checks) are alarms too. | high |
 | `Warning: <text>` | A warning-level alarm is raised, such as ZFS capacity or a plugin card at warning. | default |
-| `Alarm again: <text>` / `Warning again: <text>` | The same alarm comes back within `repeat_quiet_hours` (default 24) of the last time it was sent at its normal priority. | low |
+| `Alarm again: <text>` / `Warning again: <text>` | The same alarm returns at the same or lower severity within `repeat_quiet_hours` (default 24) of successful publication at normal priority. | low |
 | `Now an alarm: <text>` / `Now a warning: <text>` | An alarm's severity changes. | high / low |
 | `Cleared (after 2 h 5 min): <text>` | The source stops reporting the alarm. | low |
 | `nas not responding since 14:02 (http://nas:8080)` | A watched dashboard missed 3 checks in a row, one a minute. | high |
@@ -60,10 +62,13 @@ Some changes are never sent:
 - A reviewed alarm whose review lapses only because its evidence cannot be read
   right now. New log entries on a reviewed alarm are sent, as a repeat of it.
 
-**Repeats.** An alarm that keeps coming back, such as a service that fails every
-few hours or a plugin card flipping between ok and warning, makes a sound once per
-`repeat_quiet_hours`. Its returns in between arrive silently as "again" lines, and
-"Cleared" lines are always silent. A latched alarm whose fault returns is always
+**Repeats.** After an alarm is successfully published at its normal priority,
+returns at the same or lower severity within `repeat_quiet_hours` arrive at low
+priority as "again" lines. A higher severity always gets its normal priority,
+including a critical fault returning after a warning cleared. Priority is decided
+when sending: failed requests and full queues never start the quiet period.
+Missing alarm identities and truncated batches do not suppress later alerts.
+"Cleared" lines remain low priority. A latched alarm whose fault returns is always
 sent at its normal priority. The dashboard and the alarm history still record
 every return. Which alarms were sent recently is kept in memory, so after a
 restart the first return of each one is sent at its normal priority again.
