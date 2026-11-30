@@ -1311,6 +1311,12 @@ function testPowerFromHwmonAndTotals() {
   snapshot.power = [{ label: 'PS1 Input Power', value: 100, reading: '100 Watts' }];
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable', 'older collectors without role flags are conservative too');
+  // Only PSU input left: nothing can be drawn, and the card says so instead of
+  // an empty bar under a "measured components" caption.
+  context.sensors.data = context.sensors.data.filter(s => s.type !== 'power');
+  context.tickTemps();
+  assert(bar().includes('No per-part breakdown') && !bar().includes('class="power-bar"'), bar());
+  assert(meters().includes('PS1 Input Power'), 'the reading is still in the info panel');
   context.sensors.data.find(s => s.type === 'fan_speed').id = '@platform/controller0/acme/fan1';
   context.tickTemps();
   assert.deepEqual(plain(context.charts.fans.data.labels), ['f71889ed fan1']);

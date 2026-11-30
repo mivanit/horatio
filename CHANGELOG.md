@@ -6,7 +6,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 ## [Unreleased]
 
 - Power bar: a PSU rating equal to `power_max_watts` now shows its dashed line
-  at the right edge instead of hiding it. A live card's ↻ waits for the poll
+  at the right edge instead of hiding it. When no reading can be drawn as a part
+  (for example only PSU input readings), the card says there is no per-part
+  breakdown instead of showing an empty bar. A live card's ↻ waits for the poll
   already running rather than doing nothing, and does nothing while the page is
   paused. Live cards show no refresh age before their first successful fetch.
   The CPU core sort button no longer also reports a pressed state; its label

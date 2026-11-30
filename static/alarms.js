@@ -907,7 +907,12 @@ function renderPowerReadings(rows) {
   const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
   const label = row => row.id ? measurementDisplayLabel(row) : row.label;
   const visible = parts.filter(row => row.value > 0);
-  setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
+  // Nothing to draw (say, only PSU input readings, which overlap the parts):
+  // say so rather than show an empty bar under a "measured components" caption.
+  if (!visible.length) {
+    setHtml(document.getElementById('power-bar'),
+      '<div class="power-meta">No per-part breakdown for these readings; they are listed in this card\'s info panel.</div>');
+  } else setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
     `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
   ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '')
     + '</div><div class="power-legend">' + visible.map((row, i) =>
