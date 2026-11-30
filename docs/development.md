@@ -201,7 +201,7 @@ horatio/
 ├── python/                      # server.py (launcher), horatio/ (the server), tui.py (terminal client)
 ├── tests/                       # pytest suites, browser fixtures, and native Lua checks
 ├── scripts/                     # development helpers (native Lua/Nixio build, OpenWrt container test)
-├── index.html, static/          # Frontend: app.js (polling, cards, history), config.js, charts.js, util.js, style.css
+├── index.html, static/          # Frontend: see "Where frontend code goes"
 ├── docs/                        # reference guides and demo sources
 ├── themes/                      # optional stylesheets for the Theme picker (README.md: how to write one)
 ├── config.example.json          # -> config.json (per machine, gitignored)
@@ -257,3 +257,33 @@ Rules that keep this working:
   assigns a new value, and readers on other threads keep a consistent copy.
 - A new file needs a row here, a place in `IMPORT_ORDER` in
   `tests/unit/test_layout.py`, and an entry under `banned-from` in `pyproject.toml`.
+
+### Where frontend code goes
+
+The page is plain scripts with no build step. `index.html` loads them in this
+order, and they share one global scope.
+
+| File | What belongs there |
+|---|---|
+| `util.js`, `config.js`, `charts.js` | Shared helpers, settings and metric definitions, chart drawing |
+| `plugincards.js` | Plugin cards |
+| `cards.js` | Shared dashboard constants and the cards that show one snapshot: load, CPU, GPU, system, IP, mail, Drive Health, ZFS, Drives, hardware hints |
+| `processes.js` | The process table and the per-process captures (nethogs, pidstat) |
+| `alarms.js` | The Alarms card, retire and review, the Services card and its outage grid, alarm history, the fan, sensor and power rows |
+| `poll.js` | The slow and live polls and the disk and network helpers they share |
+| `history.js` | History: fetching and caching, charts, history cards and controls, the History Settings popup |
+| `app.js` | Page wiring, loaded last: startup, toolbar selectors, card drag and visibility, manual refresh, the version footer |
+
+Rules that keep this working:
+
+- Code that runs while a file loads (top-level statements, listeners attached at
+  load, constants built from function calls) may use only names from that file or
+  an earlier one. A function body may call into any file, because it runs after
+  all of them have loaded. `tests/frontend/load_order.js` loads the scripts in
+  order and fails on a name used before its file has loaded.
+- Startup stays in `app.js`, the last file, so nothing runs before every file is in.
+- Top-level names are shared by every file, so two files must not define the same one.
+- A new file needs a `<script>` tag in `index.html` and a row here; the load-order
+  test fails if a file in `static/` is not loaded. The frontend tests that slice the
+  sources by marker text (`tests/frontend/dashboard.js`, `plugincards.js`,
+  `test_history.py`) list these files in load order too.

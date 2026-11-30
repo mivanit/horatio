@@ -6,15 +6,18 @@ import tempfile
 
 from tests.support import ROOT
 
+# app.js and the files split from it, in the page's load order (index.html).
+APP_FILES = ("cards.js", "processes.js", "alarms.js", "poll.js", "history.js", "app.js")
+
 
 def test_history_fetch_js(node: str) -> None:
-    """The browser's history cache (static/app.js fetchHistoryData and helpers),
+    """The browser's history cache (static/history.js fetchHistoryData and helpers),
     run in node against a scripted safeFetch."""
-    src: str = (ROOT / "static" / "app.js").read_text()
+    src: str = "\n".join((ROOT / "static" / name).read_text() for name in APP_FILES)
     cfg_src: str = (ROOT / "static" / "config.js").read_text()
 
     def between(text: str, start: str, end: str) -> str:
-        # The test slices app.js / config.js by these markers; a renamed one is
+        # The test slices the page's scripts by these markers; a renamed one is
         # a test failure that names it, not a crash of the whole suite.
         a: int = text.find(start)
         b: int = text.find(end, a + 1)

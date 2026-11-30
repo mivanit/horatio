@@ -1,0 +1,1541 @@
+// History: fetching and caching records, charts, history cards and their
+// controls, and the History Settings popup.
+
+// ============================================================================
+// History Feature
+// ============================================================================
+
+// Fetch history data from the server.
+// Concurrent calls for the same time range share one request (e.g. "show all
+// history" creates many cards at once — only one fetch should hit the server).
+const historyFetchInflight = new Map();  // key -> Promise<data>  (concurrent-dedup)
+// Per-range cache so multiple cards at the same range fetch once and share the
+// result (every record carries all metrics). Shared object — READ ONLY across
+// cards; never mutate data.records. Every fetch tops a cached window up
+// (`since=`, only what is newer), so nothing drawn from the cache is stale.
+const historyCache = new Map();          // key -> data
+const HISTORY_CACHE_MAX = 16;            // bound growth from the free-form range input
+// History reads can be larger/slower than a live poll (a long range over a big
+// file), so allow more time than safeFetch's 5s default before giving up.
+const HISTORY_FETCH_TIMEOUT_MS = 15000;
+// A top-up asks from the server's clock at the last fetch minus this. A record's
+// timestamp is taken before the GPU/sensor/process collection, so the manual and
+// periodic recorders can append out of timestamp order by that collection time
+// (seconds); the overlap re-asks for that stretch and the merge drops duplicates.
+const HISTORY_SINCE_OVERLAP_SEC = 300;
+let historyStaleWarned = false;      // stalled recorder: toast once, re-arm on recovery
+let historyTruncatedWarned = false;  // truncated/skipped: toast once, re-armed by a forced refresh
+let historySkippedWarned = false;
+
+function _historyCacheSet(key, data) {
+  historyCache.delete(key); historyCache.set(key, data);    // LRU: most recent last
+  while (historyCache.size > HISTORY_CACHE_MAX) {
+    historyCache.delete(historyCache.keys().next().value);  // evict oldest
+  }
+}
+
+// Splice an incremental (`since=`) response onto the cached window: drop held
+// records that aged out of the server's window (its cutoff, so clock skew is
+// moot), add the new ones (skipping any already held), and sort by time. A new
+// object: cards share the cached one. A truncated prefix stays relevant until
+// it ages out of the requested window. A response without a cutoff
+// did not honour since= (an older server process): it is the full window.
+function mergeHistoryDelta(base, delta) {
+  if (typeof delta.cutoff !== 'number') return delta;
+  const cutoffMs = delta.cutoff * 1000;
+  const held = new Set(base.records.map(r => r.timestamp));
+  const records = base.records
+    .filter(r => Date.parse(r.timestamp) >= cutoffMs)
+    .concat((delta.records || []).filter(r => !held.has(r.timestamp)))
+    .map(r => [Date.parse(r.timestamp), r])
+    .sort((a, b) => a[0] - b[0])
+    .map(([, r]) => r);
+  // Once a held record predates the new cutoff, the omitted prefix is outside
+  // the window. An empty cache cannot establish that boundary.
+  const truncated = !!base.truncated && !base.records.some(r => Date.parse(r.timestamp) <= cutoffMs);
+  return { ...delta, records, count: records.length, truncated };
+}
+
+// One history request, with success/failure preserved so callers can tell a
+// real fetch failure apart from genuinely-empty history (both would otherwise
+// look like records: []).
+function requestHistory(hours, field, since) {
+  let url = field ? `/api/history/field/${encodeURIComponent(field)}?hours=${hours}` : `/api/history?hours=${hours}`;
+  if (since) url += `&since=${encodeURIComponent(since)}`;
+  return safeFetch(url, { records: [], count: 0 }, HISTORY_FETCH_TIMEOUT_MS).then(response => {
+    const data = response.data || { records: [], count: 0 };
+    data.ok = response.ok;
+    data.errorType = response.errorType;
+    return data;
+  });
+}
+
+// field: a heavy record field /api/history leaves out (HISTORY_METRICS[..].sideField);
+// fetched alone from /api/history/field/<name>, cached under its own key.
+// force (Refresh): don't join a fetch already in flight, and re-show the
+// truncated / corrupt-lines toasts.
+function fetchHistoryData(hours = defaultHistoryHours, { force = false, field = null } = {}) {
+  const key = field ? `${field}:${hours}` : hours;
+  // Share the request, not its failure policy: a toggle joining Refresh still
+  // draws cached data on failure, while the Refresh caller sees the error.
+  const forCaller = promise => force ? promise : promise.then(data =>
+    data.ok ? data : (historyCache.get(key) || data));
+  if (force) {
+    historyTruncatedWarned = false;  // an explicit refresh re-surfaces a persistent truncation/skip
+    historySkippedWarned = false;
+  } else if (historyFetchInflight.has(key)) {
+    // A card opened during a Refresh waits for the fresh data.
+    return forCaller(historyFetchInflight.get(key));
+  }
+  const base = historyCache.get(key);
+  // An older backend that reports no clock can't be topped up: serve the
+  // cached window; Refresh still refetches it in full.
+  if (!force && base && typeof base.now !== 'number') return Promise.resolve(base);
+  // Top up a cached window. Fetch in full when there is none, when the backend
+  // doesn't report its clock (`now`), or when the window has
+  // corrupt lines (their count is only right for a whole-window read).
+  const since = base && typeof base.now === 'number' && !(base.skipped_lines > 0)
+    ? new Date((base.now - HISTORY_SINCE_OVERLAP_SEC) * 1000).toISOString() : null;
+  const promise = requestHistory(hours, field, since)
+    .then(data => {
+      if (!data.ok || !since) return data;
+      // A truncated delta leaves a gap; a clock rewind can also add an older
+      // edge to the window that `since` excludes. Both need a full read.
+      const rewound = (typeof data.now === 'number' && data.now < base.now) ||
+        (typeof data.cutoff === 'number' && data.cutoff < base.cutoff);
+      if (data.truncated || rewound) return requestHistory(hours, field, null);
+      return mergeHistoryDelta(base, data);
+    })
+    .then(data => {
+      // The toasts below are about the file as a whole; the main fetch raises them.
+      if (data.ok && !field) {
+        // Latch the corrupt-lines / truncated toasts so cache-miss refreshes
+        // don't re-spam; reset when the condition clears (and on a forced refresh).
+        if (data.skipped_lines > 0) {
+          if (!historySkippedWarned) {
+            console.warn(`History file has ${data.skipped_lines} corrupt lines (skipped)`);
+            showError(`History: ${data.skipped_lines} unreadable lines in scanned history`);
+            historySkippedWarned = true;
+          }
+        } else historySkippedWarned = false;
+        if (data.truncated) {
+          if (!historyTruncatedWarned) {
+            showError(`History range too large — showing the most recent ${data.count} points`);
+            historyTruncatedWarned = true;
+          }
+        } else historyTruncatedWarned = false;
+        // Recorder-health: warn once if recording has stalled (so a dead recorder
+        // is visible), and re-arm the warning once it recovers.
+        if (data.recording) {
+          if (data.recording.stale && !historyStaleWarned) {
+            historyStaleWarned = true;
+            const since = data.recording.last_success
+              ? new Date(data.recording.last_success).toLocaleString()
+              : 'never';
+            const detail = data.recording.last_error ? `: ${data.recording.last_error}` : '';
+            showError(`History recording stalled (last success ${since})${detail}`);
+          } else if (!data.recording.stale) {
+            historyStaleWarned = false;
+          }
+        }
+      }
+      // Cache successful reads only, and only while this is still the current
+      // fetch for its key: one superseded by a Refresh, or dropped when the last
+      // card closed (removeHistoryCard clears the in-flight map), must not
+      // overwrite newer data or refill a cleared cache.
+      if (data.ok && historyFetchInflight.get(key) === promise) _historyCacheSet(key, data);
+      return data;
+    })
+    // Identity check: a forced refresh replaces the map entry with a newer
+    // promise, and an older one settling later must not delete it.
+    .finally(() => { if (historyFetchInflight.get(key) === promise) historyFetchInflight.delete(key); });
+  historyFetchInflight.set(key, promise);
+  return forCaller(promise);
+}
+
+// Markup for a failed history fetch — visibly distinct from the "No history
+// data" empty state so a fetch failure never masquerades as "no data".
+function historyErrorHTML(errorType) {
+  const reason = errorType === 'unavailable'
+    ? 'This backend does not provide this history metric.'
+    : errorType === 'timeout' ? 'The request timed out (the range may be very large).'
+    : 'Could not reach the server.';
+  return `
+    <div class="no-history-data history-error">
+      <p>History unavailable</p>
+      <p class="hint">${reason}${errorType === 'unavailable' ? '' : ' It will retry on the next refresh.'}</p>
+    </div>
+  `;
+}
+
+// Extract metric value from a history record
+// rangeType: 'avg' | 'min' | 'max' - for metrics with hasMinMax
+function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = null) {
+  switch (metric) {
+    case 'cpu':
+      return record.cpu?.[rangeType] ?? null;
+    case 'cpu_cores': {
+      // Cross-core spread reuses the min/max-band renderer; the solid line
+      // (rangeType 'avg') maps to the median.
+      const c = record.cpu_cores;
+      if (!c) return null;
+      return rangeType === 'avg' ? (c.median ?? null) : (c[rangeType] ?? null);
+    }
+    case 'cpu_freq': {
+      // Per-core clocks pooled over the burst: median line, min/max band (MHz).
+      const f = record.cpu_freq;
+      if (!f) return null;
+      return rangeType === 'avg' ? (f.median ?? null) : (f[rangeType] ?? null);
+    }
+    case 'memory':
+      return record.memory ? {
+        percent: record.memory.percent,
+        gb: record.memory.used_gb
+      } : null;
+    case 'network':
+      // Return both in and out for dual charts
+      return {
+        in: record.network?.in_mbps?.[rangeType] ?? null,
+        out: record.network?.out_mbps?.[rangeType] ?? null
+      };
+    case 'disk':
+      return {
+        read: record.disk_io?.read_mbps?.[rangeType] ?? null,
+        write: record.disk_io?.write_mbps?.[rangeType] ?? null
+      };
+    case 'gpu':
+      // Per-GPU utilization (dict like temps: { "GPU 0": value, ... })
+      if (record.gpus && record.gpus.length > 0) {
+        const result = {};
+        record.gpus.forEach(g => {
+          // ?? not || so an unavailable metric is a null gap, not a fake 0
+          result[g.id || 'GPU ' + (g.index ?? 0)] = g.util_percent ?? null;
+        });
+        return result;
+      }
+      return null;
+    case 'gpu-mem':
+      // Per-GPU memory (array like drive-usage: [{ name, percent, gb }])
+      if (record.gpus && record.gpus.length > 0) {
+        return record.gpus.map(g => ({
+          id: g.id || 'GPU ' + (g.index ?? 0),
+          name: 'GPU ' + (g.index ?? 0),
+          percent: g.mem_percent ?? null,
+          gb: g.mem_used_gb ?? null
+        }));
+      }
+      return null;
+    case 'temps': {
+      if (!record.temps) return null;
+      const entries = sensorEntries || sensorRecordEntries(record, metric);
+      const { cores, rest } = aggregateCoreTemps(entries);
+      const out = cores ? { 'Cores min': cores.min, 'Cores max': cores.max, 'Cores median': cores.median, 'Cores mean': cores.mean } : {};
+      rest.forEach(row => { out[row.key] = row.value; });
+      const all = entries.map(row => row.value).filter(Number.isFinite);
+      out.Max = all.length ? Math.max(...all) : null;
+      return out;
+    }
+    case 'fans':
+    case 'power':
+      return record[metric] || (metric === 'fans' && record.gpu_fans)
+        ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).map(row => [row.key, row.value])) : null;
+    case 'load':
+      return record.load ? {
+        min1: record.load.min1,
+        min5: record.load.min5,
+        min15: record.load.min15
+      } : null;
+    case 'swap':
+      return record.swap ? {
+        percent: record.swap.percent,
+        gb: record.swap.used_gb
+      } : null;
+    case 'disk-drives':
+      return record.disk_io?.drives ?? null;  // array of {name, read_mbps, write_mbps}
+    case 'network-interfaces':
+      return record.network?.interfaces ?? null;  // array of {interface, name, counted, in_mbps, out_mbps}
+    case 'processes':
+      return record.processes ?? null;  // array of {pid, name, cpu_percent, rss_mb, ...}, only when logging is on
+    case 'drive-usage':
+      return Array.isArray(record.filesystems) ? record.filesystems.map(d => ({
+        id: d.id, name: d.name || d.mnt_point, mount: d.mnt_point, percent: d.percent,
+        gb: Number.isFinite(d.used) ? d.used / 1024**3 : null,
+        free_gb: Number.isFinite(d.free) ? d.free / 1024**3 : null,
+        total_gb: Number.isFinite(d.size) ? d.size / 1024**3 : null,
+        inodes_percent: d.inodes_percent, inodes_used: d.inodes_used,
+        read_mbps: d.read_mbps ?? null, write_mbps: d.write_mbps ?? null,
+      })) : record.drives?.map(d => ({ ...d, id: 'legacy:' + d.mount, name: d.mount + ' (legacy)', gb: d.used_gb })) ?? null;
+    case 'physical-drives':
+      return record.physical_drives?.map(d => ({ ...d,
+        size_gb: Number.isFinite(d.size_bytes) ? d.size_bytes / 1024**3 : null,
+        read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
+        test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
+      })) ?? null;
+    case 'zfs':
+      return record.zfs?.status === 'stale' ? [] : record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
+        percent: Number.isFinite(p.percent) ? p.percent : null,
+        used_gb: Number.isFinite(p.used_bytes) ? p.used_bytes / 1024**3 : null,
+        free_gb: Number.isFinite(p.free_bytes) ? p.free_bytes / 1024**3 : null,
+        size_gb: Number.isFinite(p.size_bytes) ? p.size_bytes / 1024**3 : null,
+      })) ?? null;
+    case 'zfs-snapshots':
+      return record.zfs?.status === 'stale' ? [] : record.zfs?.snapshots?.map(s => ({
+        id: JSON.stringify([s.dataset, s.pattern]), name: s.dataset,
+        age_hours: ['ok', 'overdue'].includes(s.status) && Number.isFinite(s.age_seconds) ? s.age_seconds / 3600 : null,
+      })) ?? null;
+    case 'ping': {
+      if (!record.ping) return null;
+      const result = {};
+      for (const [addr, data] of Object.entries(record.ping)) {
+        result[addr] = data?.[rangeType] ?? null;
+      }
+      return result;
+    }
+    default:
+      // A plugin card (static/plugincards.js): its entry in the record's
+      // plugin_cards block, a reading or a failure; absent is no new reading.
+      if (typeof metric === 'string' && metric.startsWith('plugin-')) {
+        return record.plugin_cards?.cards?.[metric.slice('plugin-'.length)] ?? null;
+      }
+      return null;
+  }
+}
+
+// Create a history chart
+// unitType: 'percent' | 'gb' for hasUnitToggle metrics, the selected field's key for fieldSelect ones
+// Prefer explicit metadata. Old records remain readable without a migration:
+// recognize only known whole-machine labels, leaving unfamiliar readings as parts.
+const LEGACY_POWER_TOTAL_KEYS = /^(?:(?:Pwr|Power)[ _]?Consumption|Sys(?:tem)?[ _]?Power|Total[ _]?Power|Power[ _]?Meter|System \(ACPI\))(?: \([\d.]+\))?$/i;
+function powerTotalKeys(record) {
+  const keys = Array.isArray(record?.power_totals) ? record.power_totals :
+    Object.keys(record?.power ?? {}).filter(k => LEGACY_POWER_TOTAL_KEYS.test(k))
+      .sort((a, b) => Number(a === 'System (ACPI)') - Number(b === 'System (ACPI)'));
+  return [...new Set([record?.power_total, ...keys].filter(k => typeof k === 'string'))];
+}
+function powerTotalKey(record) {
+  return powerTotalKeys(record).find(k => Number.isFinite(record?.power?.[k])) ?? null;
+}
+function historyRangeDatasets(label, color, min, max, avg, showBand = false, centerLabel = label) {
+  const edge = { borderColor: color, pointRadius: 0, pointHoverRadius: 4, borderWidth: 1, hidden: !showBand };
+  return [
+    { ...edge, label: label + ' Min', data: min, backgroundColor: 'transparent', borderDash: [4, 4], rangeType: 'min' },
+    { ...edge, label: label + ' Max', data: max, backgroundColor: withAlpha(color, '15'), borderDash: [4, 4], fill: showBand ? '-1' : false, rangeType: 'max' },
+    { label: centerLabel, data: avg, borderColor: color, backgroundColor: 'transparent', rangeType: 'avg' }
+  ];
+}
+
+// History charts with more records than this draw no per-point markers (see createHistoryChart).
+const HISTORY_MARKER_MAX = 500;   // about 3.5 days of 10-minute records
+
+// mode: the card's modeToggle (config.js HISTORY_METRICS) when it is on, else ''.
+// 'range' draws fans as one min/max band; power meters always remain independent.
+function createHistoryChart(canvasId, metric, records, unitType = 'percent', hours = 24, mode = '', range = null) {
+  const ctx = document.getElementById(canvasId);
+  const metricInfo = HISTORY_METRICS[metric];
+  const isDual = metricInfo.dual;
+  const isTriple = metricInfo.triple;
+  const isMultiLine = metricInfo.multiLine;
+  const isPerDevice = metricInfo.perDevice;
+  const selectedField = metricInfo.fieldSelect
+    ? (metricInfo.fieldSelect.find(f => f.key === unitType) || metricInfo.fieldSelect[0]) : null;
+  const displayUnit = selectedField ? selectedField.unit
+    : metricInfo.hasUnitToggle ? (unitType === 'gb' ? metricInfo.altUnit : metricInfo.unit) : metricInfo.unit;
+
+  const descriptors = new Map(), pctSensors = new Set();
+  let hasIdentified = false;
+  const values = records.map(record => {
+    const entries = ['temps', 'fans', 'power'].includes(metric) ? sensorRecordEntries(record, metric) : null;
+    for (const row of entries || []) {
+      descriptors.set(row.key, row);
+      hasIdentified ||= !row.legacy;
+      if (metric === 'fans' && row.unit === '%') pctSensors.add(row.key);
+    }
+    return extractHistoryValue(record, metric, 'avg', entries);
+  });
+  const minValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'min')) : null;
+  const maxValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'max')) : null;
+
+  // Extract data
+  const labels = records.map(r => new Date(r.timestamp));
+  const gpuLabels = new Map();
+  if (metric === 'gpu' || metric === 'gpu-mem') {
+    records.forEach(record => {
+      const at = Date.parse(record.timestamp);
+      for (const gpu of record.gpus || []) {
+        if (gpu.id && Number.isFinite(at) && (!gpuLabels.has(gpu.id) || at >= gpuLabels.get(gpu.id).at)) {
+          gpuLabels.set(gpu.id, { at, label: 'GPU ' + gpu.index });
+        }
+      }
+    });
+  }
+
+  let datasets;
+  // Set when a series is in percent on a chart whose unit is not (GPU fans on
+  // the Fans chart): it then gets a second, 0-100 % axis.
+  let historyPercentAxis = false;
+  let showLegend = isDual || isTriple || isMultiLine || isPerDevice;
+
+  if (isTriple) {
+    // Triple-line chart (e.g., system load with 1m/5m/15m)
+    const tripleLabels = metricInfo.labels || ['Line 1', 'Line 2', 'Line 3'];
+    const tripleColors = metricInfo.colors || ['--color-warning', '--color-load-5m', '--color-load-15m'].map(getCssColor);
+    datasets = tripleLabels.map((label, i) => {
+      const data = values.map(v => {
+        if (!v) return null;
+        // For load: min1, min5, min15
+        if (metric === 'load') {
+          return i === 0 ? v.min1 : i === 1 ? v.min5 : v.min15;
+        }
+        return null;
+      });
+      return {
+        label: label,
+        data: data,
+        borderColor: tripleColors[i],
+        backgroundColor: withAlpha(tripleColors[i], '20'),
+      };
+    });
+  } else if (isPerDevice) {
+    // Per-device charts (disk-drives, drive-usage)
+    // Collect all device names across all records
+    const deviceNames = new Set(), diskLabels = new Map();
+    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
+      const byId = new Map();
+      if (Array.isArray(rows)) for (const row of rows) {
+        if (metric === 'network-interfaces' && networkInterfaceHidden(row.interface)) continue;
+        const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row)
+          : metric === 'network-interfaces' ? networkSeriesKey(records[i].network, row) : row.id || row.mount;
+        if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
+        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+          diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)')
+            : metric === 'network-interfaces' ? networkDisplayName(row) : row.name || row.mount || id);
+          if (id) deviceNames.add(id);
+        }
+      }
+      return byId;
+    }) : [];
+    const labelCounts = new Map();
+    for (const label of diskLabels.values()) labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+
+    const devices = Array.from(deviceNames);
+    const colors = GPU_COLORS; // Reuse GPU colors for variety
+
+    if (metric === 'disk-drives' || metric === 'network-interfaces') {
+      // Two lines per drive (read/write) or per interface (in/out)
+      const pair = metric === 'disk-drives' ? [['Read', 'read'], ['Write', 'write']] : [['In', 'in'], ['Out', 'out']];
+      datasets = [];
+      devices.forEach((device, i) => {
+        let label = diskLabels.get(device);
+        if (labelCounts.get(label) > 1) label += ` [${i + 1}]`;
+        pair.forEach(([word, direction], j) => datasets.push({
+          label: `${label} ${word}`,
+          sensorKey: JSON.stringify([device, direction]),
+          data: indexed.map(rows => rows.get(device)?.[direction + '_mbps']?.avg ?? null),
+          borderColor: colors[i % colors.length],
+          backgroundColor: 'transparent',
+          ...(j ? { borderDash: [5, 5] } : {}),
+        }));
+      });
+    } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+      // One line per drive, field from the dropdown (space %/GB, inodes %/count).
+      // Drives with no value in range (btrfs/vfat have no inodes; older records
+      // predate the field) are dropped so they don't leave empty legend entries.
+      datasets = devices.map((device, i) => {
+        const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
+        return {
+          sensorKey: device,
+          label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
+          data: data,
+          borderColor: colors[i % colors.length],
+          backgroundColor: withAlpha(colors[i % colors.length], '20'),
+        };
+      }).filter(ds => ds.data.some(v => v != null));
+    } else if (metric === 'processes') {
+      // One line per process NAME (same-named pids summed: two wasmtime workers
+      // are one line), for the 8 names with the largest total over the range;
+      // more would only bury the legend. A record where the name is not among
+      // the logged top-N is a gap, not a zero. The field comes from the card's
+      // dropdown (its key rides in unitType); rows are sparse, a missing key is a gap.
+      const key = selectedField.key;
+      const perRecord = values.map(v => {
+        if (!Array.isArray(v)) return null;
+        const sums = {};
+        v.forEach(p => { if (p?.name && p[key] != null) sums[p.name] = (sums[p.name] || 0) + p[key]; });
+        return sums;
+      });
+      const totals = {};
+      perRecord.forEach(s => s && Object.entries(s).forEach(([n, x]) => { totals[n] = (totals[n] || 0) + x; }));
+      const names = Object.keys(totals).sort((a, b) => totals[b] - totals[a]).slice(0, 8);
+      datasets = names.map((name, i) => ({
+        label: name,
+        data: perRecord.map(s => s ? (s[name] ?? null) : null),
+        borderColor: colors[i % colors.length],
+        backgroundColor: 'transparent',
+      }));
+    } else if (metricInfo.seriesDict) {
+      // A plugin card: one line per series and unit, joined across records
+      // that hold no new reading (static/plugincards.js).
+      datasets = typeof pluginHistoryDatasets === 'function'
+        ? pluginHistoryDatasets(values, labels, historyGapMs(dashboardConfig.history?.max_gap_seconds), metric) : [];
+    } else if (metric === 'gpu') {
+      // One line per GPU (dict format like temps: { "GPU 0": value, ... })
+      const gpuNames = new Set();
+      values.forEach(v => {
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          Object.keys(v).forEach(k => gpuNames.add(k));
+        }
+      });
+      const gpus = Array.from(gpuNames);
+      datasets = gpus.map((gpuName, i) => {
+        const data = values.map(v => {
+          return v?.[gpuName] ?? null;
+        });
+        return {
+          label: gpuLabels.get(gpuName)?.label || gpuName + ' (legacy)',
+          sensorKey: gpuName,
+          data: data,
+          borderColor: colors[i % colors.length],
+          backgroundColor: withAlpha(colors[i % colors.length], '20'),
+        };
+      });
+    } else if (metric === 'gpu-mem') {
+      // One line per GPU (array format like drive-usage: [{ name, percent, gb }])
+      const gpuNames = new Set();
+      values.forEach(v => {
+        if (v && Array.isArray(v)) {
+          v.forEach(g => { if (g.id) gpuNames.add(g.id); });
+        }
+      });
+      const gpus = Array.from(gpuNames);
+      datasets = gpus.map((gpuName, i) => {
+        const data = indexed.map(rows => rows.get(gpuName)?.[unitType] ?? null);
+        return {
+          label: gpuLabels.get(gpuName)?.label || gpuName + ' (legacy)',
+          sensorKey: gpuName,
+          data: data,
+          borderColor: colors[i % colors.length],
+          backgroundColor: withAlpha(colors[i % colors.length], '20'),
+        };
+      });
+    } else if (metric === 'temps' || metric === 'fans' || metric === 'power') {
+      // One line per sensor. Temps: extractHistoryValue has already collapsed
+      // the CPU cores into Cores min/max/median/mean, drawn as a band (min and
+      // max dashed with a fill between, median solid, mean dotted). Fans in
+      // range mode: the same band over all fans (Fans min/max/median/mean).
+      // Extract each record once (temps sorts ~40 core readings per call) and
+      // index the result per dataset, instead of sensors x records extractions.
+      // Power meters remain independent even if a caller supplies an obsolete mode.
+      let sensorValues = values;
+      const band = metric === 'temps' ? 'Cores' : metric === 'fans' && mode === 'range' ? 'Fans' : null;
+      if (band === 'Fans') {
+        sensorValues = values.map(v => {
+          if (!v) return null;
+          const rpm = Object.entries(v).filter(([k]) => !pctSensors.has(k)).map(([, x]) => x);
+          const pct = Object.fromEntries(Object.entries(v).filter(([k]) => pctSensors.has(k)));
+          const s = rangeStats(rpm);
+          return s ? { 'Fans min': s.min, 'Fans max': s.max, 'Fans median': s.median, 'Fans mean': s.mean, ...pct } : pct;
+        });
+      }
+      const sensorNames = new Set();
+      sensorValues.forEach(v => {
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          Object.keys(v).forEach(k => sensorNames.add(k));
+        }
+      });
+      let sensors = Array.from(sensorNames);
+      // Band traces first, max right after min: its fill targets the previous dataset.
+      const BAND_ORDER = band ? ['min', 'max', 'median', 'mean'].map(s => `${band} ${s}`) : [];
+      if (band) sensors = BAND_ORDER.filter(s => sensorNames.has(s)).concat(sensors.filter(s => !BAND_ORDER.includes(s)));
+      const BAND_STYLE = band ? {
+        [`${band} min`]: { borderDash: [4, 4], borderWidth: 1, pointRadius: 0 },
+        [`${band} max`]: { borderDash: [4, 4], borderWidth: 1, pointRadius: 0, fill: '-1' },
+        [`${band} mean`]: { borderDash: [2, 3], borderWidth: 1, pointRadius: 0 },
+      } : {};
+      const metadata = metric === 'fans' ? Object.fromEntries(records.flatMap(r => Object.entries(r.fan_labels || {}))) : {};
+      const legacyLabels = historySensorLabels(sensors, metadata);
+      const displayLabels = sensors.map((key, i) => {
+        const row = descriptors.get(key);
+        return row && !row.legacy ? measurementDisplayLabel(row)
+          : legacyLabels[i] + (row?.legacy && hasIdentified ? ' (legacy)' : '');
+      });
+      datasets = sensors.map((sensor, i) => {
+        const data = sensorValues.map(v => v?.[sensor] ?? null);
+        const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
+        return {
+          label: displayLabels[i],
+          sensorKey: sensor,
+          sensorDetail: descriptors.get(sensor),
+          data: data,
+          borderColor: color,
+          backgroundColor: sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',
+          ...(BAND_STYLE[sensor] || {}),
+          // A GPU fan: percent against the right-hand axis, dashed so it does not
+          // read as one more RPM line.
+          ...(pctSensors.has(sensor) ? { yAxisID: 'y1', borderDash: [6, 3], unitSuffix: '%' } : {})
+        };
+      });
+      if (pctSensors.size) historyPercentAxis = true;
+    }
+  } else if (isDual) {
+    const label1 = metric === 'network' ? 'In' : 'Read';
+    const label2 = metric === 'network' ? 'Out' : 'Write';
+    const key1 = metric === 'network' ? 'in' : 'read';
+    const key2 = metric === 'network' ? 'out' : 'write';
+
+    const data1 = values.map(v => {
+      return v ? v[key1] : null;
+    });
+    const data2 = values.map(v => {
+      return v ? v[key2] : null;
+    });
+
+    if (metricInfo.hasMinMax) {
+      // Extract min/max for both lines
+      const min1 = minValues.map(v => {
+        return v ? v[key1] : null;
+      });
+      const max1 = maxValues.map(v => {
+        return v ? v[key1] : null;
+      });
+      const min2 = minValues.map(v => {
+        return v ? v[key2] : null;
+      });
+      const max2 = maxValues.map(v => {
+        return v ? v[key2] : null;
+      });
+
+      datasets = [
+        ...historyRangeDatasets(label1, metricInfo.colors[0], min1, max1, data1),
+        ...historyRangeDatasets(label2, metricInfo.colors[1], min2, max2, data2)
+      ];
+    } else {
+      datasets = [
+        {
+          label: label1,
+          data: data1,
+          borderColor: metricInfo.colors[0],
+          backgroundColor: withAlpha(metricInfo.colors[0], '20'),
+          fill: true,
+        },
+        {
+          label: label2,
+          data: data2,
+          borderColor: metricInfo.colors[1],
+          backgroundColor: withAlpha(metricInfo.colors[1], '20'),
+          fill: true,
+        }
+      ];
+    }
+  } else if (isMultiLine) {
+    // N-line chart (e.g., ping with config-driven targets)
+    const pt = dashboardConfig.ping_targets || DEFAULT_PING_TARGETS;
+    const colors = pt.map((_, i) => getCssColor('--color-ping-' + i) || GPU_COLORS[i % GPU_COLORS.length]);
+
+    if (metricInfo.hasMinMax) {
+      datasets = [];
+      pt.forEach((t, i) => {
+        const avg = values.map(v => { return v ? v[t.address] : null; });
+        const min = minValues.map(v => { return v ? v[t.address] : null; });
+        const max = maxValues.map(v => { return v ? v[t.address] : null; });
+        datasets.push(...historyRangeDatasets(t.address, colors[i], min, max, avg));
+      });
+    } else {
+      datasets = pt.map((t, i) => {
+        const data = values.map(v => { return v ? v[t.address] : null; });
+        return { label: t.address, data, borderColor: colors[i], backgroundColor: withAlpha(colors[i], '20'), fill: true, };
+      });
+    }
+    // Ping loss band: faint fill (partial) + colored stripes (full outage), one
+    // colour per target. Read the RAW record (extractHistoryValue drops loss);
+    // absent targets contribute no loss (a plain gap, not a false failure).
+    if (metric === 'ping') {
+      const slotLosses = records.map(r =>
+        pt.map(t => pingLoss(r && r.ping ? r.ping[t.address] : undefined) || 0)
+      );
+      datasets.push({
+        label: 'loss', type: 'bar', yAxisID: 'yBand', order: 99,
+        borderWidth: 0, barPercentage: 1, categoryPercentage: 1,
+        data: slotLosses.map(ls => ls.some(l => l > 0) ? 1 : null),
+        backgroundColor: slotLosses.map(ls => ls.some(l => l > 0)
+          ? pingBandPattern(pt.map((t, i) => ({ color: colors[i], loss: ls[i] })))
+          : 'rgba(0,0,0,0)')
+      });
+    }
+  } else {
+    // For metrics with unit toggle, extract the selected unit (percent or gb)
+    const data = values.map(v => {
+      if (metricInfo.hasUnitToggle && v && typeof v === 'object') {
+        return v[unitType] ?? null;
+      }
+      return v;
+    });
+
+    if (metricInfo.hasMinMax) {
+      // For metrics with min/max, create three datasets: min, max (with fill to min), avg
+      const minData = minValues;
+      const maxData = maxValues;
+      // Some metrics (e.g. cpu_cores) name their centre line (median) and show
+      // the min/max band by default rather than hiding it behind the toggles.
+      const showBand = !!metricInfo.showMinMaxByDefault;
+      const centerLabel = metricInfo.centerLabel
+        ? metricInfo.name + ' ' + metricInfo.centerLabel
+        : metricInfo.name;
+      datasets = historyRangeDatasets(metricInfo.name, metricInfo.color, minData, maxData, data, showBand, centerLabel);
+      showLegend = true;
+    } else {
+      datasets = [{
+        label: metricInfo.name,
+        data: data,
+        borderColor: metricInfo.color,
+        backgroundColor: withAlpha(metricInfo.color, '20'),
+        fill: true,
+      }];
+    }
+  }
+
+  datasets = datasets.map(ds => ds.type === 'bar' ? ds : ({
+    fill: false, tension: 0, pointRadius: 2, pointHoverRadius: 6,
+    borderWidth: 2, spanGaps: false, ...ds
+  }));
+
+  // On a long range the point markers merge into the line and cost more to draw
+  // than the line does. Past HISTORY_MARKER_MAX records only a point with no
+  // neighbour keeps its marker: with nothing to join it to, the line alone
+  // would not show it. A neighbour across a gap (below) is no neighbour: the
+  // segment to it is not drawn.
+  const gapMs = historyGapMs(dashboardConfig.history?.max_gap_seconds);
+  // A total is one line only while it means the same thing: same accounting
+  // basis, same devices or interfaces counted.
+  const scopes = metric === 'disk' ? records.map(r => diskScopeKey(r.disk_io))
+    : metric === 'network' ? records.map(r => networkScopeKey(r.network)) : null;
+  if (records.length > HISTORY_MARKER_MAX) {
+    for (const ds of datasets) {
+      const radius = ds.pointRadius, values = ds.data;
+      if (ds.type === 'bar' || typeof radius !== 'number' || !radius || !Array.isArray(values)) continue;
+      ds.pointRadius = point => (historyPointAlone(values, labels, point.dataIndex, gapMs, scopes) ? radius : 0);
+    }
+  }
+
+  let xTicks = [];
+  const options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    // Hover picks the nearest time and lists every visible trace there (the band
+    // lines have no points to hit, so a point-based hit
+    // test could never show them).
+    interaction: { mode: metric === 'temps' ? 'nearest' : 'index', intersect: false },
+    plugins: {
+      legend: { display: showLegend, position: 'top', labels: { color: CHART_TICK.color, boxWidth: 12 } },
+      tooltip: {
+        filter: (item) => item.parsed.y != null,
+        callbacks: {
+          title: (ctx) => new Date(ctx[0].parsed.x).toLocaleString(),
+          label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.decimals ?? (ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1))}${ctx.dataset.unitSuffix ?? displayUnit}`,
+          afterLabel: (ctx) => {
+            const notes = [];
+            const row = metric === 'temps' ? sensorRecordEntries(records[ctx.dataIndex], metric).find(r => r.key === ctx.dataset.sensorKey) : ctx.dataset.sensorDetail;
+            if (ctx.dataset.sensorKey && datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) {
+              notes.push(row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · '));
+            }
+            if (metric === 'temps' && Number.isFinite(row?.warning)) notes.push(`Recorded warning limit: ${row.warning}°C`);
+            if (metric === 'temps' && Number.isFinite(row?.critical)) notes.push(`Recorded critical limit: ${row.critical}°C`);
+            return notes.join('\n');
+          },
+          afterBody: items => {
+            if (!items.length) return [];
+            const record = records[items[0].dataIndex], notes = [];
+            const failed = Object.keys(record.collection?.failed || {});
+            if (failed.length) notes.push('Collection incomplete: ' + failed.join(', '));
+            if (metric === 'cpu' && record.collection) notes.push(`CPU samples: ${record.collection.cpu_samples}/${record.collection.samples}`);
+            if (metric === 'network' && record.collection?.network_complete) notes.push(`Complete interface samples: in ${record.collection.network_complete.in}/${record.collection.samples}, out ${record.collection.network_complete.out}/${record.collection.samples}`);
+            const prefix = ['network', 'network-interfaces'].includes(metric) ? 'network.' : ['disk', 'disk-drives'].includes(metric) ? 'disk_io.' : null;
+            const driveRate = metric === 'physical-drives' && ['read_mbps', 'write_mbps'].includes(selectedField?.key)
+              ? 'disk_io.' + selectedField.key : null;
+            for (const cap of record.rate_capped || []) {
+              if (prefix && cap.metric.startsWith(prefix) || driveRate && cap.metric === driveRate) notes.push(`Rate capped: ${cap.interface || cap.drive || cap.device || cap.metric}, ${cap.samples}/${cap.of} samples; cap ${cap.cap} MB/s`);
+            }
+            return notes;
+          },
+          // Power: name the measured total without adding overlapping meters.
+          footer: (items) => {
+            if (!items.length) return '';
+            if (metric === 'disk' || metric === 'disk-drives') {
+              const io = records[items[0].dataIndex].disk_io;
+              if (!io?.accounting_basis) return 'Legacy disk accounting (mount-selected or fallback)';
+              const coverage = metric === 'disk' && io.samples ? `; complete readings: read ${io.read_samples}/${io.samples}, write ${io.write_samples}/${io.samples}` : '';
+              return 'Whole-device activity; mirror writes count each member' + coverage;
+            }
+            if (metric === 'network' || metric === 'network-interfaces') {
+              const net = records[items[0].dataIndex].network;
+              return net ? [networkAccountingText(net), ...(Array.isArray(net.issues) ? net.issues : [])].join('\n') : '';
+            }
+            if (metric !== 'power') return '';
+            const record = records[items[0].dataIndex], key = powerTotalKey(record);
+            return key ? record.sensor_schema === 1 ? `Measured total ${record.power[key].toFixed(0)} W; other readings may overlap` : `Legacy total ${record.power[key].toFixed(0)} W (accounting unverified); readings are not summed` : 'No measured total; readings may overlap';
+          }
+        }
+      }
+    },
+    // Every history card has the same plot: the whole requested range (`range`,
+    // when the server reports its clock), a y axis of one width, one inset on the
+    // right and no room kept beside the plot for labels. The same moment is then
+    // at the same place on every card, the Services grid included (servicesGridHTML).
+    layout: { autoPadding: false, padding: { right: HISTORY_PLOT_INSET, top: showLegend ? 0 : HISTORY_PLOT_INSET } },
+    scales: {
+      x: {
+        type: 'time',
+        ...(range && { min: range.min, max: range.max }),
+        // Chart.js would pad both ends for the ping loss bars.
+        offset: false,
+        time: { unit: hours > 48 ? 'day' : 'hour' },
+        ticks: { ...CHART_TICK, maxRotation: 0, autoSkip: false, callback: (value, i) => xTicks[i]?.label },
+        afterBuildTicks: scale => {
+          xTicks = historyTicks(scale.min, scale.max, scale.width);
+          scale.ticks = xTicks.map(tick => ({ value: tick.value }));
+        },
+        afterFit: scale => { scale.paddingLeft = scale.paddingRight = 0; },
+        // offset: the ping loss bars would also move the grid lines off the ticks.
+        grid: { ...CHART_GRID, offset: false }
+      },
+      y: {
+        // A plugin's series may be negative: its axis follows the data.
+        min: metricInfo.seriesDict ? undefined : 0, stacked: false,
+        ticks: { ...CHART_TICK, callback: axisNumber },
+        title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
+        afterFit: scale => { scale.width = HISTORY_AXIS_WIDTH; },
+        grid: CHART_GRID
+      }
+    },
+    animation: { duration: 0 }
+  };
+  // The percent axis is drawn inside the plot (mirrored ticks, no width), so the
+  // plot keeps the same width as every other history card and a moment stays at
+  // the same place on all of them.
+  if (historyPercentAxis) {
+    options.scales.y1 = {
+      position: 'right', min: 0, max: 100,
+      ticks: { ...CHART_TICK, mirror: true, stepSize: 50, callback: v => v + '%' },
+      afterFit: scale => { scale.width = 0; },
+      grid: { drawOnChartArea: false },
+    };
+  }
+  // Ping: hidden band axis + shared colored-stripe tooltip (loss/latency table).
+  if (metric === 'ping') {
+    options.scales.yBand = { display: false, min: 0, max: 1 };
+    options.plugins.legend.labels.filter = (it) => it.text !== 'loss';
+    const ptp = dashboardConfig.ping_targets || DEFAULT_PING_TARGETS;
+    const cols = ptp.map((_, i) => getCssColor('--color-ping-' + i) || GPU_COLORS[i % GPU_COLORS.length]);
+    options.plugins.tooltip = pingTooltipCfg(
+      (i) => ptp.map((t, k) => {
+        const e = records[i] && records[i].ping ? records[i].ping[t.address] : undefined;
+        const loss = pingLoss(e);
+        return {
+          name: t.address, color: cols[k], down: loss >= 1,
+          cur: e && e.avg != null ? e.avg : null, min: e ? e.min : null, max: e ? e.max : null,
+          pct: loss == null ? null : Math.round((1 - loss) * 100)
+        };
+      }),
+      null,
+      (i) => new Date(records[i].timestamp).toLocaleString()
+    );
+  }
+  // No records for longer than the gap limit means nothing was measured (the
+  // box or the recorder was off): leave the stretch empty instead of joining
+  // its two ends. The points and their indexes are untouched.
+  const skipGap = ctx => {
+    const changed = scopes && scopes[ctx.p0DataIndex] !== scopes[ctx.p1DataIndex];
+    return changed || ctx.p1.parsed.x - ctx.p0.parsed.x > gapMs ? 'transparent' : undefined;
+  };
+  datasets.forEach(ds => {
+    // A dataset that decided its own joins (plugin cards) keeps them.
+    if (ds.type !== 'bar' && !ds.segment) ds.segment = { borderColor: skipGap, backgroundColor: skipGap };
+  });
+  return new Chart(ctx, { type: 'line', data: { labels, datasets }, options });
+}
+
+// The longest stretch between two history records that still counts as joined,
+// in ms (config history.max_gap_seconds, default one hour); 0 turns the rule
+// off: every record is joined as before (Infinity).
+function historyGapMs(maxGapSeconds) {
+  const seconds = Number(maxGapSeconds ?? 3600);
+  return seconds > 0 ? seconds * 1000 : Infinity;
+}
+
+// Whether point i of a history line has no line to either side: each neighbour
+// is absent, null, or more than gapMs away. `times` are
+// the chart's labels (Dates).
+function historyPointAlone(values, times, i, gapMs, scopes = null) {
+  const missing = j => values[j] == null || Math.abs(times[j] - times[i]) > gapMs || (scopes !== null && scopes[j] !== scopes[i]);
+  return missing(i - 1) && missing(i + 1);
+}
+
+// Create a history card for a metric
+async function createHistoryCard(metric, hours = defaultHistoryHours) {
+  // Check if card already exists
+  if (historyCards.has(metric)) {
+    // Just update the data
+    await loadHistoryData(metric, hours);
+    return;
+  }
+
+  const metricInfo = HISTORY_METRICS[metric];
+  if (!metricInfo || !historyMetricAvailable(metric)) return;
+
+  const cardId = `history-${metric}-${Date.now()}`;
+  const canvasId = `chart-${cardId}`;
+
+  // Create card element
+  const card = document.createElement('div');
+  card.className = 'card card-full-width history-card loading';
+  card.dataset.historyMetric = metric;
+  card.dataset.historyId = cardId;
+
+  // Build datalist options for presets
+  const datalistId = `history-presets-${cardId}`;
+  const presetOptions = HISTORY_TIME_RANGES.map(r =>
+    `<option value="${r.value}" label="${r.label}">`
+  ).join('');
+
+  // Build min/max toggles if applicable
+  const rangeChecked = metricInfo.showMinMaxByDefault ? ' checked' : '';
+  const rangeToggles = metricInfo.hasMinMax ? `
+        <span class="history-range-toggles">
+          <label class="range-toggle"><input type="checkbox" data-range="min"${rangeChecked}> min</label>
+          <label class="range-toggle"><input type="checkbox" data-range="max"${rangeChecked}> max</label>
+        </span>` : '';
+
+  // Build unit toggle if applicable (GB/% toggle for memory metrics)
+  const unitToggle = metricInfo.hasUnitToggle ? `
+        <button class="unit-toggle-btn" data-unit="percent" title="Toggle ${escapeHtml(metricInfo.altUnit.trim())}/${escapeHtml(metricInfo.unit.trim())}">${escapeHtml(metricInfo.unit.trim())}</button>` : '';
+  const modeToggle = metricInfo.modeToggle ? `
+        <button class="mode-toggle-btn" title="${escapeHtml(metricInfo.modeToggle.title)}">${escapeHtml(metricInfo.modeToggle.mode)}</button>` : '';
+  // Which per-process stat to draw (HISTORY_METRICS[..].fieldSelect).
+  const fieldSelect = metricInfo.fieldSelect ? `
+        <select class="field-select" title="Which stat to draw">${metricInfo.fieldSelect.map(f =>
+          `<option value="${escapeHtml(f.key)}">${escapeHtml(f.label)}</option>`).join('')}</select>` : '';
+  // Trace selection: "none" then a legend click is the quick way to look at one trace.
+  const traceButtons = metricInfo.grid ? '' : `
+        <button class="trace-btn" data-traces="none" title="Hide every trace (click a legend entry to show one)">none</button>
+        <button class="trace-btn" data-traces="all" title="Show every trace">all</button>`;
+
+  card.innerHTML = `
+    <div class="card-header">
+      <h2>${escapeHtml(metricInfo.name)} History</h2>
+      <div class="history-controls">
+        ${rangeToggles}${unitToggle}${modeToggle}${fieldSelect}${traceButtons}<label class="history-range-label">hours:</label>
+        <input type="number" class="history-range-input" data-metric="${metric}"
+               value="${hours}" min="0.1" step="any" max="8760" list="${datalistId}" title="Time range in hours">
+        <datalist id="${datalistId}">${presetOptions}</datalist>
+        <button class="history-refresh-btn" title="Refresh">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 2.5v4h-4"/><path d="M2.5 13.5v-4h4"/><path d="M3.5 6a5.5 5.5 0 0 1 9.2-1.5l.8 1"/><path d="M12.5 10a5.5 5.5 0 0 1-9.2 1.5l-.8-1"/></svg>
+        </button>
+        <button class="history-close-btn" title="Close">×</button>
+      </div>
+    </div>
+    <div class="chart-container history-chart-container${metricInfo.grid ? ' history-grid-container' : ''}">
+      ${metricInfo.grid ? '' : `<canvas id="${canvasId}"></canvas>`}
+    </div>
+  `;
+
+  // Append to grid
+  document.querySelector('.grid').appendChild(card);
+
+  // Set up event listeners
+  card.querySelector('.history-close-btn').addEventListener('click', () => {
+    removeHistoryCard(metric);
+  });
+
+  card.querySelector('.history-refresh-btn').addEventListener('click', refreshAllHistory);
+
+  // Debounced input handler for custom time range
+  // Create entry early so we can store debounce timer for cleanup.
+  // loadSeq: monotonic per-card counter; loadHistoryData drops any response
+  // that is no longer the newest request for this card (see there).
+  // unitType: 'percent' | 'gb' for hasUnitToggle metrics, the selected field's key for fieldSelect ones.
+  const entry = { card, chart: null, debounceTimer: null, unitType: metricInfo.fieldSelect ? metricInfo.fieldSelect[0].key : 'percent', mode: '', loadSeq: 0 };
+  historyCards.set(metric, entry);
+
+  const rangeInput = card.querySelector('.history-range-input');
+
+  const handleRangeChange = async () => {
+    const value = parseFloat(rangeInput.value);
+    if (isNaN(value) || value < 0.1) {
+      rangeInput.classList.add('invalid');
+      return;
+    }
+    rangeInput.classList.remove('invalid');
+    const clampedValue = Math.min(Math.max(value, 0.1), 8760);
+    if (clampedValue !== value) {
+      rangeInput.value = clampedValue;
+    }
+    await loadHistoryData(metric, clampedValue);
+  };
+
+  // A change (Enter / blur) also cancels the pending debounced load of the same value.
+  rangeInput.addEventListener('change', () => { clearTimeout(entry.debounceTimer); handleRangeChange(); });
+
+  rangeInput.addEventListener('input', () => {
+    clearTimeout(entry.debounceTimer);
+    entry.debounceTimer = setTimeout(handleRangeChange, 500);
+  });
+
+  // Set up min/max toggle handlers if applicable
+  if (metricInfo.hasMinMax) {
+    const toggles = card.querySelectorAll('.range-toggle input');
+
+    toggles.forEach(toggle => {
+      toggle.addEventListener('change', () => applyHistoryRangeVisibility(entry));
+    });
+  }
+
+  // Set up unit toggle handler if applicable (GB/% toggle)
+  if (metricInfo.hasUnitToggle) {
+    const unitBtn = card.querySelector('.unit-toggle-btn');
+    unitBtn.addEventListener('click', async () => {
+      // Toggle between percent and gb
+      const currentUnit = unitBtn.dataset.unit;
+      const newUnit = currentUnit === 'percent' ? 'gb' : 'percent';
+      unitBtn.dataset.unit = newUnit;
+      unitBtn.textContent = (newUnit === 'percent' ? metricInfo.unit : metricInfo.altUnit).trim();
+      entry.unitType = newUnit;
+      // loadHistoryData reads entry.unitType when it rebuilds the chart.
+      const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
+      await loadHistoryData(metric, hours);
+    });
+  }
+
+  if (metricInfo.fieldSelect) {
+    card.querySelector('.field-select').addEventListener('change', async (e) => {
+      entry.unitType = e.target.value;
+      const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
+      await loadHistoryData(metric, hours);
+    });
+  }
+
+  if (metricInfo.modeToggle) {
+    const modeBtn = card.querySelector('.mode-toggle-btn');
+    modeBtn.addEventListener('click', async () => {
+      entry.mode = entry.mode ? '' : metricInfo.modeToggle.mode;
+      modeBtn.classList.toggle('active', !!entry.mode);
+      const hours = parseFloat(rangeInput.value) || defaultHistoryHours;
+      await loadHistoryData(metric, hours);
+    });
+  }
+
+  card.querySelectorAll('.trace-btn').forEach(btn => btn.addEventListener('click', () => {
+    if (!entry.chart) return;
+    const show = btn.dataset.traces === 'all';
+    entry.chart.data.datasets.forEach((_, i) => entry.chart.setDatasetVisibility(i, show));
+    card.querySelectorAll('.range-toggle input').forEach(cb => { cb.checked = show; });
+    applyHistoryRangeVisibility(entry);
+
+  }));
+
+  // Initial load. Marking the button active here (not inside loadHistoryData)
+  // keeps it tied to "card exists", which removeHistoryCard undoes.
+  await loadHistoryData(metric, hours);
+  if (historyCards.get(metric) !== entry) return;   // closed while the first fetch was in flight
+  card.classList.remove('loading');
+  const historyBtn = document.querySelector(`[data-history-metric="${metric}"]`);
+  if (historyBtn) historyBtn.classList.add('active');
+}
+
+function applyHistoryRangeVisibility(entry) {
+  if (!entry.chart) return;
+  const min = entry.card.querySelector('.range-toggle input[data-range="min"]');
+  const max = entry.card.querySelector('.range-toggle input[data-range="max"]');
+  if (min || max) entry.chart.data.datasets.forEach((ds, i) => {
+    if (ds.rangeType === 'min') entry.chart.setDatasetVisibility(i, !!min?.checked);
+    else if (ds.rangeType === 'max') {
+      entry.chart.setDatasetVisibility(i, !!max?.checked);
+      ds.fill = min?.checked && max?.checked ? '-1' : false;
+    }
+  });
+  entry.chart.update();
+}
+
+// Load/refresh history data for an existing card. This is the ONLY place a
+// history chart is created or destroyed, so the staleness gate below covers
+// every path (initial load, hours input, unit toggle, refresh).
+async function loadHistoryData(metric, hours, data) {
+  const entry = historyCards.get(metric);
+  if (!entry) return;
+  const mySeq = ++entry.loadSeq;
+
+  // Custom history cards have their own endpoints and no numeric chart: fetch, then
+  // replace the markup, under the same stale-response gate as below.
+  const gridUrl = HISTORY_METRICS[metric].grid;
+  if (gridUrl) {
+    const [grid, current] = await Promise.all([
+      safeFetch(`${gridUrl}?hours=${encodeURIComponent(hours)}`, null, 30000),
+      metric === 'alarms' ? safeFetch('/api/alarms', null, 30000) : null,
+    ]);
+    if (historyCards.get(metric) !== entry || entry.loadSeq !== mySeq) return;
+    const box = entry.card.querySelector('.chart-container');
+    if (metric === 'alarms') {
+      if (current?.ok) entry.alarmCurrent = current.data;
+      entry.alarmCurrentStale = !current?.ok;
+      if (grid.ok && grid.data) {
+        entry.alarmHistory = grid.data;
+        entry.alarmHistoryError = false;
+        renderAlarmHistory(entry);
+        entry.hasGrid = true;
+      } else if (entry.hasGrid) {
+        entry.alarmHistoryError = true;
+        renderAlarmHistory(entry);
+      } else box.innerHTML = historyErrorHTML(grid.errorType);
+      return;
+    }
+    if (grid.ok && grid.data) {
+      entry.renderGrid = () => {
+        entry.gridWidth = box.clientWidth;
+        box.innerHTML = servicesGridHTML(grid.data, hours, box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
+      };
+      entry.renderGrid();
+      if (!entry.gridObserver && typeof ResizeObserver !== 'undefined') {
+        entry.gridObserver = new ResizeObserver(() => {
+          if (box.clientWidth !== entry.gridWidth) entry.renderGrid();
+        });
+        entry.gridObserver.observe(box);
+      }
+      entry.hasGrid = true;
+    } else if (entry.hasGrid) {
+      showError(`History refresh failed (${grid.errorType || 'error'}) — showing last data`);
+    } else {
+      box.innerHTML = historyErrorHTML(grid.errorType);
+    }
+    return;
+  }
+
+  if (!data) data = await fetchHistoryData(hours, { field: HISTORY_METRICS[metric].sideField || null });
+
+  // Stale-response gate. Requests for one card can resolve out of order (a
+  // 720 h fetch is slower than the 1 h fetch typed after it), and a load that
+  // started before the card was closed/reopened must not touch the new card.
+  // A per-`hours` counter cannot express this — each request is the newest for
+  // its own range — so the counter is per card.
+  if (historyCards.get(metric) !== entry || entry.loadSeq !== mySeq) return;
+
+  // Transient fetch failure: keep the existing chart (don't flash an error box
+  // over good data on a periodic refresh) and just toast; only show the error
+  // box when there's no chart to preserve.
+  if (!data.ok) {
+    if (entry.chart) {
+      showError(`History refresh failed (${data.errorType || 'error'}) — showing last data`);
+    } else {
+      entry.card.querySelector('.chart-container').innerHTML = historyErrorHTML(data.errorType);
+    }
+    return;
+  }
+
+  // Trace selections intentionally live only in the current chart. A sensor
+  // that leaves the range returns with default visibility; an empty range resets
+  // all selections. Avoid a separate cache for sensors absent from the chart.
+  if (data.records.length === 0) {
+    entry.card.querySelector('.chart-container').innerHTML = `
+      <div class="no-history-data">
+        <p>No history data for this time range</p>
+        <p class="hint">Data is recorded periodically. Use POST /api/history/record to trigger a manual recording.</p>
+      </div>
+    `;
+    if (entry.chart) {
+      entry.chart.destroy();
+      entry.chart = null;
+    }
+    return;
+  }
+
+  // Destroy and recreate chart to ensure all datasets, axes, and scales
+  // are correct for the new time range. The user's trace selection (legend
+  // clicks, "none") is kept by sensor identity; fixed traces use their labels.
+  const hiddenByKey = new Map();
+  if (entry.chart) {
+    entry.chart.data.datasets.forEach((ds, i) => hiddenByKey.set(ds.sensorKey ?? ds.label, !entry.chart.isDatasetVisible(i)));
+    entry.chart.destroy();
+  }
+  const canvasId = `chart-${entry.card.dataset.historyId}`;
+  entry.card.querySelector('.chart-container').innerHTML = `<canvas id="${canvasId}"></canvas>`;
+  const range = typeof data.cutoff === 'number' && typeof data.now === 'number'
+    ? { min: data.cutoff * 1000, max: data.now * 1000 } : null;
+  entry.chart = createHistoryChart(canvasId, metric, data.records, entry.unitType || 'percent', hours, entry.mode, range);
+  if (hiddenByKey.size) {
+    entry.chart.data.datasets.forEach((ds, i) => {
+      const key = ds.sensorKey ?? ds.label;
+      if (hiddenByKey.has(key)) entry.chart.setDatasetVisibility(i, !hiddenByKey.get(key));
+    });
+  }
+  if ((HISTORY_METRICS[metric].fieldSelect || HISTORY_METRICS[metric].seriesDict) && !entry.chart.data.datasets.length) {
+    entry.chart.destroy();
+    entry.chart = null;
+    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';
+  }
+
+  // Restore min/max toggle state. The rebuilt chart starts from the metric's
+  // config default (metrics with showMinMaxByDefault start VISIBLE), so this
+  // must run unconditionally — gating it on "a box is checked" let an
+  // unchecked-by-the-user band reappear on every refresh.
+  applyHistoryRangeVisibility(entry);
+
+}
+
+// Remove a history card
+function removeHistoryCard(metric) {
+  const entry = historyCards.get(metric);
+  if (entry) {
+    // Clear pending debounce timer to prevent memory leak
+    if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+    if (entry.chart) entry.chart.destroy();
+    entry.gridObserver?.disconnect();
+    entry.card.remove();
+    historyCards.delete(metric);
+    // Last card closed → drop the shared cache so a later "show" refetches.
+    // In-flight fetches go too, so a card reopened meanwhile starts a fresh
+    // fetch that is cached, instead of joining one whose result is discarded.
+    if (historyCards.size === 0) { historyCache.clear(); historyFetchInflight.clear(); }
+
+    // Remove active state from history button
+    const historyBtn = document.querySelector(`[data-history-metric="${metric}"]`);
+    if (historyBtn) historyBtn.classList.remove('active');
+  }
+}
+
+// Show history for all metrics
+function showAllHistory() {
+  const metrics = Object.keys(HISTORY_METRICS).filter(historyMetricAvailable);
+  metrics.forEach(metric => {
+    if (!historyCards.has(metric)) {
+      createHistoryCard(metric);
+    }
+  });
+}
+
+// Hide all history cards
+function hideAllHistory() {
+  const metrics = Array.from(historyCards.keys());
+  metrics.forEach(metric => {
+    removeHistoryCard(metric);
+  });
+}
+
+// Set up history button handlers (event delegation)
+document.querySelector('.grid').addEventListener('click', (e) => {
+  const historyBtn = e.target.closest('button[data-history-metric]');
+  if (historyBtn) {
+    const metric = historyBtn.dataset.historyMetric;
+
+    // Alarm browsing reads its existing log; it must not trigger metric recording.
+    if (metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
+
+    if (historyCards.has(metric)) {
+      removeHistoryCard(metric);
+    } else {
+      createHistoryCard(metric);
+    }
+  }
+});
+
+// Set up global history controls
+document.getElementById('show-all-history-btn')?.addEventListener('click', () => {
+  // Fire-and-forget: record current data (server rate-limits to 1/min)
+  fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
+  showAllHistory();
+});
+document.getElementById('hide-all-history-btn')?.addEventListener('click', hideAllHistory);
+async function refreshAllHistory() {
+  const toolbarBtn = document.getElementById('refresh-history-btn');
+  const cardBtns = document.querySelectorAll('.history-refresh-btn');
+  const allBtns = [toolbarBtn, ...cardBtns].filter(Boolean);
+
+  allBtns.forEach(b => {
+    b.classList.remove('refresh-error');
+    if (b.dataset.originalTitle) { b.title = b.dataset.originalTitle; delete b.dataset.originalTitle; }
+    b.classList.add('refreshing');
+  });
+
+  try {
+    fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
+    // One fetch per distinct (range, side field): a side-field card cannot share
+    // the main result, which leaves its field out.
+    const groups = new Map();
+    const gridLoads = [];
+    for (const [metric, entry] of historyCards) {
+      const hours = parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours;
+      // A grid card fetches its own endpoint; it takes no part in the shared history fetch.
+      if (HISTORY_METRICS[metric].grid) { gridLoads.push(loadHistoryData(metric, hours)); continue; }
+      const field = HISTORY_METRICS[metric].sideField || null;
+      const key = `${field || ''}|${hours}`;
+      if (!groups.has(key)) groups.set(key, { hours, field, cards: [] });
+      groups.get(key).cards.push({ metric, entry, loadSeq: ++entry.loadSeq });
+    }
+    await Promise.all([...groups.values()].map(async ({ hours, field, cards }) => {
+      // Top the cached window up from the server (only records newer than it
+      // holds), then redraw every card in the group from the one shared result.
+      const data = await fetchHistoryData(hours, { force: true, field });
+      // A reopened card or a newer load/Refresh owns its own result. Also skip
+      // ranges edited while their debounced load is still pending.
+      const current = cards.filter(({ metric, entry, loadSeq }) =>
+        historyCards.get(metric) === entry && entry.loadSeq === loadSeq &&
+        (parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours) === hours);
+      await Promise.all(current.map(({ metric }) => loadHistoryData(metric, hours, data)));
+    }));
+    await Promise.all(gridLoads);
+  } catch (err) {
+    console.error('History refresh failed:', err);
+    const msg = `Refresh failed: ${err.message || err}`;
+    allBtns.forEach(b => { b.classList.add('refresh-error'); b.dataset.originalTitle = b.title; b.title = msg; });
+  } finally {
+    allBtns.forEach(b => b.classList.remove('refreshing'));
+  }
+}
+document.getElementById('refresh-history-btn')?.addEventListener('click', refreshAllHistory);
+
+// History Default Time Range Picker (clock button)
+document.getElementById('history-default-time-btn')?.addEventListener('click', (e) => {
+  createDropdownPicker(e.currentTarget, {
+    options: HISTORY_TIME_RANGES.map(r => ({ value: r.value, label: r.label })),
+    currentValue: defaultHistoryHours,
+    onSelect: (val) => {
+      defaultHistoryHours = val;
+      lsSet('defaultHistoryHours', val);
+      // And every open card follows (the shared fetch cache dedupes the request).
+      for (const [metric, entry] of historyCards) {
+        const input = entry.card.querySelector('.history-range-input');
+        if (input) input.value = val;
+        loadHistoryData(metric, val);
+      }
+    },
+    custom: { type: 'number', min: 0.1, max: 8760, placeholder: 'hours' },
+  });
+});
+
+// ============================================================================
+// History Settings Menu (middle-click on "History" label)
+// ============================================================================
+
+let historySettingsPopup = null;
+
+function createHistorySettingsPopup() {
+  if (historySettingsPopup) {
+    closeHistorySettingsPopup();
+    return;
+  }
+
+  const popup = document.createElement('div');
+  popup.className = 'history-settings-popup';
+  popup.innerHTML = `
+    <div class="history-settings-header">History Settings</div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Record every (s)</label>
+      <input type="number" class="history-settings-input" id="hs-interval"
+             min="10" max="86400" placeholder="600">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Sample duration (s)</label>
+      <input type="number" class="history-settings-input" id="hs-duration"
+             min="1" max="300" placeholder="10">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label" title="Each record averages this many samples taken over the sample duration">Samples per record</label>
+      <input type="number" class="history-settings-input" id="hs-count"
+             min="1" max="100" placeholder="5">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Min between rec. (s)</label>
+      <input type="number" class="history-settings-input" id="hs-min-interval"
+             min="0" max="3600" placeholder="60">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Ping enabled</label>
+      <input type="checkbox" class="history-settings-checkbox" id="hs-ping-enabled" checked>
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label" title="Record the top N processes by CPU and by memory (plus any using a GPU) in each history record">Log top processes</label>
+      <input type="checkbox" class="history-settings-checkbox" id="hs-processes-enabled">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Top N processes</label>
+      <input type="number" class="history-settings-input" id="hs-process-count"
+             min="1" max="50" placeholder="10">
+    </div>
+    <div class="history-settings-row">
+      <label class="history-settings-label">Password</label>
+      <input type="password" class="history-settings-input" id="hs-password"
+             placeholder="Required">
+    </div>
+    <div class="history-settings-buttons">
+      <button class="history-settings-btn history-settings-btn--reset" id="hs-reset">
+        Reset to Default
+      </button>
+      <button class="history-settings-btn history-settings-btn--confirm" id="hs-confirm">
+        Confirm
+      </button>
+    </div>
+    <div class="history-settings-status" id="hs-status"></div>
+    <div class="hw-note" id="hs-storage"></div>
+  `;
+
+  document.body.appendChild(popup);
+  historySettingsPopup = popup;
+
+  // Position below the History label
+  const label = document.querySelector('.history-controls-label');
+  const rect = label.getBoundingClientRect();
+  popup.style.top = (rect.bottom + 6) + 'px';
+  popup.style.left = rect.left + 'px';
+
+  // Defaults in the HTML are not the server's settings. Keep the form disabled
+  // until this popup's read succeeds so an early Confirm cannot overwrite them.
+  setHistorySettingsDisabled(popup, true);
+  popup.querySelector('#hs-status').textContent = 'Loading settings...';
+  loadHistorySettings(popup);
+
+  // Wire up buttons
+  popup.querySelector('#hs-confirm').addEventListener('click', () => submitHistorySettings(popup));
+  popup.querySelector('#hs-reset').addEventListener('click', () => resetHistorySettings(popup));
+
+  // Close on outside click (delayed to avoid immediate trigger)
+  setTimeout(() => {
+    if (historySettingsPopup === popup) document.addEventListener('mousedown', historySettingsOutsideClick);
+  }, 0);
+}
+
+function closeHistorySettingsPopup(popup = historySettingsPopup) {
+  if (popup && historySettingsPopup === popup) {
+    popup.remove();
+    historySettingsPopup = null;
+    document.removeEventListener('mousedown', historySettingsOutsideClick);
+  }
+}
+
+function historySettingsOutsideClick(e) {
+  if (historySettingsPopup && !historySettingsPopup.contains(e.target)) {
+    closeHistorySettingsPopup();
+  }
+}
+
+function setHistorySettingsDisabled(popup, disabled) {
+  popup.querySelectorAll('input, button').forEach(el => { el.disabled = disabled; });
+}
+
+function fillHistorySettings(popup, data) {
+  popup.querySelector('#hs-interval').value = data.record_interval;
+  popup.querySelector('#hs-duration').value = data.sample_duration;
+  popup.querySelector('#hs-count').value = data.sample_count ?? '';
+  popup.querySelector('#hs-min-interval').value = data.min_record_interval;
+  popup.querySelector('#hs-ping-enabled').checked = data.ping_enabled;
+  popup.querySelector('#hs-processes-enabled').checked = !!data.processes_enabled;
+  popup.querySelector('#hs-process-count').value = data.process_count ?? '';
+  const storage = popup.querySelector('#hs-storage');
+  if (storage) storage.textContent = data.storage ? (data.storage.error ? 'History storage measurement incomplete: ' + data.storage.error : `${(data.storage.bytes / 1048576).toFixed(1)} MiB in ${data.storage.files} history files and archives. Kept indefinitely.`) : '';
+}
+
+async function loadHistorySettings(popup = historySettingsPopup) {
+  if (!popup) return;
+  const { data, ok } = await safeFetch('/api/history/settings', {});
+  if (historySettingsPopup !== popup) return;
+  const status = popup.querySelector('#hs-status');
+  if (!ok) {
+    status.textContent = 'Could not load settings. Close and reopen to retry.';
+    status.className = 'history-settings-status history-settings-status--error';
+    return;
+  }
+  fillHistorySettings(popup, data);
+  popup.settingsDefaults = data.defaults;
+  if (data.editable === false) {
+    setHistorySettingsDisabled(popup, true);
+    status.textContent = data.detail || 'Settings are read-only on this backend. Edit its config file to change them.';
+    status.className = 'history-settings-status';
+    return;
+  }
+  setHistorySettingsDisabled(popup, false);
+  status.textContent = '';
+
+  if (!data.password_configured) {
+    status.textContent = 'No password configured on server';
+    status.className = 'history-settings-status history-settings-status--error';
+  }
+}
+
+async function submitHistorySettings(popup = historySettingsPopup) {
+  if (!popup || historySettingsPopup !== popup || popup.querySelector('#hs-confirm').disabled) return;
+  const interval = popup.querySelector('#hs-interval').value;
+  const duration = popup.querySelector('#hs-duration').value;
+  const count = popup.querySelector('#hs-count').value;
+  const minInterval = popup.querySelector('#hs-min-interval').value;
+  const password = popup.querySelector('#hs-password').value;
+  const status = popup.querySelector('#hs-status');
+
+  if (!password) {
+    status.textContent = 'Password is required';
+    status.className = 'history-settings-status history-settings-status--error';
+    return;
+  }
+
+  const body = { password };
+  if (interval) body.record_interval = parseInt(interval);
+  if (duration) body.sample_duration = parseInt(duration);
+  if (count) body.sample_count = parseInt(count);
+  if (minInterval !== '') body.min_record_interval = parseInt(minInterval);
+  body.ping_enabled = popup.querySelector('#hs-ping-enabled').checked;
+  body.processes_enabled = popup.querySelector('#hs-processes-enabled').checked;
+  const processCount = popup.querySelector('#hs-process-count').value;
+  if (processCount) body.process_count = parseInt(processCount);
+
+  setHistorySettingsDisabled(popup, true);
+  status.textContent = 'Saving settings...';
+  status.className = 'history-settings-status history-settings-status--info';
+  let saved = false;
+  try {
+    const resp = await fetch('/api/history/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (historySettingsPopup !== popup) return;
+
+    if (resp.ok) {
+      saved = true;
+      status.textContent = 'Settings updated';
+      status.className = 'history-settings-status history-settings-status--success';
+      popup.querySelector('#hs-password').value = '';
+      fillHistorySettings(popup, data);
+      setTimeout(() => closeHistorySettingsPopup(popup), 1200);
+    } else {
+      const msg = data.details ? data.details.join(', ') : data.error;
+      status.textContent = msg;
+      status.className = 'history-settings-status history-settings-status--error';
+    }
+  } catch (e) {
+    if (historySettingsPopup !== popup) return;
+    status.textContent = 'Network error';
+    status.className = 'history-settings-status history-settings-status--error';
+  } finally {
+    if (historySettingsPopup === popup && !saved) setHistorySettingsDisabled(popup, false);
+  }
+}
+
+function resetHistorySettings(popup = historySettingsPopup) {
+  if (!popup || historySettingsPopup !== popup || popup.querySelector('#hs-confirm').disabled || !popup.settingsDefaults) return;
+  // The initial GET includes defaults, so Reset needs no second request that
+  // could finish after the user edits or closes this form.
+  fillHistorySettings(popup, popup.settingsDefaults);
+  const status = popup.querySelector('#hs-status');
+  status.textContent = 'Defaults loaded \u2014 enter password and confirm';
+  status.className = 'history-settings-status history-settings-status--info';
+}
+
+// Middle-click on History label opens settings popup
+document.querySelector('.history-controls-label')?.addEventListener('auxclick', (e) => {
+  if (e.button === 1) {
+    e.preventDefault();
+    createHistorySettingsPopup();
+  }
+});
+
+// Suppress browser auto-scroll on middle-click
+document.querySelector('.history-controls-label')?.addEventListener('mousedown', (e) => {
+  if (e.button === 1) {
+    e.preventDefault();
+  }
+});

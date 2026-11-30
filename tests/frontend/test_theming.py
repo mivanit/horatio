@@ -9,7 +9,7 @@ from pathlib import Path
 from tests.support import ROOT
 
 STYLE: Path = ROOT / "static" / "style.css"
-# Set inline by app.js at runtime, not in :root.
+# Set inline by cards.js at runtime, not in :root.
 RUNTIME_VARS: frozenset[str] = frozenset({"--grid-columns"})
 COLOR_LITERAL: re.Pattern[str] = re.compile(
     r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(", re.I

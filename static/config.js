@@ -507,7 +507,7 @@ const HISTORY_METRICS = {
   'gpu-mem': { name: 'GPU Memory', color: getCssColor('--color-gpu-mem'), unit: '%', hasUnitToggle: true, altUnit: ' GB', perDevice: true },
   // sideField: /api/history leaves this record field out (it is heavy); the card fetches it alone.
   temps: { name: 'Temperatures', color: getCssColor('--color-warning'), unit: '°C', perDevice: true, sideField: 'temps' },
-  // modeToggle: one button that switches the card into an alternative drawing (app.js createHistoryChart).
+  // modeToggle: one button that switches the card into an alternative drawing (history.js createHistoryChart).
   fans: { name: 'Fan Speeds', color: getCssColor('--color-download'), unit: ' RPM', perDevice: true,
           modeToggle: { mode: 'range', title: 'One band: min / median / mean / max of all fans' } },
   power: { name: 'Power', color: getCssColor('--color-upload'), unit: ' W', perDevice: true },
@@ -573,7 +573,7 @@ const HISTORY_METRICS = {
   },
   ping: { name: 'Ping', color: getCssColor('--color-ping-0'), unit: ' ms', multiLine: true, hasMinMax: true },
   // grid: not a chart. The card draws passed / failed checks per time bucket from this
-  // endpoint (app.js servicesGridHTML); the data is not in the history records.
+  // endpoint (alarms.js servicesGridHTML); the data is not in the history records.
   services: { name: 'Services', color: getCssColor('--color-success'), unit: '', grid: '/api/services/history' },
   alarms: { name: 'Alarm', color: getCssColor('--color-warning'), unit: '', grid: '/api/alarms/history' },
   // Needs per-process logging on (History Settings); one line per process name.

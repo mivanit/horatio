@@ -1,0 +1,534 @@
+// Shared dashboard constants and the cards that show one snapshot: load, CPU,
+// GPU, system, IP, mail, Drive Health, ZFS and Drives. Hardware hints too.
+
+// Load threshold constant
+const LOAD_WARN_THRESHOLD = 0.7;
+
+// Grid layout
+const DEFAULT_MAX_COLUMNS = 3;
+
+// Default ping targets (fallback when config.json doesn't define ping_targets)
+const DEFAULT_PING_TARGETS = [
+  { address: '8.8.8.8', label: 'WAN' },
+  { address: '192.168.1.1', label: 'LAN' }
+];
+
+// Get CSS class for load value based on core count
+function getLoadClass(val, cores) {
+  if (val >= cores) return 'load-crit';
+  if (val >= cores * LOAD_WARN_THRESHOLD) return 'load-warn';
+  return 'load-ok';
+}
+
+// Set the grid column count. The `.grid` spans ~90% of the available width in
+// CSS; this just sets how many equal columns fill it (via the --grid-columns
+// custom property that grid-template-columns reads).
+function updateGridColumns(grid, maxCols) {
+  grid.style.setProperty('--grid-columns', maxCols);
+}
+
+// Initialize max columns control
+function initMaxColumns() {
+  const btn = document.getElementById('max-columns');
+  const grid = document.querySelector('.grid');
+  const saved = lsGet('maxColumns');
+  let maxCols = saved ? parseInt(saved) : DEFAULT_MAX_COLUMNS;
+
+  btn.textContent = maxCols;
+  updateGridColumns(grid, maxCols);
+
+  btn.addEventListener('click', () => {
+    createDropdownPicker(btn, {
+      options: [1, 2, 3, 4, 5, 6].map(n => ({ value: n, label: String(n) })),
+      currentValue: maxCols,
+      onSelect: (val) => {
+        maxCols = val;
+        btn.textContent = val;
+        lsSet('maxColumns', val);
+        updateGridColumns(grid, val);
+      },
+      custom: { type: 'int', min: 1, max: 32, placeholder: 'cols' },
+    });
+  });
+}
+
+// Fill history arrays with nulls for gap periods
+function fillHistoryGaps(count) {
+  const arrays = [
+    history.cpu, history.mem, history.swap,
+    history.netIn, history.netOut,
+    history.diskRead, history.diskWrite,
+    history.cpuCoresMin, history.cpuCoresMedian, history.cpuCoresMax,
+    ...(history.pings || [])
+  ];
+
+  for (let i = 0; i < count; i++) {
+    // Gaps are unmeasured, so don't invent sample times for them. An in-flight
+    // poll may have finished during the pause and already added a real sample.
+    arrays.forEach(arr => pushHistory(arr, null, null));
+
+    // Mark the slot as "not measured" so the ping loss band doesn't render the
+    // gap as a 100%-loss outage.
+    pushHistory(history.pingGap, true, null);
+
+    // GPU and per-drive disk arrays (dynamic)
+    [...history.gpus, ...history.gpuMems, ...history.diskDriveReads, ...history.diskDriveWrites,
+      ...history.netIfaceIns, ...history.netIfaceOuts].forEach(arr => {
+      pushHistory(arr, null, null);
+    });
+  }
+  updatePingLossBand();
+}
+
+// Render functions for cached cards
+function renderGpuInfo(data) {
+  const gpuInfoCard = document.getElementById('gpu-info-card');
+  const gpuInfoContent = document.getElementById('gpu-info-content');
+  gpuInfoCard.style.display = '';
+
+  // /api/gpu-info is always a list: empty when nvidia-smi is missing or failed.
+  if (data && Array.isArray(data) && data.length > 0) {
+    gpuInfoContent.innerHTML = data.map(g => {
+      const shortName = escapeHtml(abbreviateGpuName(g.name));
+      const utilization = Number.isFinite(g.utilization) ? Math.round(g.utilization) : '--';
+      const temperature = Number.isFinite(g.temperature) ? Math.round(g.temperature) : '--';
+      const memUsedGiB = Number.isFinite(g.memory_used) ? (g.memory_used / 1024).toFixed(1) : '--';
+      const memTotalGiB = Number.isFinite(g.memory_total) ? (g.memory_total / 1024).toFixed(1) : '--';
+      const powerStr = g.power_draw != null && g.power_limit != null
+        ? `<span>${Math.round(g.power_draw)} / ${Math.round(g.power_limit)} W</span>` : '';
+      return `<div class="info-item">
+        <div class="info-name">GPU ${g.index}: ${shortName}</div>
+        <div class="info-details">
+          <span>Util: ${utilization}%</span>
+          <span>Temp: ${temperature}°C</span>
+          ${powerStr}
+        </div>
+        <div class="info-details">
+          <span>Mem: ${memUsedGiB} / ${memTotalGiB} GB</span>
+          <span>Driver: ${escapeHtml(g.driver_version)}</span>
+          ${g.cuda_version ? `<span>CUDA: ${escapeHtml(g.cuda_version)}</span>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+    updateCardNoData('gpu-info', true);
+  } else {
+    // No GPUs detected (empty array)
+    gpuInfoContent.innerHTML = '<div class="info-item">No GPUs detected</div>';
+    updateCardNoData('gpu-info', true);
+  }
+  updateCacheDisplay('gpu-info', 'gpuInfo');
+}
+
+function renderCpuInfo(data) {
+  const cpuInfoCard = document.getElementById('cpu-info-card');
+  const cpuInfoContent = document.getElementById('cpu-info-content');
+  if (data && data.model) {
+    cpuInfoCard.style.display = '';
+    const cache = data.l3_cache ? `L3: ${escapeHtml(data.l3_cache)}` :
+                  data.cache_size ? `Cache: ${escapeHtml(data.cache_size)}` : '';
+    cpuInfoContent.innerHTML = `<div class="info-item">
+      <div class="info-name">${escapeHtml(data.model)}</div>
+      <div class="info-details">
+        <span>${data.physical_cores} cores / ${data.logical_cores} threads</span>
+        ${cache ? `<span>${cache}</span>` : ''}
+      </div>
+    </div>`;
+    updateCardNoData('cpu-info', true);
+  } else {
+    updateCardNoData('cpu-info', true);   // hidden, not failed: must not count as "Partial"
+    cpuInfoCard.style.display = 'none';
+  }
+  updateCacheDisplay('cpu-info', 'cpuInfo');
+}
+
+function renderSystemInfo(data, uptimeStr) {
+  const systemInfoContent = document.getElementById('system-info-content');
+  if (data) {
+    const hostname = escapeHtml(data.hostname || 'Unknown');
+    const osName = escapeHtml(data.linux_distro || data.os_name || 'Unknown OS');
+    const kernel = escapeHtml(data.os_version || '');
+    systemInfoContent.innerHTML = `<div class="info-item">
+      <div class="system-info-hostname">${hostname}</div>
+      <div class="info-details system-info-details">
+        <span>${osName}</span>
+        ${kernel ? `<span>Kernel: ${kernel}</span>` : ''}
+      </div>
+      <div class="system-info-uptime">Uptime: ${escapeHtml(uptimeStr || '--')}</div>
+    </div>`;
+    updateCardNoData('system-info', true);
+  }
+  updateCacheDisplay('system-info', 'systemInfo');
+}
+
+function renderIpInfo(data) {
+  const content = document.getElementById('ip-info-content');
+  if (!data || (!data.lan?.length && !data.public?.ipv4 && !data.tailscale?.ipv4)) {
+    content.innerHTML = '<div class="info-item">No IP data available</div>';
+    updateCardNoData('ip-info', false);
+    updateCacheDisplay('ip-info', 'ipInfo');
+    return;
+  }
+
+  function ipSpan(addr) {
+    return `<span class="ip-copyable" data-ip="${escapeHtml(addr)}" title="Click to copy">${escapeHtml(addr)}</span>`;
+  }
+
+  function ipLines(label, addr) {
+    if (!addr) return '';
+    if (Array.isArray(addr)) return addr.map(a => ipLines(label, a)).join('');
+    return `<div class="ip-line"><span class="ip-label">${escapeHtml(label)}</span>${ipSpan(addr)}</div>`;
+  }
+
+  function ipSection(name, v4, v6) {
+    const lines = ipLines('IPv4', v4) + ipLines('IPv6', v6);
+    if (!lines) return '';
+    return `<div class="info-item"><div class="info-name">${escapeHtml(name)}</div>${lines}</div>`;
+  }
+
+  let html = '';
+
+  // LAN interfaces
+  if (data.lan && data.lan.length > 0) {
+    html += data.lan.map(iface =>
+      ipSection(`LAN (${iface.interface})`, iface.ipv4, iface.ipv6)
+    ).join('');
+  }
+
+  // Public
+  if (data.public) {
+    if (data.public.error) {
+      html += `<div class="info-item"><div class="info-name">Public</div>` +
+        `<div class="ip-line"><span class="text-warning">${escapeHtml(data.public.error)}</span></div></div>`;
+    } else {
+      html += ipSection('Public', data.public.ipv4, data.public.ipv6);
+    }
+  }
+
+  // Tailscale
+  if (data.tailscale) {
+    html += ipSection('Tailscale', data.tailscale.ipv4, data.tailscale.ipv6);
+  }
+
+  content.innerHTML = html;
+  updateCardNoData('ip-info', true);
+  updateCacheDisplay('ip-info', 'ipInfo');
+}
+
+// System Mail card. `data` is the HTTP 200 body of /api/mail: `status` is
+// ok / missing / error, `messages` the newest 10 (subject + date only; the full
+// text is read with mail(1) on the host). Alarms live in the Hardware card, so
+// this card never turns orange.
+function renderMail(data) {
+  const content = document.getElementById('mail-content');
+  const messages = Array.isArray(data?.messages) ? data.messages : [];
+  const count = Number.isFinite(data?.count) ? data.count : messages.length;
+
+  let html = '';
+  let errored = false;
+
+  if (data?.status === 'missing') {
+    // Expected before the MTA is set up: not an error, nothing to alert on.
+    html = `<div class="info-item mail-muted">No mail spool yet (${escapeHtml(data.path || '')})</div>`;
+  } else if (data?.status === 'error') {
+    // A malformed message is reported, never skipped: the spool itself is still
+    // readable with mail(1), so say how.
+    const detail = data.detail ? `: ${escapeHtml(data.detail)}` : '';
+    html = `<div class="info-item text-error">Cannot read ${escapeHtml(data.path || 'the mail spool')}${detail}</div>` +
+      '<div class="info-item mail-muted">read it directly: mail(1) on the server</div>';
+    errored = true;
+  } else if (count === 0) {
+    html = '<div class="info-item text-success">No mail</div>';
+  } else {
+    // Readable spool. Any message the server could not parse is kept as a red row
+    // (never dropped); if there are any, the whole card also goes red and the count
+    // line says how many — but every readable message and the full count still show.
+    // Goal: obvious, nothing hidden.
+    const unreadable = Number.isFinite(data?.unreadable)
+      ? data.unreadable
+      : messages.filter(m => m.error).length;
+    const lines = messages.map(m => {
+      const when = m.date_epoch != null ? new Date(m.date_epoch * 1000).toLocaleString() : 'unknown date';
+      return `<div class="mail-line${m.error ? ' text-error' : ''}"><span class="mail-date">${escapeHtml(when)}</span>` +
+        `<span class="mail-subject">${escapeHtml(m.subject)}</span></div>`;
+    }).join('');
+    const countLine = `${count} message${count === 1 ? '' : 's'}` +
+      (unreadable ? ` — ${unreadable} unreadable` : '');
+    html = `<div class="info-item">
+      <div class="${unreadable ? 'text-error' : ''}">${countLine}</div>
+      ${lines}
+      <div class="mail-line mail-muted">read the full text: mail(1) on the server</div>
+    </div>`;
+    if (unreadable > 0) errored = true;
+  }
+
+  content.innerHTML = html;
+  // Flag the card red (and Partial in the header) on a real unreadable spool OR any
+  // message the server could not parse — surfacing failures is the whole point.
+  updateCardNoData('mail', !errored);
+  // On a readable spool the auto "No data for Ns" corner label is false (the card
+  // has data); replace it with the unreadable count.
+  if (errored && data?.status !== 'error') {
+    const nd = document.querySelector('[data-card-id="mail"] .no-data-text');
+    if (nd) nd.textContent = `${messages.filter(m => m.error).length} unreadable`;
+  }
+  updateCacheDisplay('mail', 'mail');
+}
+
+// Hardware diagnostic hints
+const HW_HINTS = [
+  [/^SEL: .*memory/, 'sudo ipmitool sel elist | grep -i ecc'],
+  [/^SEL: /, 'sudo ipmitool sel elist'],
+  [/^ECC: /, 'sudo ras-mc-ctl --errors'],
+  [/^(sd[a-z]+|nvme\d+n\d+)[ :(]/, m => `sudo smartctl --all /dev/${m[1]}`],
+  [/^(md\d+): /, m => `cat /proc/mdstat; sudo mdadm --detail /dev/${m[1]}`],
+  // The backup unit is whatever timer the collector's config names (state.json backup.timer).
+  [/^backup: /, (m, data) => `journalctl --unit ${backupService(data?.backup?.timer)} --since -2days`],
+  [/^journal: /, 'journalctl --priority err --since -24hours'],
+  [/^unit failed: (\S+)/, m => `systemctl status ${m[1]}`],
+  [/^collector: /, 'systemctl status horatio-collect.service horatio-sensors.service'],
+  [/^fans: |: status /, 'sudo ipmitool sdr type fan; sudo ipmitool sdr type temperature'],
+  [/^GPU \d+: /, 'nvidia-smi -q -d TEMPERATURE,PERFORMANCE'],
+];
+function hwHint(alarm, data) {
+  for (const [re, hint] of HW_HINTS) {
+    const m = alarm.match(re);
+    if (m) return typeof hint === 'function' ? hint(m, data) : hint;
+  }
+  return '';
+}
+// "system-backup.timer" -> "system-backup.service" (the oneshot the timer fires).
+function backupService(timer) {
+  return (timer || 'backup.timer').replace(/\.timer$/, '.service');
+}
+
+// The sensors snapshot's own age: the collector's age_sec at fetch time plus the time since.
+function sensorsAgeText() {
+  const c = dataCache.sensors;
+  if (!c?.data || c.data.age_sec == null || !c.lastUpdate) return '';
+  return `sensors ${formatTimeAgo(c.lastUpdate - c.data.age_sec * 1000)}`;
+}
+
+// Drive Health card: one row per PHYSICAL drive from the same snapshot, with what
+// it holds (a partition's mount, or "md0 -> /mnt/storage" for an array member),
+// then the arrays. Mounts are on Drive Usage; this is the SMART side.
+function renderDriveHealth(data) {
+  const content = document.getElementById('drive-health-content');
+  const collector = 'horatio-collect.timer';
+  const ageEl = document.querySelector('#drive-health-card .cache-time');
+
+  if (data?.status === 'missing' && !data.physical_drives?.length) {
+    setHtml(content, `<div class="info-item mail-muted">${data.expected === false ? 'Hardware collector not configured.' : `No health snapshot yet; is ${collector} installed?`}</div>`);
+    ageEl.textContent = '';
+    updateCardNoData('drive-health', true);
+    updateCardWarning('drive-health', data.expected === false ? 0 : 1, 0);
+    updateCardCritical('drive-health', false);
+    return;
+  }
+  if (data?.status === 'error' && !data.physical_drives?.length) {
+    setHtml(content, `<div class="info-item text-error">Cannot read the ${collector} snapshot${data.detail ? `: ${escapeHtml(data.detail)}` : ''}</div>`);
+    ageEl.textContent = '';
+    updateCardNoData('drive-health', false);
+    updateCardCritical('drive-health', false);
+    return;
+  }
+
+  const info = Array.isArray(data?.info) ? data.info : [];
+  const absent = data.status === 'missing' && data.expected === false;
+  const stale = data.status !== 'ok' && !absent;
+  ageEl.textContent = absent ? 'Collector not configured' : snapshotAgeText(data) + (stale ? ` (${data.status || 'unavailable'})` : '');
+  let bad = 0;
+
+  const gb = bytes => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;
+  const pill = (cls, text) => `<span class="hw-pill ${cls}">${escapeHtml(text)}</span>`;
+
+  const drives = (Array.isArray(data.physical_drives) ? data.physical_drives : Array.isArray(data.drives) ? data.drives : []).map(d => {
+    const old = d.health_status ? d.health_status !== 'ok' : stale;
+    let verdict;
+    if (old && (d.passed != null || d.self_tests)) verdict = pill('hw-pill-muted', 'last observed: ' + (d.self_tests?.failed ? 'test failed' : d.passed === false ? 'FAILED' : d.passed === true ? 'passed' : 'unknown'));
+    else if (d.standby) verdict = pill('hw-pill-muted', 'asleep');
+    else if (d.error) { verdict = pill('hw-pill-bad', 'error'); bad++; }
+    else if (d.health_status && d.health_status !== 'ok') verdict = pill('hw-pill-muted', 'health ' + d.health_status);
+    else if (d.self_tests?.failed) { verdict = pill('hw-pill-bad', 'test failed'); bad++; }
+    else if (d.passed === true) verdict = pill('hw-pill-ok', 'passed');
+    else if (d.passed === false) { verdict = pill('hw-pill-bad', 'FAILED'); bad++; }
+    else verdict = pill('hw-pill-muted', 'unknown');
+    const holds = Array.isArray(d.holds) ? d.holds : [];
+    // physical_rows has already excluded stale or replaced-device temperatures.
+    // Use the same descriptor and configured limit as the Temperatures card.
+    const rawTemp = Array.isArray(data.measurements)
+      ? data.measurements.find(row => row.source === 'smart' && row.metric === 'temps' && row.label === d.device)
+      : legacyDriveTemperature(d);
+    const tempReading = rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
+    const temp = tempReading && Number.isFinite(tempReading.value)
+      ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
+    const usage = `<span id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
+    const model = [d.model, d.size_bytes ? gb(d.size_bytes) : ''].filter(Boolean).join(' · ');
+    // Second line: what it holds, grown defects (SAS only, red past the config baseline),
+    // and the collector's notes about this drive ("no self-test on record").
+    const sub = [];
+    if (d.collector_only) sub.push('Collector report; not associated with current inventory');
+    if (holds.length) sub.push(escapeHtml(holds.join(', ')));
+    else sub.push('Membership unavailable');
+    const tests = d.self_tests;
+    if (tests) {
+      const last = tests.last_long || tests.last_successful_long;
+      const testLabel = tests.last_long || !tests.last_successful_long ? 'Last long test' : 'Last observed successful long test';
+      const age = Number.isFinite(tests.age_powered_hours) ? `at least ${(tests.age_powered_hours / 24).toFixed(1)} powered days since successful long test` : 'successful long-test age unknown';
+      const policy = tests.max_days === null ? 'overdue warning disabled' : `limit ${tests.max_days}d`;
+      sub.push(escapeHtml(`${old ? 'At last observation — ' : ''}${testLabel}: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (${policy})`));
+      if (tests.in_progress) sub.push(old ? 'Self-test was in progress' : 'Self-test in progress');
+      if (tests.overdue && !old) bad++;
+    } else if (!d.standby) sub.push('Self-test evidence unavailable');
+    if (d.grown_defect_list != null) {
+      // SAS: sectors remapped since the factory, against the baseline recorded in the
+      // collector's config; the alarm (and the red) is growth past that baseline.
+      const base = d.grown_defect_baseline;
+      const over = base != null && d.grown_defect_list > base;
+      sub.push(`<span class="${over ? 'text-bad' : ''}">${d.grown_defect_list} grown defects (${
+        over ? `+${d.grown_defect_list - base} over baseline ${base}` : `baseline ${base ?? '?'}`})</span>`);
+    }
+    info.filter(i => i.startsWith(`${d.device}: `) && !i.endsWith(': standby'))
+      .forEach(i => sub.push(escapeHtml(i.slice(d.device.length + 2))));
+    if (d.error) sub.push(escapeHtml(d.error));
+    return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
+      `<div class="drive-tile-main">` +
+        `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
+        `<span class="drive-tile-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span>` +
+        `<span>${temp}</span><span>${usage}</span><span>${verdict}</span>` +
+      `</div>` +
+      (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
+      `</div>`;
+  });
+
+  const arrays = (Array.isArray(data.md) ? data.md : []).map(a => {
+    const degraded = a.degraded != null && String(a.degraded) !== '0';
+    if (degraded) bad++;
+    let state = a.array_state ?? 'unknown';
+    if (degraded) state += `, ${a.degraded} missing`;
+    if (a.sync_action && a.sync_action !== 'idle') state += `, ${a.sync_action}`;
+    const members = (Array.isArray(a.members) ? a.members : []).map(m => {
+      const mstate = Array.isArray(m.state) ? m.state.join('+') : (m.state ?? '?');
+      const errs = m.errors != null && String(m.errors) !== '0' ? ` errors ${m.errors}` : '';
+      return `${m.name} ${mstate}${errs}`;
+    }).join(', ');
+    const ok = !degraded && (a.array_state === 'clean' || a.array_state === 'active');
+    return `<div class="hw-row"><span class="drive-tile-dev">${escapeHtml(a.name)}</span> ${escapeHtml(a.level ?? '')} ` +
+      pill(ok ? 'hw-pill-ok' : 'hw-pill-bad', state) + (members ? ` <span class="hw-holds">${escapeHtml(members)}</span>` : '') + '</div>';
+  });
+
+  setHtml(content, (drives.length ? `<div class="hw-heading">Drives</div>${drives.join('')}` : '') +
+    hwSection('Arrays', arrays) ||
+    '<div class="info-item mail-muted">no drives in the snapshot</div>');
+  updateCardNoData('drive-health', true);
+  // Bad drive or degraded array: red. Stale snapshot: orange.
+  updateCardCritical('drive-health', bad > 0);
+  updateCardWarning('drive-health', stale ? 1 : 0, 0);
+  renderDriveRates(data);
+}
+
+function renderDriveRates(data = getCache('storageHealth')) {
+  const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
+  for (const d of data?.physical_drives || data?.drives || []) {
+    const el = document.getElementById(`drive-rate-${encodeURIComponent(d.id || d.device)}`);
+    if (!el) continue;
+    const io = !d.collector_only && liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
+    el.textContent = `↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s`;
+  }
+}
+
+// Click-to-copy handler for IP addresses
+function copyToClipboard(text) {
+  if (navigator.clipboard) {
+    return navigator.clipboard.writeText(text);
+  }
+  // Fallback for non-secure contexts (HTTP)
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+  return Promise.resolve();
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('.ip-copyable');
+  if (!el) return;
+  const ip = el.dataset.ip;
+  if (!ip) return;
+  copyToClipboard(ip).then(() => {
+    el.classList.add('copied');
+    setTimeout(() => el.classList.remove('copied'), 600);
+  });
+});
+
+function renderZfs(data) {
+  const card = document.querySelector('[data-card-id="zfs"]');
+  const content = document.getElementById('zfs-content');
+  if (!card || !content) return;
+  card.style.display = data?.status === 'absent' ? 'none' : '';
+  if (data?.status === 'absent') { updateCardNoData('zfs', true); return; }
+  const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+  const rows = (data?.pools || []).map(p => {
+    const percent = Number.isFinite(p.percent) ? `${p.percent}%` : '--';
+    const severity = p.capacity_severity;
+    const scan = p.scan ? `${p.scan.function || 'scan'} ${p.scan.state || 'unknown'}` : 'scrub evidence unavailable';
+    return `<div class="drive-usage-item"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.state || 'unknown')}</span></div>`
+      + `<div class="${severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : ''}">${bytes(p.used_bytes)} allocated / ${bytes(p.size_bytes)} · ${percent}</div>`
+      + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)} · device errors ${Number.isFinite(p.errors) ? p.errors : '--'} · data errors ${Number.isFinite(p.data_errors) ? p.data_errors : '--'}</div></div>`;
+  });
+  const snapshots = (data?.snapshots || []).map(s => {
+    const age = Number.isFinite(s.age_seconds) ? `${(s.age_seconds / 3600).toFixed(1)} h ago` : 'age unknown';
+    return `<div class="hw-row"><strong>${escapeHtml(s.dataset)}</strong>: ${escapeHtml(s.status)} · ${age}`
+      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot observed')} · limit ${s.max_age_hours} h + ${s.grace_minutes} min grace</div></div>`;
+  });
+  const state = data?.status || 'pending';
+  const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
+  const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(data?.partial ? 'partial' : state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
+  const alarms = data?.alarms;
+  const findings = (alarms || []).map(row => hwRow(row.severity === 'warning' ? 'text-warning' : 'text-error', row.text)).join('');
+  setHtml(content, note + findings + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
+  updateCardNoData('zfs', !!data);
+  updateCardCritical('zfs', Array.isArray(alarms) ? alarms.some(row => row.severity !== 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
+  updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
+}
+
+function renderDrives(data) {
+  const driveUsageCard = document.getElementById('drive-usage-card');
+  const driveUsageContent = document.getElementById('drive-usage-content');
+  if (data && Array.isArray(data) && data.length > 0) {
+    driveUsageCard.style.display = '';
+    driveUsageContent.innerHTML = data.map(drive => {
+      const usedBytes = drive.used;
+      const totalBytes = drive.size;
+      const percent = Number.isFinite(drive.percent) ? drive.percent : null;
+      const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+      const zfs = drive.fs_type === 'zfs';
+      const space = zfs ? `${bytes(usedBytes)} referenced · ${bytes(drive.free)} available` : `${bytes(usedBytes)} / ${bytes(totalBytes)} · ${bytes(drive.free)} available`;
+      const mountPoint = escapeHtml(drive.name || drive.mnt_point || 'Unknown');
+      const color = getDriveUsageColor(percent);
+      return `<div class="drive-usage-item">
+        <div class="drive-usage-header">
+          <span class="drive-usage-mount">${mountPoint}</span>
+          <span class="drive-usage-stats">${space}</span>
+        </div>
+        ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
+        <div class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</div>
+        <div class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</div>
+        <div class="mail-muted">Filesystem I/O: ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
+          ? `↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s (dataset counters)`
+          : escapeHtml(drive.io_status || 'unsupported') + ' (no current independent reading)'}</div>
+      </div>`;
+    }).join('');
+    updateCardNoData('drive-usage', true);
+    // Running out of inodes fails writes just like running out of space.
+    const maxDrivePercent = Math.max(...data.map(d => Math.max(d.percent || 0, d.inodes_percent || 0)));
+    updateCardWarning('drive-usage', maxDrivePercent, thresholds.disk_percent);
+  } else {
+    updateCardNoData('drive-usage', true);   // hidden, not failed: must not count as "Partial"
+    driveUsageCard.style.display = 'none';
+  }
+  updateCacheDisplay('drive-usage', 'drives');
+}

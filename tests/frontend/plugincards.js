@@ -6,7 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', '..', 'static', name), 'utf8');
-const app = read('app.js'), config = read('config.js'), plugin = read('plugincards.js');
+// app.js and the files split from it, joined in the page's load order.
+const app = ['cards.js', 'processes.js', 'alarms.js', 'poll.js', 'history.js', 'app.js'].map(read).join('\n'), config = read('config.js'), plugin = read('plugincards.js');
 function between(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert(a >= 0 && b > a, `source markers: ${start} -> ${end}`);

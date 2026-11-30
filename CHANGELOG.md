@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Internal: `static/app.js` is split into `cards.js`, `processes.js`,
+  `alarms.js`, `poll.js`, `history.js` and `app.js`, loaded in that order by
+  `index.html`. Code moved whole and unchanged; `docs/development.md` ("Where
+  frontend code goes") says what goes where, and a test checks the load order.
+  The page now loads five more small scripts.
 - Plugin cards now refresh text rows and chart labels, restart an affected live
   trace when its unit changes, and keep series names separate from timestamps.
   Unexpected processing failures mark readings unavailable. Saved and reset card

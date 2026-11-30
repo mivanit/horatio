@@ -7,7 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const read = name => fs.readFileSync(path.join(__dirname, '..', '..', 'static', name), 'utf8');
-const app = read('app.js'), config = read('config.js'), charts = read('charts.js');
+// app.js and the files split from it, joined in the page's load order.
+const app = ['cards.js', 'processes.js', 'alarms.js', 'poll.js', 'history.js', 'app.js'].map(read).join('\n'), config = read('config.js'), charts = read('charts.js');
 function between(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert(a >= 0 && b > a, `source markers: ${start} -> ${end}`);
@@ -65,7 +66,7 @@ function liveContext(ids) {
     between(charts, '// config.json temp_labels', 'function abbreviateGpuName') +
     between(config, 'function animateValue', '// GPU colors') +
     between(config, 'function getCache', '// The CPU core temperatures') +
-    between(app, 'function fansHeader', '// Hardware diagnostic hints') +
+    between(app, 'function fansHeader', '// Polling: the slow poll') +
     between(app, 'function renderDriveRates', '// Click-to-copy handler') +
     between(app, 'function guard', 'async function fetchDataOnce'));
   return context;
@@ -122,7 +123,7 @@ function testStorageCards() {
   });
   context.document.querySelector = selector => selector.includes('cache-time') ? { textContent: '' } : context.elements.get('zfs-card');
   evaluate(context, between(app, 'function renderDriveHealth', '// Click-to-copy handler') +
-    between(app, 'function renderZfs', '// Helper to enrich'));
+    between(app, 'function renderZfs', '// The process table: per-process'));
   const physical = { id: 'wwid:A', device: 'sda', name: 'Pool disk', size_bytes: 8000000000000,
     passed: true, health_status: 'ok', holds: ['ZFS pool tank'], self_tests: { last_long: { result: 'aborted' },
       age_powered_hours: 200, max_days: 7, overdue: true } };
@@ -934,7 +935,7 @@ function testTempsWithoutSensors() {
 function testDriveUsageHidden() {
   const context = liveContext(['drive-usage-card', 'drive-usage-content']);
   context.updateCacheDisplay = () => {};
-  evaluate(context, between(app, 'function renderDrives', '// Helper to enrich'));
+  evaluate(context, between(app, 'function renderDrives', '// The process table: per-process'));
   context.statuses['drive-usage'] = false;  // e.g. an earlier failed fetch
   context.renderDrives([]);
   assert.equal(context.elements.get('drive-usage-card').style.display, 'none');
@@ -958,7 +959,7 @@ function testSensorFreshness() {
   context.document.querySelector = () => context.elements.get('snapshot-age');
   evaluate(context,
     between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
-    between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
+    between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll') +
     'function tickTemps() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
   const snapshot = { status: 'ok', age_sec: 299, alarms: [],
     temps: [{ label: 'BMC Board', value: 42 }], fans: [{ label: 'Fan1', value: 1200 }],
@@ -1010,7 +1011,7 @@ function testHardwareSince() {
   context.updateCardCritical = (id, bad) => { context.statuses.critical = bad; };
   context.updateCardWarning = (id, value) => { context.statuses.warning = value > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll'));
   const html = () => context.elements.get('hardware-content').innerHTML;
   const header = () => context.elements.get('hardware-value').textContent;
   const t = Math.floor(now / 1000);
@@ -1127,7 +1128,7 @@ function testHardwareMemoryRows() {
   context.hwHint = () => '';
   context.updateCardCritical = () => {};
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll'));
   const html = data => {
     context.renderHardware({ status: 'ok', age_sec: 30, alarms: [], info: [], ...data });
     return context.elements.get('hardware-content').innerHTML;
@@ -1296,7 +1297,7 @@ function testHardwareShowsServerSensorAlarms() {
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
   context.dataCache.sensors = { lastUpdate: 100000000, data: { status: 'ok', age_sec: 0, alarms: [] } };
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'missing', path: '/var/lib/horatio/state.json',
     sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
@@ -2291,7 +2292,7 @@ function testHardwareErrorKeepsServerFindings() {
   const critical = [];
   context.updateCardCritical = (id, on) => critical.push(on);
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll'));
   const fanAlarm = 'fan f71889ed fan1: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ status: 'error', detail: 'ts missing', sensor_alarms: [fanAlarm], sensor_notes: ['a hint'] });
   const html = context.elements.get('hardware-content').innerHTML;
@@ -2310,7 +2311,7 @@ function testHardwareIndependentSources() {
   context.updateCardCritical = (id, on) => { context.statuses.critical = on; };
   context.updateCardWarning = (id, count) => { context.statuses.warning = count > 0; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll') +
     between(app, 'function backupService', '// The sensors snapshot'));
   const item = (key, text) => ({ key, text, since: ts - 3600 });
   const held = (key, text) => ({ ...item(key, text), unchecked_since: ts - 120 });
@@ -2670,7 +2671,7 @@ async function testHistoryCapabilities() {
 async function testAlarmHistory() {
   const context = liveContext([]);
   context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll'));
   Object.assign(context, { HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     historyTicks: () => [{ value: 1000000, label: 'start' }, { value: 2000000, label: 'end' }] });
   const stamp = epoch => new Date(epoch * 1000).toISOString();
@@ -2925,7 +2926,7 @@ function testModernAlarmPresentation() {
   context.updateCardCritical = (_id, value) => { context.critical = value; };
   context.updateCardWarning = (_id, value) => { context.warning = value; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
-  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Hardware diagnostic hints') +
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll') +
     between(app, 'function backupService', '// The sensors snapshot'));
   const now = Date.now(), since = now / 1000 - 60;
   const current = { schema: 1, now: now / 1000, sources: {
@@ -3101,7 +3102,7 @@ async function testAlarmRetirement() {
 // The Fans header never compares RPM with a GPU fan's percent.
 function testFansHeader() {
   const context = liveContext([]);
-  evaluate(context, between(app, '// The Fans card\'s header', '// Hardware diagnostic hints'));
+  evaluate(context, between(app, '// The Fans card\'s header', '// Polling: the slow poll'));
   assert.equal(context.fansHeader([{ value: 1657 }, { value: 883 }]), '1657 RPM max');
   assert.equal(context.fansHeader([{ value: 1657 }, { value: 28, unit: '%' }]), '1657 RPM max · GPU 28% max');
   assert.equal(context.fansHeader([{ value: 40, unit: '%' }]), 'GPU 40% max');

@@ -1,7 +1,8 @@
 // Plugin cards (plugins/README.md): cards made at run time from /api/plugin-cards.
 // The server owns what a card holds (values, level, live chart window); this file
-// only draws it. Loaded after charts.js and before app.js; nothing here runs at
-// load. Calls into app.js (registerCard, guard, ...) happen once polling starts.
+// only draws it. Loaded after charts.js and before cards.js; nothing here runs at
+// load. Calls into later files (app.js's registerCard, poll.js's guard, ...)
+// happen once polling starts.
 
 // A full card id is "<entry>.<card>"; a placeholder (no good run yet) is "<entry>".
 const PLUGIN_CARD_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}(\.[a-z0-9][a-z0-9_-]{0,31})?$/;
