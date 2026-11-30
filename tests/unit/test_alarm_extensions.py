@@ -547,6 +547,7 @@ def test_zfs_identity_census_replaces_renamed_and_deleted_names(
         ),
         ("power_components", {"include": "CPU"}, False),
         ("power_components", {"exclude": [False]}, False),
+        ("power_components", {"exlude": ["rapl:DRAM 0"]}, False),
     ],
 )
 def test_alarm_expiry_and_power_configuration(

@@ -320,6 +320,11 @@ def test_setup_writes_private_file(
     # the box's address instead.
     notify.setup(path, answers("2", "http://localhost:2586", "", "", "none"))
     assert "enter http://<this box's address>:2586" in capsys.readouterr().out
+    assert json.loads(path.read_text())["token"] == "tk_abc", (
+        "an empty answer keeps the saved token"
+    )
+    notify.setup(path, answers("2", "", "", "none", "none"))
+    assert json.loads(path.read_text())["token"] is None, "none clears it"
 
     # Off removes the file.
     notify.setup(path, answers("3"))

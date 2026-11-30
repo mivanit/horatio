@@ -221,7 +221,8 @@ Without that meter, the headline shows `≥` the known component subtotal, or
 selected components. Inconsistent components exceeding a measured total cause
 the bar to show that total alone.
 
-`power_components` has optional `include` and `exclude` lists, both empty by default:
+`power_components` has optional `include` and `exclude` lists, both empty by
+default; any other key stops the server at startup:
 
 ```json
 "power_components": {

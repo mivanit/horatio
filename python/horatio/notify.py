@@ -427,9 +427,13 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     else:
         sys.exit("No change: choose 1, 2 or 3.")
     topic: str = ask(f"Topic [{default}]: ").strip() or default
+    # A saved token is kept on an empty answer, like the other answers.
+    saved_token: str = old.token or "" if old else ""
     token: str = ask(
-        "Access token, if the server requires one (empty for none): "
+        "Access token, if the server requires one"
+        f"{' [keep the saved one; none to clear]' if saved_token else ' (empty for none)'}: "
     ).strip()
+    token = "" if token.lower() == "none" else token or saved_token
     current: str = ", ".join(w.url for w in old.watch) if old else ""
     print("Other Horatio dashboards to watch: you are told when one stops answering.")
     answer: str = ask(

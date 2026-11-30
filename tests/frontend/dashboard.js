@@ -2864,6 +2864,14 @@ async function testHistoryCapabilities() {
   assert(calls.includes('disk-drives') && calls.includes('zfs-snapshots'));
   // Never-released split views are gone; a stale saved key for one is not showable.
   assert(!context.historyMetricAvailable('physical-drive-fill') && !context.historyMetricAvailable('zfs-datasets'));
+  // Without ZFS on the box, its history (and the Filesystems snapshot field, which
+  // requires 'zfs') is not offered; the other storage history still is.
+  evaluate(context, "dataCache.storageHealth.data = { zfs: { status: 'absent' } };");
+  assert(!context.historyMetricAvailable('zfs') && !context.historyMetricAvailable('zfs-snapshots'));
+  assert(context.historyMetricAvailable('drive-usage') && context.historyMetricAvailable('physical-drives'));
+  evaluate(context, "dataCache.storageHealth.data = { zfs: { status: 'ok' } };");
+  assert(context.historyMetricAvailable('zfs'));
+  evaluate(context, 'dataCache.storageHealth.data = null;');
 
 }
 

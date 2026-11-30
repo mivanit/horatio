@@ -34,8 +34,10 @@ send another test later, run `python/server.py --test-notify`.
 
 ## What you get
 
-At most one notification per alarm check (every 30 seconds). Several changes in
-the same check arrive as one message, one line each.
+Changes from one alarm-tracker pass, completed plugin run, or service-check round
+are grouped into one message, one line per change. These run independently, so
+several notifications can arrive within 30 seconds; there is no shared batching
+window. Watched-dashboard outages and recoveries send separate notifications.
 
 | Line | When | Priority |
 |---|---|---|

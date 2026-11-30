@@ -747,6 +747,8 @@ function historyMetricAvailable(metric) {
   const info = HISTORY_METRICS[metric];
   if (!info || (availableHistoryMetrics !== null && !availableHistoryMetrics.has(metric))) return false;
   if (metric === 'services' && !servicesConfigured()) return false;
+  // A box without ZFS (the ZFS card hides itself): no pool, snapshot or dataset history.
+  if (['zfs', 'zfs-snapshots'].includes(metric) && getCache('storageHealth')?.zfs?.status === 'absent') return false;
   if (availableEndpoints === null) return true;
   const endpoint = info.grid ? info.grid.slice(4) : info.sideField ? '/history/field/' + info.sideField : '/history';
   if (!availableEndpoints.has(endpoint)) return false;

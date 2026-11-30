@@ -219,7 +219,11 @@ try:
             "alarm_held_expire_days must be a positive number up to 36500, or null"
         )
     _power_components = _CONFIG.get("power_components", {})
-    if not isinstance(_power_components, dict) or any(
+    # A misspelt key (say "exlude") would otherwise be ignored without a word.
+    if (
+        not isinstance(_power_components, dict)
+        or set(_power_components) - {"include", "exclude"}
+    ) or any(
         not isinstance(_power_components.get(key, []), list)
         or any(
             not isinstance(s, str) or not s or ":" not in s

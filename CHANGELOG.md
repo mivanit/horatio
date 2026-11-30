@@ -30,23 +30,29 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   ([notifications](docs/notifications.md)). `python/server.py --setup-notify` sends
   them to ntfy.sh with a random topic or to your own ntfy server, and saves the
   settings in `notify.json`, a file visitors cannot fetch. `./install.sh` offers the
-  setup until it is done. You get one message per alarm check when an alarm is
-  raised, comes back, changes severity or clears, and when a service check goes
-  down or comes back. Alarms already open when tracking began are not sent. Other
+  setup until it is done. Alarm raises, returns, severity changes and clears, plus
+  service outages and recoveries, produce notifications. Changes are grouped per
+  tracker pass, plugin run or service-check round, with no shared batching window.
+  Alarms already open when tracking began are not sent. Other
   dashboards listed under `watch` are checked once a minute, with a message after
   3 misses in a row and again when they answer. Nothing is retried, and without
   `notify.json` nothing changes. Setup refuses to run as root (the dashboard could
   not read the file), URLs and tokens are checked when the file is saved and when
   the dashboard starts, and a message over 3,500 bytes is cut with a count of the rest.
+- Alarms card rows show their severity colour again (red, orange) instead of grey.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is now
   recorded as a severity change, not a value change, so the alarm history says so.
+- A misspelt `power_components` key (anything but `include` and `exclude`) stops
+  the server at startup instead of being ignored.
+- On a box without ZFS, ZFS Pools and Snapshot Freshness history and the
+  Filesystems "Dataset snapshots" field are no longer offered.
 
 - Power keeps its bar and legend visible; individual meter details move into Info.
   When no whole-machine meter is available, known components show a `≥` subtotal.
 - Storage history has three primary views: Physical Drives, Filesystems/Datasets
   and ZFS Pools. Field selectors include associated drive fill and unmounted
-  dataset usage. Older saved split views and field meanings remain supported;
-  Show All avoids duplicate views. Device Activity and Snapshot Freshness stay separate.
+  dataset usage. Saved charts keep their field meanings. Device Activity and
+  Snapshot Freshness stay separate.
 - Plugin-card warning/critical alarms now use persistent alarm history, keeping
   occurrence start and initial severity across restarts. Failed or invalid runs
   hold previous alarms; held plugin alarms support the existing retirement action.
