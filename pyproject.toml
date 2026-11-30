@@ -46,6 +46,7 @@ ban-relative-imports = "all"
 # keep its own unpatched copy, and the test would pass without testing anything.
 banned-from = [
     "horatio.core",
+    "horatio.notify",
     "horatio.processes",
     "horatio.system",
     "horatio.services",

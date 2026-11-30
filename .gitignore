@@ -4,6 +4,8 @@
 logs/
 static/chart.umd.min.js
 .password
+# ntfy settings: the topic name is a secret (python/server.py --setup-notify)
+notify.json
 # the installed commit (git describe), written by install.sh for /api/version
 .build
 # per-machine configs: created from the *.example.json files by install.sh

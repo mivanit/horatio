@@ -133,7 +133,9 @@ def _event_line(event: dict[str, Any]) -> tuple[str, int] | None:
     if (kind == "raised" and not event.get("initial")) or kind == "reopened":
         return (f"Warning: {text}", 3) if warning else (f"Alarm: {text}", 4)
     if kind == "changed" and event.get("reason") == "severity":
-        return (f"Now a warning: {text}", 2) if warning else (f"Now an alarm: {text}", 4)
+        return (
+            (f"Now a warning: {text}", 2) if warning else (f"Now an alarm: {text}", 4)
+        )
     if kind == "cleared":
         took: Any = event.get("active_for_s")
         after: str = f" (after {duration(took)})" if isinstance(took, int) else ""
@@ -170,7 +172,9 @@ class PeerState:
             message: Message | None = None
             if self.misses >= WATCH_MISSES and self.failing_since is not None:
                 message = Message(
-                    HOST, f"{name} is back after {duration(now - self.failing_since)}", 3
+                    HOST,
+                    f"{name} is back after {duration(now - self.failing_since)}",
+                    3,
                 )
             self.misses, self.failing_since = 0, None
             return message
@@ -239,7 +243,9 @@ def _put(message: Message) -> None:
         core.logger.warning("ntfy: queue full, dropped %r", message.body)
 
 
-async def _send(client: httpx.AsyncClient, settings: Settings, message: Message) -> None:
+async def _send(
+    client: httpx.AsyncClient, settings: Settings, message: Message
+) -> None:
     error: httpx.HTTPError
     try:
         response: httpx.Response = await client.post(

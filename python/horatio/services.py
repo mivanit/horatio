@@ -1,7 +1,7 @@
 """Service checks (config.json http_targets): the checker loop, services.jsonl,
 uptime and bucket maths, and the /api/services endpoints.
 
-May import: core.
+May import: core, notify.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import httpx
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from horatio import core
+from horatio import core, notify
 
 router: APIRouter = APIRouter()
 
@@ -271,6 +271,45 @@ def services_down_since(
     return out
 
 
+def service_alarm_events(
+    rounds: Reversible[ServiceRound],
+    results: dict[str, dict[str, Any]],
+    now: float,
+    targets: Sequence[HttpTarget],
+) -> list[dict[str, Any]]:
+    """What a finished round changed for the targets that raise alarms, shaped
+    as alarm events for notify.py: down after up, up after down. Service checks
+    are not in the alarm tracker's event log (alarm_state.py), so this is how a
+    down service reaches a phone. ``rounds`` are the earlier rounds; a target
+    none of them checked is not news, so a restart sends nothing new."""
+    alarming: list[str] = [t.name for t in targets if t.alarm and t.name in results]
+    previous: dict[str, bool] = {}
+    for _, oks in reversed(rounds):
+        for name in alarming:
+            if name not in previous and name in oks:
+                previous[name] = oks[name]
+        if len(previous) == len(alarming):
+            break
+    down_since: dict[str, float | None] = services_down_since(rounds, alarming)
+    events: list[dict[str, Any]] = []
+    for name in alarming:
+        ok: bool = results[name].get("ok") is True
+        was: bool | None = previous.get(name)
+        key: str = f"service/{name}"
+        if was is True and not ok:
+            error: str = str(results[name].get("error") or "no answer")
+            events.append(
+                {"event": "raised", "key": key, "text": f"{name}: down ({error})"}
+            )
+        elif was is False and ok:
+            since: float | None = down_since[name]
+            events.append(
+                {"event": "cleared", "key": key, "text": f"{name}: down"}
+                | ({"active_for_s": max(0, int(now - since))} if since else {})
+            )
+    return events
+
+
 def services_bucket_plan(
     hours: float, now: float, interval: int
 ) -> tuple[float, int, int]:
@@ -348,8 +387,12 @@ async def run_service_round(
             SERVICES_RETRY_DELAY,
         ),
     }
+    events: list[dict[str, Any]] = service_alarm_events(
+        _services_rounds, record["targets"], now.timestamp(), HTTP_TARGETS
+    )
     # In memory first: a full disk must not blank the card's current state.
     _note_service_round(record, now.timestamp())
+    notify.alarm_events(events)
     await asyncio.to_thread(core._append_jsonl, core.SERVICES_FILE, [record])
     return record
 

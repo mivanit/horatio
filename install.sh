@@ -6,7 +6,7 @@
 #                                move this checkout to the newest release (or the one
 #                                named), then install it; other flags pass through
 #   ./install.sh --collector     also install the root hardware collector (first time)
-#   ./install.sh --no-optional   do not offer nethogs / sysstat
+#   ./install.sh --no-optional   do not offer nethogs / sysstat / phone notifications
 #   ./install.sh --grant-capabilities
 #                                let nethogs and pidstat see every process (README:
 #                                Process permissions); off by default
@@ -218,6 +218,20 @@ echo "Syncing Python environment..."
 # --locked: never rewrite uv.lock on the box; fail loudly if it disagrees with pyproject.
 uv sync --project "$SCRIPT_DIR" --locked --link-mode copy
 [ -x "$SCRIPT_DIR/.venv/bin/python" ] || { echo "Error: .venv/bin/python missing after uv sync" >&2; exit 1; }
+
+# --- optional phone notifications (ntfy), offered until notify.json exists ---
+# Before the restart below, so the service starts with the new settings.
+if [ "$OPTIONAL" = 1 ] && [ ! -e "$SCRIPT_DIR/notify.json" ]; then
+    echo "=== Optional: alarm notifications on your phone (ntfy; docs/notifications.md) ==="
+    read -p "Set them up now? [y/N] " -n 1 -r
+    echo ""
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/python/server.py" --setup-notify
+    else
+        echo "Skipped: no notifications (offered again next run; --no-optional silences it;"
+        echo "  python/server.py --setup-notify sets them up any time)."
+    fi
+fi
 
 # The unit's only writable path; it is a BindPaths= source, so it must exist.
 mkdir -p "$SCRIPT_DIR/logs"

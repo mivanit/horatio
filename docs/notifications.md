@@ -1,0 +1,122 @@
+# Phone notifications (ntfy)
+
+The Python backend can send a notification to your phone when an alarm is raised
+or cleared, and when another Horatio dashboard stops answering. It sends through
+[ntfy](https://ntfy.sh): either the free public server at ntfy.sh or an ntfy server
+you run yourself. Nothing is sent until you set it up.
+
+## Set up
+
+Run this as the user the dashboard runs as (not with `sudo`), then restart:
+
+```bash
+uv run python python/server.py --setup-notify
+sudo systemctl restart horatio
+```
+
+`./install.sh` offers the same setup until it is done (`--no-optional` stops the
+offer). The command asks:
+
+1. **Where to send.** Choose one:
+   - **ntfy.sh**: the free public server. Anyone who knows a topic name can read
+     it, so the setup makes a long random name.
+   - **Your own ntfy server**: you give its address, such as `http://bodel:2586`.
+   - **Nowhere**: deletes `notify.json` and turns notifications off.
+2. **The topic.** To get every box's notifications in one place, give each box the
+   same topic: paste the topic the first box was given.
+3. **An access token**, if your server requires one.
+4. **Other dashboards to watch**, such as `http://bodel:8080`.
+
+It then saves `notify.json` beside `config.json` and sends a test notification.
+It also prints what to enter in the ntfy phone app: tap **+**, enter the topic,
+and for your own server tick **Use another server** and enter its address. To
+send another test later, run `python/server.py --test-notify`.
+
+## What you get
+
+At most one notification per alarm check (every 30 seconds). Several changes in
+the same check arrive as one message, one line each.
+
+| Line | When | Priority |
+|---|---|---|
+| `Alarm: <text>` | An alarm is raised or comes back. Down [service checks](configuration.md#service-checks) are alarms too. | high |
+| `Warning: <text>` | A warning-level alarm is raised, such as ZFS capacity or a plugin card at warning. | default |
+| `Now an alarm: <text>` / `Now a warning: <text>` | An alarm's severity changes. | high / low |
+| `Cleared (after 2 h 5 min): <text>` | The source stops reporting the alarm. | low |
+| `bodel not responding since 14:02` | A watched dashboard missed 3 checks in a row, one a minute. | high |
+| `bodel is back after 37 min` | It answers again. | default |
+
+A watched dashboard counts as answering when its `/api/version` returns 200.
+The Lua backend on a router answers that too, so a router can be watched.
+
+Some changes are never sent:
+
+- Alarms that were already open when Horatio first started tracking them. A new
+  install does not page you about everything that is already wrong.
+- Value changes, boots, gaps, and closing or reviewing an alarm.
+
+## notify.json
+
+```json
+{
+  "url": "https://ntfy.sh/horatio-Zp3kq8Xr2mWd5vTb",
+  "token": null,
+  "watch": [
+    { "name": "bodel", "url": "http://bodel:8080" },
+    { "name": "router", "url": "http://router.internal:8080" }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `url` | The topic's full URL: the server address followed by `/<topic>`. |
+| `token` | Optional. An ntfy access token sent as `Authorization: Bearer`, for a server or topic that requires one. |
+| `watch` | Optional. Other dashboards to check once a minute. `name` is what the message calls each one. |
+
+The settings are in this file and not in `config.json` because `config.json` is
+served to every visitor, and the topic name or token works like a password.
+The file is created readable by its owner only and is gitignored. You can edit it
+by hand; restart the dashboard to apply. A `notify.json` the dashboard cannot use
+stops it from starting, with the reason in the journal, rather than leaving you
+without the notifications you asked for.
+
+## Limits
+
+- **No retries.** If ntfy cannot be reached, the message is logged in
+  `logs/server.log` and dropped. The alarm is still on the dashboard and in
+  `logs/events.jsonl`.
+- **A box cannot report its own death.** Have each box watch the other. If every
+  box that could send is down, or the house loses power or internet, you get
+  silence, not a message.
+- **Python backend only.** The Lua backend sends nothing; watch a router from a
+  Python box instead.
+
+## Running your own ntfy server
+
+An ntfy server is one program with a short config file; see the
+[ntfy install guide](https://docs.ntfy.sh/install/) for packages and Docker.
+A minimal `/etc/ntfy/server.yml`:
+
+```yaml
+base-url: "http://bodel:2586"
+listen-http: ":2586"
+cache-file: "/var/cache/ntfy/cache.db"
+```
+
+The phone must be able to reach that address. With [Tailscale](https://tailscale.com)
+on the phone and the boxes, use the box's Tailscale name. Anything that can reach
+the port can read and post, so if the port is reachable from outside your own
+network, firewall it or turn on ntfy's access control. To use access control, set
+`auth-file` and `auth-default-access: "deny-all"`, then create a user and a token
+(`ntfy user add`, `ntfy token add`) and give the token to `--setup-notify`.
+
+On Android the app keeps a connection open to your server, so messages arrive at
+once. Messages wait on the server for 12 hours by default (`cache-duration`) while
+the phone is offline.
+
+**Two boxes watching each other.** If ntfy runs only on serverus and serverus
+goes down, bodel has nowhere to send "serverus not responding". Run ntfy on both
+boxes and point each box's `notify.json` at its own server. Then subscribe the
+phone to the same topic on both servers. (On ntfy.sh this does not come up: both
+boxes send to the same public server.)

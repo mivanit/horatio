@@ -15,6 +15,7 @@ from tests.support import ROOT
 # (docs/development.md, "Where server code goes").
 IMPORT_ORDER: tuple[str, ...] = (
     "core",
+    "notify",
     "processes",
     "system",
     "services",
