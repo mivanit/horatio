@@ -119,6 +119,17 @@ def hex_luminance(color: str) -> float:
     return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
 
 
+def test_print_scales_get_darker_as_values_grow() -> None:
+    root, _ = root_and_rest(strip_comments((ROOT / "themes/print.css").read_text()))
+    values = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root))
+    for names in (
+        ["--scale-low", "--scale-mid", "--scale-high"],
+        [f"--scale-mem-{i}" for i in range(8)],
+    ):
+        lightness = [hex_luminance(values[name]) for name in names]
+        assert all(a > b for a, b in zip(lightness, lightness[1:])), lightness
+
+
 @pytest.mark.parametrize("path", [STYLE, *theme_files()], ids=lambda p: p.stem)
 def test_small_text_and_numeric_scales_are_readable(path: Path) -> None:
     """Scale stops are also small process-table text, not just decorative bars.

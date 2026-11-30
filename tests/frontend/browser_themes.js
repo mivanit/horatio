@@ -153,7 +153,7 @@ async function main() {
     checkLayout(narrow, theme + ' narrow');
     await capture(theme + '-narrow');
     // Cover a small phone and the tablet grid, not just a generous phone width.
-    for (const [width, height] of [[360, 740], [768, 1024]]) {
+    for (const [width, height] of [[360, 740], [768, 1024], [1024, 900]]) {
       await viewport(width, height);
       checkLayout(await layout(), `${theme} ${width}px`);
     }
