@@ -62,7 +62,8 @@ def test_browser_themes(node: str, tmp_path: Path) -> None:
         start_new_session=True,
     )
     try:
-        output, _ = process.communicate(timeout=120)
+        # About 45 s when warm, plus up to 60 s for a cold browser's first answer.
+        output, _ = process.communicate(timeout=180)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         output, _ = process.communicate()

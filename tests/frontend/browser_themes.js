@@ -62,14 +62,18 @@ async function main() {
       else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') errors.push(message.params.args);
     }
   });
-  const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const call = (method, params = {}, sessionId, timeout = 10000) => new Promise((resolve, reject) => {
     const id = ++messageId;
     const timer = setTimeout(() => {
-      pending.delete(id); reject(new Error(`${activeTheme}: DevTools timeout: ${method}\n${browserLog}`));
-    }, 10000);
+      pending.delete(id); reject(new Error(`${activeTheme}: DevTools timeout after ${timeout / 1000}s: ${method}\n${browserLog}`));
+    }, timeout);
     pending.set(id, { resolve, reject, timer });
     browser.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0');
   });
+  // A cold browser on a shared CI runner can take well over 10 s to answer
+  // its first DevTools message. Wait for that once; later calls keep the short
+  // timeout so a real hang still fails promptly.
+  await call('Browser.getVersion', {}, undefined, 60000);
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
   const command = (method, params) => call(method, params, sessionId);
