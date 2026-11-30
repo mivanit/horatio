@@ -588,7 +588,15 @@ def _render_latest(
                 label,
             )
             source = descriptor.get("source", "legacy")
-            add(_ascii(f"  {display} ({source}): {_fmt(watts, '.0f')} W", unicode))
+            # A long sensor name is shortened, not run past the width.
+            tail = f" ({source}): {_fmt(watts, '.0f')} W"
+            room = width - 2 - len(tail)
+            if room >= 4 and len(display) > room:
+                display = display[: room - 1] + ("…" if unicode else "~")
+            line = _ascii(f"  {display}{tail}", unicode)
+            if len(line) > width:  # a long source too
+                line = line[: width - 1] + ("…" if unicode else "~")
+            add(line)
 
     add(sec("I/O"))
     up: str
@@ -828,13 +836,15 @@ def _render_history(
     width: int = TEXT_WIDTH,
     now: datetime | None = None,
     sparks: bool = True,
+    table_width: int | None = None,
 ) -> tuple[str, list[tuple[str, str]], list[str], list[str]]:
     """(section header, sparkline rows as (slot, line), footer, table lines).
 
     Rows follow the snapshot's order; slots match _render_latest's so two-column
     mode can pair each row with its snapshot line. The footer is the time axis
     and legend. sparks=False leaves out the sparklines and axis (a requested
-    table that wouldn't fit otherwise takes their place).
+    table that wouldn't fit otherwise takes their place). The table gets
+    `table_width` (default `width`): in two-column mode it spans both columns.
     """
     th: dict[str, Any] = thresholds or {}
     labels: str = f"{'min':>7} {'mean':>7} {'max':>7}"
@@ -1075,6 +1085,11 @@ def _render_history(
         else [round(k * (count - 1) / (shown - 1)) for k in range(shown)]
     )
     sep: str = " │ " if unicode else " | "
+    # Time, separator, then 7 columns per metric (6 wide and a space); keep the
+    # metrics that fit, in snapshot order, and say how many were left out.
+    fit: int = max(1, ((table_width or width) - 14 - len(sep) + 1) // 7)
+    left_out: int = max(0, len(columns) - fit)
+    columns = columns[:fit]
     table_w: int = 14 + len(sep) + 7 * len(columns) - 1
     tail: list[str] = [""] if sparks else []
     tail.append(
@@ -1096,6 +1111,8 @@ def _render_history(
         tail.append(
             _paint(f"{stamp:<14}", "muted", color) + _paint(sep, "muted", color) + cells
         )
+    if left_out:
+        tail.append(_paint(f"{left_out} more columns at a wider width", "muted", color))
     return header, spark_rows, foot, tail
 
 
@@ -1175,7 +1192,17 @@ def render_text(
     hist: tuple[str, list[tuple[str, str]], list[str], list[str]] | None = None
     if view in ("history", "both"):
         hist = _render_history(
-            records, unicode, hours, rows, color, thresholds, table, col_w, now, sparks
+            records,
+            unicode,
+            hours,
+            rows,
+            color,
+            thresholds,
+            table,
+            col_w,
+            now,
+            sparks,
+            table_width=width,
         )
 
     if two_col and hist:

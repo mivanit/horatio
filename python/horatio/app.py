@@ -422,7 +422,9 @@ async def version() -> Response:
 
 @APP.get("/api/list-endpoints")
 async def list_endpoints() -> Response:
-    """Return list of all API endpoints this server implements."""
+    """Return list of all API endpoints this server implements. Written out by
+    hand: it names each history field rather than the field route's pattern.
+    tests/unit/test_layout.py checks it against the registered routes."""
     endpoints: list[str] = [
         *(f"/4/{plugin}" for plugin in GLANCES_PROXY_PLUGINS),
         "/4/sensors",
@@ -439,6 +441,7 @@ async def list_endpoints() -> Response:
         "/history",
         "/history/settings",
         "/history/record",
+        "/history/raw",
         "/history/field/temps",
         "/history/field/processes",
         "/history/field/plugin_cards",

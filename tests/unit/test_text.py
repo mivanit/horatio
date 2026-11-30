@@ -299,3 +299,79 @@ def test_ascii_style_prints_only_ascii() -> None:
     unicode: str = text.render_text([record], style="unicode", **kw)
     for shown in ("Système", "routeur-café", "sérvice", "Ünïcode box"):
         assert shown in unicode, "unicode style keeps the text as given"
+
+
+def test_history_table_fits_the_width() -> None:
+    """The table keeps the metrics that fit the report width, in snapshot
+    order, and says how many it left out; in two-column mode it spans both."""
+    from horatio import text
+
+    now: datetime = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    records: list[dict[str, Any]] = [
+        {
+            "timestamp": (now - timedelta(minutes=10 * (5 - k))).isoformat(),
+            "cpu": {"avg": 10.0 + k, "max": 50.0},
+            "memory": {"used_gb": 4.0, "total_gb": 16.0, "percent": 25.0},
+            "swap": {"used_gb": 1.0, "total_gb": 8.0, "percent": 12.5},
+            "load": {"min1": 1.5, "min5": 1.2, "min15": 0.9},
+            "gpus": [
+                {"index": i, "util_percent": 80.0, "mem_percent": 40.0}
+                for i in range(2)
+            ],
+            "network": {"rx_mbps": {"avg": 1.0}, "tx_mbps": {"avg": 2.0}},
+            "disk_io": {"read_mbps": {"avg": 3.0}, "write_mbps": {"avg": 4.0}},
+            "temps": {"GPU 0": 60.0, "Tctl": 45.0},
+            "ping": {"8.8.8.8": {"avg": 12.0, "loss": 0.0}},
+        }
+        for k in range(6)
+    ]
+    widest: str = text.render_text(
+        records, style="unicode", view="history", table=True, width=500, now=now
+    )
+    assert "more columns" not in widest
+    for width in (60, 80, 180):
+        for view in ("history", "both"):
+            out: str = text.render_text(
+                records, style="unicode", view=view, table=True, width=width, now=now
+            )
+            lines: list[str] = out.splitlines()
+            start: int = next(i for i, ln in enumerate(lines) if ln.startswith("Time"))
+            table: list[str] = lines[start:]
+            assert all(len(ln) <= width for ln in table), (width, view, table[:2])
+    narrow: str = text.render_text(
+        records, style="unicode", view="history", table=True, width=60, now=now
+    )
+    assert "more columns at a wider width" in narrow
+
+
+def test_long_power_sensor_names_are_shortened() -> None:
+    from horatio import text
+
+    now: datetime = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    name: str = "Very long power sensor name " * 5
+    record: dict[str, Any] = {
+        "timestamp": now.isoformat(),
+        "cpu": {"avg": 10.0},
+        "power": {"a": 100.0, "b": 50.0, "short": 7.0},
+        "sensor_meta": {
+            "power": {
+                "a": {"label": name, "source": "rapl"},
+                "b": {"label": "x", "source": "s" * 200},
+                "short": {"label": "CPU", "source": "rapl"},
+            }
+        },
+    }
+    for unicode in (True, False):
+        for width in (60, 80):
+            lines: list[str] = [
+                line
+                for _, line in text._render_latest(
+                    record, unicode, now, color=False, width=width
+                )
+            ]
+            power: list[str] = [
+                ln for ln in lines if ln.startswith(("  Very", "  x (", "  CPU"))
+            ]
+            assert len(power) == 3 and all(len(ln) <= width for ln in power), power
+            assert power[0].endswith(" (rapl): 100 W"), "the reading itself is kept"
+            assert "  CPU (rapl): 7 W" in power, "a name that fits is unchanged"

@@ -12,6 +12,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1113,6 +1114,59 @@ def test_http_json_example_never_prints_the_token(tmp_path: Path) -> None:
     )
     assert token not in done.stdout + done.stderr
     assert json.loads(done.stdout)["error"].startswith("cannot reach 127.0.0.1")
+
+
+@pytest.mark.parametrize("broken_step", ["apply_outcome", "_log_outcome"])
+def test_internal_error_fallback_preserves_outage_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+    broken_step: str,
+) -> None:
+    from horatio import plugincards
+
+    st = state(history=True)
+    plugincards.apply_outcome(
+        st, good(chart_card(1, "warning"), chart_card(3, cid="other")), 1000, 1
+    )
+    now = [1010.0]
+    monkeypatch.setattr(
+        plugincards,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
+
+    def broken(*args: Any) -> None:
+        raise RuntimeError("injected bookkeeping failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(plugincards, broken_step, broken)
+        for stamp in (1010.0, 1020.0):
+            now[0] = stamp
+            plugincards._record_internal_error(st, stamp - 0.5)
+            assert (st.ts, st.duration_ms) == (stamp, 500)
+            assert st.status == "error" and st.outage_marked
+            assert st.failure["kind"] == "internal_error"
+        snap = plugincards.snapshot(now[0], {"nas": st})
+        assert all(card["series"] == {} for card in snap["cards"])
+        alarms = plugincards.alarm_rows({"nas": st})
+        assert alarms is not None
+        assert alarms["active"] == []
+        assert alarms["last_known"][0]["last_observed"] == 1000
+        block, _ = plugincards.history_block({"nas": st})
+        assert block is not None
+        assert all(card["status"] == "error" for card in block["cards"].values())
+
+    plugincards.apply_outcome(
+        st, good(chart_card(2), chart_card(4, cid="other")), 1030, 1
+    )
+    cards = plugincards.snapshot(1030, {"nas": st})["cards"]
+    assert st.status == "ok" and not st.outage_marked
+    assert [card["points"]["t"] for card in cards] == [[1000, 1010, 1030]] * 2
+    assert [card["points"]["series"]["rx"] for card in cards] == [
+        [1, None, 2],
+        [3, None, 4],
+    ]
+    recovered = plugincards.alarm_rows({"nas": st})
+    assert recovered is not None and recovered["last_known"] == []
 
 
 def test_internal_error_is_recorded_even_when_recording_fails(

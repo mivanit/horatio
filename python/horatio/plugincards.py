@@ -713,6 +713,14 @@ def _charted(card: dict[str, Any]) -> list[str]:
     return keys
 
 
+def _mark_outage(st: EntryState, ts: float) -> None:
+    """One break in every live chart per outage, not one per failed run."""
+    if not st.outage_marked:
+        for window in st.points.values():
+            window.append((ts, {}))
+        st.outage_marked = True
+
+
 def apply_outcome(
     st: EntryState, outcome: Outcome, ts: float, duration_ms: int
 ) -> None:
@@ -722,11 +730,7 @@ def apply_outcome(
     entry: PluginEntry = st.entry
     if outcome.cards is None:
         st.status, st.detail, st.failure = "error", outcome.detail, outcome.failure
-        if not st.outage_marked:
-            # One break in every live chart per outage, not one per failed run.
-            for window in st.points.values():
-                window.append((ts, {}))
-            st.outage_marked = True
+        _mark_outage(st, ts)
         return
     new: dict[str, dict[str, Any]] = {f"{entry.id}.{c['id']}": c for c in outcome.cards}
     for fid, card in new.items():
@@ -841,14 +845,16 @@ def _record_internal_error(st: EntryState, started: float) -> None:
         ),
         [entry.plugin, *entry.args],
     )
+    ts = time.time()
+    duration_ms = round((time.monotonic() - started) * 1000)
     try:
-        apply_outcome(
-            st, outcome, time.time(), round((time.monotonic() - started) * 1000)
-        )
+        apply_outcome(st, outcome, ts, duration_ms)
         _log_outcome(st, outcome)
     except Exception:
         core.logger.exception("plugin card %s: cannot record the failure", entry.id)
         st.status, st.detail, st.failure = "error", outcome.detail, outcome.failure
+        st.ts, st.duration_ms = ts, duration_ms
+        _mark_outage(st, ts)
 
 
 async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:

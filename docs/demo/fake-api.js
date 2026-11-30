@@ -738,7 +738,7 @@
     '/disk-io', '/network-io', '/4/cpu', '/4/percpu', '/4/mem', '/4/memswap', '/4/gpu', '/4/network', '/4/diskio', '/4/sensors',
     '/4/load', '/4/uptime', '/4/system', '/4/fs',
     '/cpu-info', '/gpu-info', '/ip-info', '/ping', '/gpu-processes', '/disk-processes', '/network-processes',
-    '/processlist', '/history', '/history/settings', '/history/record', '/history/field/temps',
+    '/processlist', '/history', '/history/settings', '/history/record', '/history/raw', '/history/field/temps',
     '/history/field/processes', '/history/field/plugin_cards', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
     '/services/history', '/plugin-cards', '/version', '/list-endpoints',
   ];

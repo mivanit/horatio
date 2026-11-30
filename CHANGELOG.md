@@ -5,6 +5,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- `/text`: the history table (`table=1`) keeps the columns that fit the width,
+  in the usual order, and says how many it left out; it used to be about 100
+  columns wide at any width. A power sensor with a long name is shortened to fit.
+  `/api/list-endpoints` now lists `/history/raw`, and a test checks the list
+  against the server's routes.
+- Plugin error fallback preserves the failed run's timestamp and duration and
+  inserts one live-chart gap per outage, even when normal error recording fails.
 - Internal: `static/app.js` is split into `cards.js`, `processes.js`,
   `alarms.js`, `poll.js`, `history.js` and `app.js`, loaded in that order by
   `index.html`. Code moved whole and unchanged; `docs/development.md` ("Where

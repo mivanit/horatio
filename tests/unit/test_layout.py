@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import subprocess
 import sys
@@ -95,6 +96,28 @@ def test_glances_proxy_is_the_last_api_route() -> None:
     api = [path for path in paths if path is not None and path.startswith("/api/")]
     assert len(api) > 20, api
     assert api[-1] == "/api/{path:path}", api[-5:]
+
+
+def test_endpoint_list_matches_the_routes() -> None:
+    """/api/list-endpoints is written by hand. Every route it names must exist
+    (or be a Glances plugin the proxy passes through, or a history side field),
+    and every route except the proxy and the field pattern must be named."""
+    from fastapi.routing import iter_route_contexts
+
+    from horatio import app, core
+
+    real = {
+        route.path.removeprefix("/api")
+        for route in iter_route_contexts(app.APP.routes)
+        if route.path and route.path.startswith("/api/")
+    }
+    listed = set(json.loads(bytes(asyncio.run(app.list_endpoints()).body))["endpoints"])
+    passthrough = {f"/4/{plugin}" for plugin in app.GLANCES_PROXY_PLUGINS}
+    fields = {f"/history/field/{name}" for name in core.HISTORY_SIDE_FIELDS}
+    assert listed - real - passthrough - fields == set(), "listed but not served"
+    assert fields <= listed, "every history side field is listed"
+    unlisted = real - listed - {"/{path:path}", "/history/field/{name}"}
+    assert unlisted == set(), "served but not listed"
 
 
 def test_application_state_is_the_shared_state() -> None:
