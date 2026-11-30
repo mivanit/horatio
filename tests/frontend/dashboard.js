@@ -2327,9 +2327,9 @@ async function testThemes() {
   assert.equal(s.getCoreColor(0), 'rgb(34, 197, 94)');
   assert.equal(s.getCoreColor(50), 'rgb(245, 158, 11)');
   assert.equal(s.getCoreColor(100), 'rgb(239, 68, 68)');
-  assert.equal(s.getNetworkRateColor(0.5), '#166534');
-  assert.equal(s.getInfoColor(5, 10), 'rgb(80, 123, 193)');
-  assert.equal(s.getMemoryColor(50 * 2 ** 20), '#4a7a5a');
+  assert.equal(s.getNetworkRateColor(0.5), '#6b9979');
+  assert.equal(s.getInfoColor(5, 10), 'rgb(104, 147, 215)');
+  assert.equal(s.getMemoryColor(50 * 2 ** 20), '#628e70');
   assert.equal(s.getMemoryColor(3000 * 2 ** 20), '#ffb020');
   assert.equal(s.getMemoryColor(20000 * 2 ** 20), '#ff3030');
   s = scales({ '--scale-low': '#123456', '--scale-high': 'red', '--scale-mem-7': '#000000' });

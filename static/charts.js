@@ -350,13 +350,13 @@ let _scales;
 function scaleColors() {
   if (_scales) return _scales;
   const rgb = (name, fallback) => cssRgb(getCssColor(name)) || fallback;
-  const defaultMemory = ['#4a7a5a', '#5a9a5a', '#7ab856', '#eed535', '#ffb020', '#ff8830', '#ff5540', '#ff3030'];
+  const defaultMemory = ['#628e70', '#5a9a5a', '#7ab856', '#eed535', '#ffb020', '#ff8830', '#ff5540', '#ff3030'];
   _scales = {
     low: rgb('--scale-low', [34, 197, 94]),
     mid: rgb('--scale-mid', [245, 158, 11]),
     high: rgb('--scale-high', [239, 68, 68]),
-    idle: getCssColor('--scale-idle') || '#166534',
-    infoLow: rgb('--scale-info-low', [100, 116, 139]),
+    idle: getCssColor('--scale-idle') || '#6b9979',
+    infoLow: rgb('--scale-info-low', [148, 163, 184]),
     infoHigh: rgb('--scale-info-high', [59, 130, 246]),
     memory: defaultMemory.map((fallback, i) => getCssColor(`--scale-mem-${i}`) || fallback),
   };

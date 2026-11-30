@@ -167,7 +167,9 @@ Limits require `0 < warning < critical <= 100`. A raised alarm holds until the
 reading drops `clear_margin_percent` (default 5, `0 <= margin < warning`) below
 its threshold: with the defaults, a warning clears below 80% and a critical alarm
 falls back to warning below 90%. A filesystem hovering at 85% is one alarm, not
-one per crossing; its text says when it will clear. `0` clears at the threshold. Checks use the configured
+one per crossing. While a reading is held below its threshold, the alarm text says
+where it clears (a warning) or drops to warning (a critical alarm). `0` clears at
+the threshold. Checks use the configured
 filesystem selection. Unknown readings or a failed collection do not clear a
 previous fault. ZFS datasets are excluded; pools retain their existing ZFS rules.
 These alarms use source `dashboard`, keys `filesystem/<filesystem id>/capacity`
