@@ -5,6 +5,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Summary
 
 Changes since 0.3.0, in short; the full list is under Changes.
