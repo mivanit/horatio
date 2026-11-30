@@ -127,6 +127,7 @@ h1 {
      of the available width — minmax(0, 1fr) lets columns shrink to fill. */
   grid-template-columns: repeat(var(--grid-columns, 3), minmax(0, 1fr));
   gap: var(--grid-gap);
+  align-items: start;
   width: 90%;
   margin: 0 auto;
 }
@@ -195,6 +196,8 @@ h1 {
   justify-content: space-between;
   align-items: baseline;
   margin-bottom: 15px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .card h2 {
@@ -222,7 +225,8 @@ h1 {
 .chart-container {
   position: relative;
   width: 100%;
-  flex: 1;
+  flex: none;
+  height: 180px;
   min-height: 150px;
 }
 
@@ -797,7 +801,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 .drive-tile-main {
   display: grid;
-  grid-template-columns: 4.5em 1fr 4em 7em 5.5em;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
 }
@@ -846,14 +850,10 @@ a.svc-label:hover { text-decoration: underline; }
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 600px) {
-  .drive-tile-main { grid-template-columns: 4.5em minmax(0, 1fr) max-content; }
-  .drive-tile-model { grid-column: 2 / -1; }
-}
 
 .text-bad { color: var(--text-bad); }
 
-/* Independent power-meter bars. */
+/* One bar for distinct components, with raw meters available in Info. */
 .power-bar {
   position: relative;
   display: flex;
@@ -864,7 +864,7 @@ a.svc-label:hover { text-decoration: underline; }
   margin: 8px 0;
 }
 
-.power-seg { height: 100%; min-width: 2px; cursor: help; }
+.power-seg { height: 100%; min-width: 0; cursor: help; }
 
 .power-psu {
   position: absolute;
@@ -1533,10 +1533,6 @@ a.svc-label:hover { text-decoration: underline; }
   flex-shrink: 0;
 }
 
-.card-hide-btn--push {
-  margin-left: auto;
-}
-
 .card-hide-btn:hover {
   color: var(--text-secondary);
   background: var(--border-color);
@@ -1807,8 +1803,10 @@ a.svc-label:hover { text-decoration: underline; }
 
 /* History chart container */
 .history-chart-container {
+  height: 280px;
   min-height: 200px;
 }
+.history-chart-container.history-grid-container { height: auto; }
 
 /* Loading state for history cards */
 .history-card.loading .chart-container::after {
@@ -2114,18 +2112,19 @@ a.svc-label:hover { text-decoration: underline; }
 .card-info-panel { padding: 10px 12px; margin-bottom: 12px; background: var(--bg-elevated); border-radius: var(--radius); font-size: 12px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
 .card-info-panel[hidden] { display: none; }
 .card-info-panel p { margin: 0; }
-.card-header { flex-wrap: wrap; gap: 8px 12px; }
 .card-header h2 { margin-right: auto; }
 .card-header .value { white-space: nowrap; }
 .snapshot-time { font-size: 10px; color: var(--text-muted); }
-.drive-tile-main { grid-template-columns: minmax(0, 1fr) auto auto; }
 .drive-tile-model { grid-row: 2; grid-column: 1 / -1; }
 .drive-tile-main > span:nth-child(4) { grid-row: 3; grid-column: 1 / -1; }
 .drive-rate, .power-legend span { white-space: nowrap; }
 .drive-tests { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
 .drive-tests dt { color: var(--text-muted); font-size: 10px; margin-bottom: 3px; }
 .drive-tests dd { margin: 0; font-size: 12px; white-space: nowrap; }
-.power-seg { min-width: 0; }
 #power-readings { margin-top: 10px; }
 #power-readings .drive-usage-header { gap: 12px; }
 #cpu-cores-sort[aria-pressed="true"] { color: var(--text-primary); border-color: var(--color-accent); }
+
+.drive-usage-header { gap: 6px 12px; flex-wrap: wrap; }
+
+.drive-usage-content .mail-muted { font-size: 11px; line-height: 1.5; }

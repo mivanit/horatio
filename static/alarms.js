@@ -898,13 +898,15 @@ function renderPowerReadings(rows) {
   // Inconsistent/overlapping samples cannot be shown as a measured breakdown.
   if (total) parts = componentWatts > total.value ? [total]
     : [...parts, { label: 'Other / unattributed', value: total.value - componentWatts }];
-  const max = Math.max(thresholds.power_max_watts || psu || 50, total?.value || componentWatts);
+  const shownWatts = total ? total.value : componentWatts;
+  const max = Math.max(thresholds.power_max_watts || Math.max(psu || 0, shownWatts, 50) * 1.1, shownWatts);
   const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
   const label = row => row.id ? measurementDisplayLabel(row) : row.label;
   const visible = parts.filter(row => row.value > 0);
   setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
     `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
-  ).join('') + '</div><div class="power-legend">' + visible.map((row, i) =>
+  ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:${psu / max * 100}%" title="PSU capacity: ${psu} W"></div>` : '')
+    + '</div><div class="power-legend">' + visible.map((row, i) =>
     `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
   ).join('') + '</div>' + (!total ? '<div class="power-meta">Measured components · whole-machine total unavailable</div>' : ''));
   setHtml(document.getElementById('power-readings'), rows.map(row => {

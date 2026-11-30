@@ -288,6 +288,8 @@ function renderDiskActivity(sample) {
     const state = !io || io.status === 'unavailable' ? 'Readings unavailable. '
       : io.status === 'empty' ? 'No selected devices. '
       : io.status === 'partial' ? 'Partial readings; incomplete totals are unavailable. ' : '';
+    const status = document.getElementById('disk-status');
+    if (status) status.textContent = state.trim();
     note.textContent = state + 'Whole-device activity; mirror writes count each member.'
       + (io?.rate_capped?.length ? ' Rate cap applied.' : '');
     note.title = (io?.issues || []).join('\n');
