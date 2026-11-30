@@ -267,6 +267,7 @@ order, and they share one global scope.
 |---|---|
 | `util.js`, `config.js`, `charts.js` | Shared helpers, settings and metric definitions, chart drawing |
 | `plugincards.js` | Plugin cards |
+| `icons.js` | Inline SVG artwork for card controls (`cardIcon`) |
 | `cards.js` | Shared dashboard constants and the cards that show one snapshot: load, CPU, GPU, system, IP, mail, Drive Health, ZFS, Drives, hardware hints |
 | `processes.js` | The process table and the per-process captures (nethogs, pidstat) |
 | `alarms.js` | The Alarms card, retire and review, the Services card and its outage grid, alarm history, the fan, sensor and power rows |
