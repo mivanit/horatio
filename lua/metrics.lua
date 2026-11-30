@@ -486,6 +486,69 @@ function M.network()
     return M.rates().network
 end
 
+-- The interface holding the IPv4 default route of the main table, which is how
+-- OpenWrt's own network_find_wan defines the WAN; the lowest metric wins.
+local function default_route_interface()
+    local best, best_metric
+    for line in (read_file("/proc/net/route") or ""):gmatch("[^\n]+") do
+        local name, destination, flags, metric, mask =
+            line:match("^(%S+)%s+(%x+)%s+%x+%s+(%x+)%s+%d+%s+%d+%s+(%d+)%s+(%x+)")
+        if name and destination == "00000000" and mask == "00000000"
+                and tonumber(flags, 16) % 2 == 1 then  -- RTF_UP
+            metric = tonumber(metric)
+            if not best_metric or metric < best_metric then best, best_metric = name, metric end
+        end
+    end
+    return best
+end
+
+-- Shell-style patterns (* and ?), as config.json network_io lists them.
+local function matches_any(name, patterns)
+    for _, pattern in ipairs(patterns or {}) do
+        local lua_pattern = pattern:gsub("[%^%$%(%)%%%.%[%]%+%-]", "%%%0"):gsub("%*", ".*"):gsub("%?", ".")
+        if name:match("^" .. lua_pattern .. "$") then return true end
+    end
+    return false
+end
+
+-- Traffic entering or leaving the router: the default-route (WAN) interface,
+-- or the interfaces config.json network_io.include names. Adding the others
+-- counts forwarded bytes again: a download arrives on the WAN port, then leaves
+-- through the bridge and a radio or LAN port, and a switch's CPU port repeats
+-- its ports. Same shape as the Python backend's /api/network-io, in MB/s; every
+-- interface keeps its own rates. rows: /4/network's (default: the live ones).
+function M.network_io(rows)
+    rows = rows or M.rates().network
+    local selection = config.network_io or {}
+    local wan = not selection.include and default_route_interface()
+    local result = {accounting_basis = "default_route_v1", interfaces = {}, issues = {}, rate_capped = {}}
+    local rate_in, rate_out, counted_any = 0, 0, false
+    for _, row in ipairs(rows) do
+        local name = row.interface_name
+        local counted = not matches_any(name, selection.exclude)
+        if selection.include then counted = counted and matches_any(name, selection.include)
+        else counted = counted and name == wan end
+        local entry = {
+            interface = name, name = (selection.labels or {})[name] or name, counted = counted,
+            in_mbps = row.bytes_recv_rate_per_sec / 1e6, out_mbps = row.bytes_sent_rate_per_sec / 1e6
+        }
+        result.interfaces[#result.interfaces + 1] = entry
+        if counted then
+            rate_in, rate_out, counted_any = rate_in + entry.in_mbps, rate_out + entry.out_mbps, true
+        end
+    end
+    if #rows == 0 then
+        result.issues[1] = "Network readings unavailable"
+    elseif not counted_any then
+        result.issues[1] = selection.include and "No interface matches network_io.include"
+            or "No default route; set network_io.include"
+    end
+    -- No counted interface leaves the total unknown, never a sum of every row.
+    result.in_complete, result.out_complete = counted_any, counted_any
+    if counted_any then result.in_mbps, result.out_mbps = rate_in, rate_out end
+    return result
+end
+
 ------------------------------------------------------------------------
 -- Complex endpoints
 ------------------------------------------------------------------------

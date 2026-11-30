@@ -422,6 +422,10 @@ for installation, configuration paths, and service behavior.
   `percpu`, `mem`, `memswap`, `network`, `fs`, `sensors`, `load`, `uptime`, and
   `system`; sensors provide temperatures. GPU, fan, power, host-alarm,
   root-collector, service-check, and process endpoints described above are absent.
+- `/api/network-io` has the Python shape with `accounting_basis: "default_route_v1"`:
+  the counted interface is the one holding the default route, or those named by
+  `network_io.include`. An unavailable total omits `in_mbps` and `out_mbps`.
+  History's `network` omits `interfaces` when none is listed.
 - `/api/cpu-info`, `/api/ip-info`, `/api/ping`, and `/api/version` are available;
   version `build` is always `null`.
 - `/api/list-endpoints` returns the Lua routes as `endpoints`, plus `backend: "lua"`

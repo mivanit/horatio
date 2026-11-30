@@ -345,7 +345,28 @@ hold the earlier sum of every interface except loopback. The Network history
 chart leaves a break where the basis or the counted interfaces change, and its
 tooltip names what each total covers.
 
-The Lua backend still adds every interface except `lo`.
+### Lua backend
+
+The Lua backend counts **the interface holding the default route**, which on a
+router is the WAN port: the total is traffic to and from the internet. A router
+forwards, so adding every interface counted a download where it arrived, again on
+the bridge, and again on the radio or LAN port it left through; a switch's CPU
+port also repeats its LAN ports. The route comes from `/proc/net/route` (IPv4,
+main table, lowest metric). Its records carry
+`accounting_basis: "default_route_v1"`.
+
+`network_io` works the same way, with patterns limited to `*` and `?`: a given
+`include` replaces the default-route choice. Set it when:
+
+- the uplink is IPv6-only, since no IPv4 default route exists;
+- the uplink is PPPoE or a VLAN and hardware flow offloading is on. The
+  default-route interface is then a sub-interface whose counters miss offloaded
+  traffic; name the physical port instead;
+- the total should cover something else, such as the LAN bridge.
+
+Without a default route and without `include`, the total is unavailable; while an
+uplink is down, that is a gap, not zero. Live rates from this backend have a
+resolution of 0.01 MB/s.
 
 ## Filesystems, pools, and self-test evidence
 

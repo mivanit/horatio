@@ -120,17 +120,30 @@ local function build_record()
         }
     end
 
-    -- Network
-    local rx, tx = 0, 0
-    for _, iface in ipairs(sample.network) do
-        rx = rx + (iface.bytes_recv_rate_per_sec or 0)
-        tx = tx + (iface.bytes_sent_rate_per_sec or 0)
+    -- Network: the accounting /network-io serves (counted interfaces only in
+    -- the totals). One sample, so avg, min and max are that sample.
+    local net = metrics.network_io(sample.network)
+    local function stats(mbps)
+        mbps = round(mbps, 2)
+        return {avg = mbps, min = mbps, max = mbps}
     end
-    local rx_mb, tx_mb = round(rx / 1e6, 2), round(tx / 1e6, 2)
-    record.network = {
-        in_mbps = {avg = rx_mb, min = rx_mb, max = rx_mb},
-        out_mbps = {avg = tx_mb, min = tx_mb, max = tx_mb}
-    }
+    record.network = {accounting_basis = net.accounting_basis}
+    if net.in_complete then
+        record.network.in_mbps, record.network.out_mbps = stats(net.in_mbps), stats(net.out_mbps)
+    end
+    local interfaces = {}
+    for _, iface in ipairs(net.interfaces) do
+        -- Uncounted interfaces only when they carried traffic.
+        if iface.counted or iface.in_mbps > 0 or iface.out_mbps > 0 then
+            interfaces[#interfaces + 1] = {
+                interface = iface.interface, name = iface.name, counted = iface.counted,
+                in_mbps = stats(iface.in_mbps), out_mbps = stats(iface.out_mbps)
+            }
+        end
+    end
+    -- An empty table would be written as an object, not a list: leave it out.
+    if #interfaces > 0 then record.network.interfaces = interfaces end
+    if #net.issues > 0 then record.network.issues = net.issues end
 
     -- Drives
     local fs = metrics.fs()

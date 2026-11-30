@@ -2495,7 +2495,7 @@ function networkSeriesKey(net, row) {
 // What a total covers: its basis and the interfaces counted in it.
 function networkScopeKey(net) {
   return JSON.stringify([net?.accounting_basis || 'legacy',
-    (net?.interfaces || []).filter(row => row.counted).map(row => row.interface).sort()]);
+    (Array.isArray(net?.interfaces) ? net.interfaces : []).filter(row => row.counted).map(row => row.interface).sort()]);
 }
 // config.json network_io.hide: shell-style patterns (* and ?) of interfaces the
 // Network Interfaces card and its history leave out. Display only: hidden
@@ -2512,7 +2512,7 @@ function networkDisplayName(row) {
 }
 function networkAccountingText(net) {
   if (!net?.accounting_basis) return 'All interfaces summed; traffic crossing a bridge, veth or tunnel is counted again';
-  const counted = (net.interfaces || []).filter(row => row.counted).map(row => row.name || row.interface);
+  const counted = (Array.isArray(net.interfaces) ? net.interfaces : []).filter(row => row.counted).map(row => row.name || row.interface);
   return counted.length ? `Total covers ${counted.join(', ')}; other interfaces are not added`
     : 'No interface is counted; the total is unavailable';
 }
@@ -4366,7 +4366,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
             }
             if (metric === 'network' || metric === 'network-interfaces') {
               const net = records[items[0].dataIndex].network;
-              return net ? [networkAccountingText(net), ...(net.issues || [])].join('\n') : '';
+              return net ? [networkAccountingText(net), ...(Array.isArray(net.issues) ? net.issues : [])].join('\n') : '';
             }
             if (metric !== 'power') return '';
             const record = records[items[0].dataIndex], key = powerTotalKey(record);

@@ -17,7 +17,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   drop from this version; earlier history is kept as recorded and labelled as
   the old sum. `network_io` (`include`, `exclude`, `labels`) changes the
   selection. With no hardware interface visible the total is unavailable until
-  `network_io.include` names one. Python backend only.
+  `network_io.include` names one.
+- The Lua backend's network total is now the interface holding the default
+  route (a router's WAN port), no longer every interface: forwarded traffic was
+  counted on the WAN port, the bridge and the radio or LAN port alike. It serves
+  `GET /api/network-io` and records per-interface rates, so the Network
+  Interfaces card and its history work on routers. `network_io` selects other
+  interfaces; without a default route the total is unavailable.
 - Add a Network Interfaces card and history chart with one in/out pair per
   interface, and `GET /api/network-io`. History records store per-interface rates.
   `network_io.hide` leaves chosen interfaces off that card; all are shown by default.

@@ -8,7 +8,9 @@ A small Lua backend serves the same frontend without Python or Glances, reading
 Linux `/proc` and `/sys` directly. Both installers use uhttpd and the same Lua
 metrics/history implementation. It provides core CPU, memory, network, filesystem,
 temperature and history data; it does not collect the Python backend's GPU, fan,
-power, host-alarm or root-collector data.
+power, host-alarm or root-collector data. Its network total is the interface
+holding the default route (a router's WAN port); see
+[network accounting](../docs/configuration.md#lua-backend).
 
 | Platform | Installer | Prerequisites |
 |---|---|---|

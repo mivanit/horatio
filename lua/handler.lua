@@ -118,6 +118,7 @@ routes["/4/percpu"]  = function() send_json(metrics.percpu()) end
 routes["/4/mem"]     = function() send_json(metrics.mem()) end
 routes["/4/memswap"] = function() send_json(metrics.memswap()) end
 routes["/4/network"] = function() send_json(metrics.network()) end
+routes["/network-io"] = function() send_json(metrics.network_io()) end
 routes["/4/fs"]      = function() send_json(metrics.fs()) end
 routes["/4/sensors"] = function() send_json(metrics.sensors()) end
 routes["/4/load"]    = function() send_json(metrics.load()) end
@@ -190,7 +191,8 @@ routes["/list-endpoints"] = function()
     end
     table.sort(endpoint_list)
     send_json({ endpoints = endpoint_list, backend = "lua", history_metrics = {
-        "cpu", "cpu_cores", "memory", "network", "temps", "load", "swap", "drive-usage", "ping"
+        "cpu", "cpu_cores", "memory", "network", "network-interfaces", "temps", "load", "swap",
+        "drive-usage", "ping"
     } })
 end
 
