@@ -55,8 +55,7 @@ Changes since 0.4.0, in short; the full list is under Changes.
   - Router (Lua) filesystem charts start new series; earlier lines stay as
     "(legacy)".
   - Filesystems history opens on used space including ZFS children and
-    snapshots. Records from before this release have no value there; choose
-    "Reported used / referenced" to see them.
+    snapshots.
 
 ### Changes
 

@@ -657,6 +657,9 @@ def test_failing_filesystem_checks_alarm_loudly_and_never_stop_the_tracker(
     async def run() -> None:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             monkeypatch.setattr(core, "_glances_client_shared", client)
+            monkeypatch.setattr(
+                core.state, "glances_url", "http://glances.invalid", raising=False
+            )
 
             def broken(*args: Any) -> Any:
                 raise KeyError("mnt_point")

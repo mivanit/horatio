@@ -330,8 +330,8 @@ not clear or retire them. Alarm-memory, event-log, and remembered-pool persisten
 errors appear as degraded history. A successful later write cannot recover evidence
 lost during a failed read; that warning remains for the server process.
 
-Held alarms also expire after 30 days without a check and at least three
-unchecked snapshots. Expiry records missing evidence, not recovery.
+Held alarms also expire after `alarm_held_expire_days` (default 30; `null`
+never) without a check and at least three unchecked snapshots. Expiry records missing evidence, not recovery.
 
 These are intentionally separate rules: a successful check resets the unchecked
 expiry period, and an unchecked observation breaks the consecutive clearing

@@ -55,7 +55,7 @@ function liveContext(ids) {
   const context = vm.createContext({
     ...dom, statuses, errors, historyLength: 3, pollInterval: 2000, dataCache: {},
     thresholds: { gpu_util_percent: 80, gpu_memory_percent: 80, temp_celsius: 60, ping_ms: 100 },
-    GPU_COLORS: ['#123456'], getCssColor: () => '#123456', withAlpha: (c, a) => c + a,
+    GPU_COLORS: ['#123456'], getCssColor: () => '#123456', getCssNumber: (_, fallback) => fallback, withAlpha: (c, a) => c + a,
     updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCardWarning() {}, panelOpen: () => false,
     console: { error: (...args) => errors.push(args.map(String).join(' ')) },
     performance: { now: () => 0 }, requestAnimationFrame: callback => callback(500),
@@ -2342,6 +2342,7 @@ async function testThemes() {
   shown.dataset.value = '10';
   let nextFrame = null;
   const animation = vm.createContext({
+    getCssNumber: (_, fallback) => fallback,
     performance: { now: () => 0 }, requestAnimationFrame: callback => { nextFrame = callback; },
   });
   evaluate(animation, between(config, 'function animateValue', '// GPU colors'));
@@ -2363,6 +2364,30 @@ async function testThemes() {
   assert.equal(parseFloat(shownAt(0)), halfway, 'the new one starts from the value on screen');
   assert.equal(shownAt(400), '0.0%');
   assert.equal(nextFrame, null);
+
+  // Theme and system motion preferences both bypass frames and cancel old work.
+  for (const reduced of ['theme', 'system']) {
+    animation.getCssNumber = (_, fallback) => fallback;
+    animation.matchMedia = () => ({ matches: false });
+    animation.animateValue(shown, 30);
+    assert.notEqual(nextFrame, null);
+    if (reduced === 'theme') animation.getCssNumber = () => 0;
+    else animation.matchMedia = query => ({ matches: query === '(prefers-reduced-motion: reduce)' });
+    animation.animateValue(shown, 12.34, ' GiB', 2);
+    assert.equal(shown.textContent, '12.34 GiB');
+    assert.equal(Number(shown.dataset.value), 12.34);
+    assert.equal(shown.valueAnimation, null);
+    assert.equal(nextFrame, null, reduced + ' preference cancels the pending frame');
+  }
+
+  // Ping percentages share the status palette, including monochrome themes.
+  const ping = vm.createContext({ escapeHtml: String });
+  evaluate(ping, between(config, 'function pingRowsHTML', 'function _ensurePingTooltip'));
+  for (const [pct, cls] of [[0, 'text-error'], [50, 'text-warning'], [100, 'text-success']]) {
+    const html = ping.pingRowsHTML([{ name: 'test', color: 'black', pct }]);
+    assert(html.includes(`class="r ${cls}"`), html);
+    assert(!html.includes('hsl('), html);
+  }
 
   // The picker: options from themes/index.json; a change stores it and reloads.
   const pickerContext = (stored, fetchImpl) => {

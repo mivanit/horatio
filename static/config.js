@@ -199,7 +199,7 @@ Chart.defaults.font.size = getCssNumber('--chart-font-size', 16);
 Chart.defaults.color = getCssColor('--text-muted');
 Chart.defaults.borderColor = getCssColor('--border-color');
 Object.assign(Chart.defaults.plugins.tooltip, {
-  animation: { duration: 100 },
+  animation: { duration: motionEnabled() ? 100 : 0 },
   backgroundColor: getCssColor('--bg-card'),
   borderColor: getCssColor('--border-color'),
   borderWidth: 1,
@@ -376,6 +376,12 @@ function animateValue(element, newValue, suffix = '', decimals = 1) {
   if (element.valueAnimation != null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(element.valueAnimation);
   }
+  if (!motionEnabled()) {
+    element.textContent = newValue.toFixed(decimals) + suffix;
+    element.dataset.value = newValue;
+    element.valueAnimation = null;
+    return;
+  }
   const current = parseFloat(element.dataset.value || 0);
   const duration = 400;
   const start = performance.now();
@@ -393,6 +399,13 @@ function animateValue(element, newValue, suffix = '', decimals = 1) {
   element.valueAnimation = requestAnimationFrame(update);
 }
 
+// CSS themes can disable motion; check the system preference on each update so
+// changing it also stops an in-flight value animation at the next reading.
+function motionEnabled() {
+  return getCssNumber('--motion-enabled', 1) !== 0
+    && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+}
+
 // GPU colors for multi-GPU support
 const GPU_COLORS = [
   getCssColor('--color-gpu'), getCssColor('--color-gpu-mem'),
@@ -408,8 +421,6 @@ const GPU_COLORS = [
 // colour per target (stripes phase-offset so overlapping outages interleave).
 // Hover shows an aligned table via a custom HTML tooltip (Chart.js can't colour
 // substrings of its built-in tooltip).
-const _pingHue = p => Math.round(p * 1.2);   // success%: 0 red -> 60 yellow -> 120 green
-
 // Loss fraction (0..1) for a target entry, or null when the target is absent.
 function pingLoss(entry) {
   if (entry === undefined) return null;                 // never measured -> no data
@@ -464,7 +475,7 @@ function pingRowsHTML(entries) {
     const cur = e.down ? 'down' : (e.cur == null ? '—' : `${e.cur}ms`);
     const rng = (e.down || e.min == null) ? '' : `[${e.min}ms, ${e.max}ms]`;
     const pct = e.pct == null ? '<span></span>'
-      : `<span class="r" style="color:hsl(${_pingHue(e.pct)},75%,55%)">${e.pct}%</span>`;
+      : `<span class="r ${e.pct >= 100 ? 'text-success' : e.pct <= 0 ? 'text-error' : 'text-warning'}">${e.pct}%</span>`;
     return `<span style="color:${e.color}">${escapeHtml(e.name)}</span>`
          + `<span class="cur${e.down ? ' down' : ''}">${cur}</span>`
          + `<span class="rng">${rng}</span>${pct}`;

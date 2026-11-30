@@ -30,8 +30,8 @@
   --text-primary: #f0f0f0;
   --text-secondary: #aaa;
   --text-muted: #888;
-  --text-dim: #666;                 /* icon buttons, timestamps, empty states */
-  --text-faint: #555;               /* hints, idle history buttons */
+  --text-dim: #999;                 /* icon buttons, timestamps, empty states */
+  --text-faint: #999;               /* hints, idle history buttons */
   --text-title: #fff;               /* page title, hovered toggles */
   --text-bad: #ff6b6b;              /* error text on tinted backgrounds */
 
@@ -98,6 +98,9 @@
   /* Charts (read by JS; unitless numbers) */
   --chart-font-size: 16;
   --chart-radius: 2;
+
+  /* CSS and JS motion; 0 opts a theme out of interpolated values and tooltips. */
+  --motion-enabled: 1;
 
   /* Native controls (inputs, scrollbars); a light theme sets `light` */
   color-scheme: dark;
@@ -2171,3 +2174,11 @@ a.svc-label:hover { text-decoration: underline; }
 
 .drive-usage-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 12px; }
 .drive-usage-stats > span { white-space: nowrap; }
+
+/* Keep keyboard focus visible even on inputs whose :focus rule removes it. */
+:root :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
