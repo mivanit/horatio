@@ -648,11 +648,19 @@ function legacyHardwareAlarms(data) {
     rows, unchecked, info, reviewed, lastKnown: [], persistence: [] };
 }
 
+// Sources about this machine's hardware: their rows get diagnostic hints.
+const HARDWARE_ALARM_SOURCES = new Set(['state', 'sensors', 'dashboard']);
+// Rows from elsewhere say where they came from.
+function alarmOriginTag(source) {
+  return source === 'services' ? ' (service check)' : source === 'plugin_cards' ? ' (plugin)' : '';
+}
+
 function hardwareAlarms(data) {
   const current = getCache('alarms');
   if (current?.schema !== 1) return legacyHardwareAlarms(data);
   const fresh = !!getFreshCache('alarms', 300000);
-  const hardware = rows => (rows || []).filter(row => row.source !== 'services');
+  // Every row the server lists: hardware, opted-in service checks, plugin cards.
+  const hardware = rows => rows || [];
   const state = { ...current.sources.state }, sensor = { ...current.sources.sensors };
   return { state, sensor, refreshUnavailable: !fresh,
     serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'unavailable',
@@ -683,6 +691,10 @@ function renderHardware(data) {
   const sensorsUnknown = sensor.status !== 'ok' && !sensorsAbsent;
   const ageText = stateKnown ? snapshotAgeText(state) : '';
   const alarms = rows.map(row => row.text);
+  // A row with warning severity (ZFS capacity, a plugin card at warning) is
+  // orange; every other alarm is red.
+  const isWarningRow = row => row.item?.severity === 'warning';
+  const criticalCount = rows.filter(row => !isWarningRow(row)).length;
   const uncertain = lastKnown.length || persistence.length;
 
   // Header: the verdict, and the snapshot's OWN age (not when it was fetched).
@@ -693,7 +705,7 @@ function renderHardware(data) {
     stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
     reviewed.length ? `${reviewed.length} reviewed` :
     stateAbsent || sensorsAbsent ? 'no detected issues' : 'all clear';
-  valueEl.className = 'value ' + (alarms.length ? 'text-error' :
+  valueEl.className = 'value ' + (criticalCount ? 'text-error' : alarms.length ? 'text-warning' :
     stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 'text-warning' :
     stateAbsent || sensorsAbsent || reviewed.length ? '' : 'text-success');
   document.querySelector('#hardware-card .cache-time').textContent = ageText;
@@ -722,15 +734,17 @@ function renderHardware(data) {
   }
   rows.forEach(({ text, item }, i) => {
     if (i === foldAt) issues.push('<details data-more-issues ' + (moreOpen ? 'open' : '') + '><summary>More journal issues (' + (rows.length - foldAt) + ')</summary>');
-    issues.push(hwRow('text-error', text));
+    issues.push(hwRow(isWarningRow(rows[i]) ? 'text-warning' : 'text-error', text + alarmOriginTag(rows[i].source)));
     // `initial`: already there when the server's alarm history began, so it may be older.
     const since = sinceText(item?.since);
     if (since) issues.push(hwRow('hw-note', `${item.initial ? 'seen since' : 'since'} ${since}`));
     const action = alarmAction({ ...item, source: rows[i].source, kind: 'active' }, current);
     if (action) issues.push(`<button class="history-settings-btn" data-review-alarm="${i}" data-alarm-id="${escapeHtml(JSON.stringify([rows[i].source, item.key, item.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
     // Several lines of one kind in a row (journal messages) share one hint, after the last.
-    const hint = hwHint(text, data);
-    if (hint && hint !== (i + 1 < rows.length ? hwHint(rows[i + 1].text, data) : null)) diagnostics.push(hwRow('hw-note', `check: ${hint}`));
+    // Hints are about this machine's hardware: none for services or plugins.
+    const hintFor = row => HARDWARE_ALARM_SOURCES.has(row.source) ? hwHint(row.text, data) : null;
+    const hint = hintFor(rows[i]);
+    if (hint && hint !== (i + 1 < rows.length ? hintFor(rows[i + 1]) : null)) diagnostics.push(hwRow('hw-note', `check: ${hint}`));
   });
   if (journalRows.length > 8) issues.push('</details>');
   unchecked.forEach((h, index) => {
@@ -746,8 +760,10 @@ function renderHardware(data) {
     if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" data-alarm-id="${escapeHtml(JSON.stringify([h.source, h.key, h.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
   });
   lastKnown.forEach((row, index) => {
-    issues.push(hwRow('text-warning', `${row.text} — last known; not rechecked`));
-    if (Number.isFinite(row.last_observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(row.last_observed)}`));
+    issues.push(hwRow('text-warning', `${row.text}${alarmOriginTag(row.source)} — last known; not rechecked`));
+    // An epoch, or an ISO time on service rows.
+    const observed = typeof row.last_observed === 'string' ? Date.parse(row.last_observed) / 1000 : row.last_observed;
+    if (Number.isFinite(observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(observed)}`));
     const action = alarmAction({ ...row, kind: 'last_known' }, current);
     if (action) issues.push(`<button class="history-settings-btn" data-retire-collector="${index}" data-alarm-id="${escapeHtml(JSON.stringify([row.source, row.key, row.since]))}" ${action.enabled ? '' : 'disabled'}>${action.label}</button>`);
     if (row.reviewed) issues.push(hwRow('hw-note', 'Previously reviewed' + (row.reviewed.note ? ': ' + row.reviewed.note : '')));
@@ -812,9 +828,10 @@ function renderHardware(data) {
   // no-data must be cleared first: updateCardWarning bails out (stripping
   // .warning) while .no-data is set, and nothing else ever clears .no-data.
   updateCardNoData('hardware', true);
-  // Any alarm is red; a stale snapshot (alarms unknown, not clear) is orange.
-  updateCardCritical('hardware', alarms.length > 0);
-  updateCardWarning('hardware', stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
+  // A critical alarm is red; warning alarms only, or a stale snapshot (alarms
+  // unknown, not clear), are orange.
+  updateCardCritical('hardware', criticalCount > 0);
+  updateCardWarning('hardware', alarms.length || stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
 }
 
 // Explicit retirement is for intentionally removed devices, not temporary
@@ -1153,6 +1170,9 @@ function servicesGridHTML(d, hours, width) {
 }
 
 // Alarm history shows recorded observations, never inferred continuous health.
+// Sources listed in /api/alarms without an event log here: service checks
+// keep their own history (the Services card), plugin cards keep none.
+const NO_EVENT_SOURCES = new Set(['services', 'plugin_cards']);
 const ALARM_EVENT_LABELS = {
   raised: ['▲', 'Raised'], cleared: ['●', 'Cleared'],
   retired: ['■', 'Closed by operator'], expired: ['◇', 'Expired without re-check'],
@@ -1196,7 +1216,7 @@ function alarmHistoryGroups(data, current) {
   }
   for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not rechecked']]) {
     for (const row of Array.isArray(current?.[field]) ? current[field] : []) {
-      if (row.source === 'services') continue; // Services have their own history.
+      if (NO_EVENT_SOURCES.has(row.source)) continue; // Services have their own history; plugins none.
       const group = add(row);
       if (group) {
         group.current = { ...row, status: field === 'held' && row.reviewed ? `${status} · Previously reviewed` : status, kind: field };
@@ -1229,15 +1249,15 @@ function alarmHistoryHTML(entry, width) {
   Object.values(current?.persistence || {}).forEach(error => notice.push(`Alarm history degraded: ${error}`));
   if (data.truncated) notice.push('History is incomplete for this range.');
   if (data.skipped) notice.push(`${data.skipped} unreadable event record${data.skipped === 1 ? '' : 's'} skipped.`);
-  const unknown = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.status !== 'ok' && !(value?.status === 'missing' && value.expected === false));
+  const unknown = Object.entries(current?.sources || {}).filter(([source, value]) => !NO_EVENT_SOURCES.has(source) && value?.status !== 'ok' && !(value?.status === 'missing' && value.expected === false));
   if (unknown.length) notice.push(`Checks unavailable or stale: ${unknown.map(([source]) => source).join(', ')}.`);
-  const partial = Object.entries(current?.sources || {}).filter(([source, value]) => source !== 'services' && value?.partial);
+  const partial = Object.entries(current?.sources || {}).filter(([source, value]) => !NO_EVENT_SOURCES.has(source) && value?.partial);
   if (partial.length) notice.push(`Checks incomplete: ${partial.map(([source]) => source).join(', ')}.`);
   // Unkeyed findings are real concerns, but cannot be linked across snapshots
   // or acted on. Show them without inventing a timeline identity.
   const untracked = [['active', 'Active'], ['last_known', 'Last known; not rechecked']].map(([field, label]) =>
     (Array.isArray(current?.[field]) ? current[field] : [])
-      .filter(row => typeof row?.source === 'string' && row.source !== 'services' &&
+      .filter(row => typeof row?.source === 'string' && !NO_EVENT_SOURCES.has(row.source) &&
         typeof row.key !== 'string' && typeof row.text === 'string')
       .map(row => `<div class="alarm-current-row alarm-current-${field}"><span>${label}</span> ${escapeHtml(row.text)}</div>`).join('')).join('');
   const currentRows = groups.map((group, i) => group.current && group.current.kind !== 'reviewed' ?
@@ -2592,10 +2612,14 @@ async function fetchDataOnce() {
     safeFetch(API_BASE + '/load', {}),
     isCacheValid('processes') ? Promise.resolve({ data: getCache('processes'), ok: true, cached: true }) : safeFetch('/api/processlist', []),
     safeFetch('/api/gpu-processes', []),
-    safeFetch('/api/ping', {})
+    safeFetch('/api/ping', {}),
+    // Plugin cards (static/plugincards.js): only with plugin_cards configured.
+    typeof pluginCardsConfigured === 'function' && pluginCardsConfigured()
+      ? safeFetch('/api/plugin-cards', null)
+      : Promise.resolve(null)
   ];
 
-  const [cpu, percpu, mem, swap, gpu, network, diskio, sensors, load, processlist, gpuProcesses, ping] = await Promise.all(fetchPromises);
+  const [cpu, percpu, mem, swap, gpu, network, diskio, sensors, load, processlist, gpuProcesses, ping, pluginCards] = await Promise.all(fetchPromises);
 
   guard('cpu', () => {
     // CPU
@@ -3050,6 +3074,8 @@ async function fetchDataOnce() {
     }
   });
 
+  if (pluginCards && typeof applyPluginCards === 'function') applyPluginCards(pluginCards);
+
   // Update connection status based on all card states
   updateConnectionStatus();
 }
@@ -3412,9 +3438,9 @@ historyLengthBtn.addEventListener('click', () => {
 
   // Card visibility: an X on every card, beside its history button, and the top
   // bar's Cards checklist to bring cards back.
-  document.querySelectorAll('.grid .card[data-card-id]').forEach(card => {
+  function addHideButton(card) {
     const header = card.querySelector(':scope > .card-header');
-    if (!header) return;
+    if (!header || header.querySelector(':scope > .card-hide-btn')) return;
     const button = document.createElement('button');
     button.className = 'card-hide-btn';
     button.textContent = '\u00d7';
@@ -3429,7 +3455,8 @@ historyLengthBtn.addEventListener('click', () => {
       button.classList.add('card-hide-btn--push');
       header.querySelector(':scope > h2').after(button);
     }
-  });
+  }
+  document.querySelectorAll('.grid .card[data-card-id]').forEach(addHideButton);
   document.getElementById('cards-select').addEventListener('click', e => {
     createDropdownPicker(e.currentTarget, {
       // Not the cards this host cannot provide (hidden by style.display).
@@ -3508,7 +3535,7 @@ historyLengthBtn.addEventListener('click', () => {
   document.addEventListener('mousemove', onMouseMove);
   document.addEventListener('mouseup', onMouseUp);
 
-  document.querySelectorAll('.drag-handle').forEach(handle => {
+  function bindDragHandle(handle) {
     const card = handle.closest('.card');
 
     handle.addEventListener('mousedown', e => {
@@ -3520,7 +3547,20 @@ historyLengthBtn.addEventListener('click', () => {
         dragHandle = handle;
       }, HOLD_DELAY);
     });
-  });
+  }
+  document.querySelectorAll('.drag-handle').forEach(bindDragHandle);
+
+  // Cards made after load (plugin cards, static/plugincards.js) get the same
+  // drag handle and hide button, and a place in Reset Layout's order.
+  globalThis.registerCard = card => {
+    if (!defaultCardOrder.includes(card.dataset.cardId)) defaultCardOrder.push(card.dataset.cardId);
+    addHideButton(card);
+    card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
+  };
+  globalThis.unregisterCard = cardId => {
+    const at = defaultCardOrder.indexOf(cardId);
+    if (at >= 0) defaultCardOrder.splice(at, 1);
+  };
 
   restoreCardOrder();
   applyCardVisibility();   // this browser's choices now; config.json's defaults once it loads
@@ -3940,6 +3980,11 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       return result;
     }
     default:
+      // A plugin card (static/plugincards.js): its entry in the record's
+      // plugin_cards block, a reading or a failure; absent is no new reading.
+      if (typeof metric === 'string' && metric.startsWith('plugin-')) {
+        return record.plugin_cards?.cards?.[metric.slice('plugin-'.length)] ?? null;
+      }
       return null;
   }
 }
@@ -4115,6 +4160,11 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         borderColor: colors[i % colors.length],
         backgroundColor: 'transparent',
       }));
+    } else if (metricInfo.seriesDict) {
+      // A plugin card: one line per series and unit, joined across records
+      // that hold no new reading (static/plugincards.js).
+      datasets = typeof pluginHistoryDatasets === 'function'
+        ? pluginHistoryDatasets(values, labels, historyGapMs(dashboardConfig.history?.max_gap_seconds), metric) : [];
     } else if (metric === 'gpu') {
       // One line per GPU (dict format like temps: { "GPU 0": value, ... })
       const gpuNames = new Set();
@@ -4368,7 +4418,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         filter: (item) => item.parsed.y != null,
         callbacks: {
           title: (ctx) => new Date(ctx[0].parsed.x).toLocaleString(),
-          label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1)}${ctx.dataset.unitSuffix ?? displayUnit}`,
+          label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.decimals ?? (ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1))}${ctx.dataset.unitSuffix ?? displayUnit}`,
           afterLabel: (ctx) => {
             const notes = [];
             const row = metric === 'temps' ? sensorRecordEntries(records[ctx.dataIndex], metric).find(r => r.key === ctx.dataset.sensorKey) : ctx.dataset.sensorDetail;
@@ -4436,7 +4486,8 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         grid: { ...CHART_GRID, offset: false }
       },
       y: {
-        min: 0, stacked: false,
+        // A plugin's series may be negative: its axis follows the data.
+        min: metricInfo.seriesDict ? undefined : 0, stacked: false,
         ticks: { ...CHART_TICK, callback: axisNumber },
         title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
         afterFit: scale => { scale.width = HISTORY_AXIS_WIDTH; },
@@ -4484,7 +4535,8 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     return changed || ctx.p1.parsed.x - ctx.p0.parsed.x > gapMs ? 'transparent' : undefined;
   };
   datasets.forEach(ds => {
-    if (ds.type !== 'bar') ds.segment = { borderColor: skipGap, backgroundColor: skipGap };
+    // A dataset that decided its own joins (plugin cards) keeps them.
+    if (ds.type !== 'bar' && !ds.segment) ds.segment = { borderColor: skipGap, backgroundColor: skipGap };
   });
   return new Chart(ctx, { type: 'line', data: { labels, datasets }, options });
 }
@@ -4556,7 +4608,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
 
   card.innerHTML = `
     <div class="card-header">
-      <h2>${metricInfo.name} History</h2>
+      <h2>${escapeHtml(metricInfo.name)} History</h2>
       <div class="history-controls">
         ${rangeToggles}${unitToggle}${modeToggle}${fieldSelect}${traceButtons}<label class="history-range-label">hours:</label>
         <input type="number" class="history-range-input" data-metric="${metric}"
@@ -4800,7 +4852,7 @@ async function loadHistoryData(metric, hours, data) {
       if (hiddenByKey.has(key)) entry.chart.setDatasetVisibility(i, !hiddenByKey.get(key));
     });
   }
-  if (HISTORY_METRICS[metric].fieldSelect && !entry.chart.data.datasets.length) {
+  if ((HISTORY_METRICS[metric].fieldSelect || HISTORY_METRICS[metric].seriesDict) && !entry.chart.data.datasets.length) {
     entry.chart.destroy();
     entry.chart = null;
     entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';

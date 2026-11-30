@@ -1,6 +1,6 @@
 """The plain-text views: /text and its renderers, /help, and /tui.py.
 
-May import: core, services, history.
+May import: core, services, plugincards, history.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any, Final, Literal, NamedTuple, TypeAlias
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
 
-from horatio import core, history, measurements, services
+from horatio import core, history, measurements, plugincards, services
 
 router: APIRouter = APIRouter()
 
@@ -378,10 +378,12 @@ def _render_latest(
     thresholds: dict[str, Any] | None = None,
     width: int = TEXT_WIDTH,
     services: Sequence[dict[str, Any]] | None = None,
+    cards: Sequence[dict[str, Any]] | None = None,
 ) -> list[tuple[str, str]]:
     """Snapshot lines as (slot, line). The slot names the history sparkline that
     belongs beside the line in two-column mode ("" for none). ``services`` is
-    services_snapshot()'s targets list: it is live state, not part of a record."""
+    services_snapshot()'s targets list and ``cards`` plugincards.snapshot()'s
+    cards: live state, not part of a record."""
     th: dict[str, Any] = thresholds or {}
     lines: list[tuple[str, str]] = []
 
@@ -672,6 +674,39 @@ def _render_latest(
         on_line += 1
     if on_line:
         add(service_line)
+
+    # Plugin cards: one line each, a dot by level and the summary; "?" and the
+    # reason when the script failed or has not run yet.
+    card: dict[str, Any]
+    for i, card in enumerate(cards or []):
+        level: Any = card.get("level")
+        good: bool = card.get("status") == "ok"
+        tone: str = (
+            {"ok": "ok", "warning": "warning", "critical": "error"}.get(level, "muted")
+            if good
+            else "muted"
+        )
+        what: str = (
+            str(card.get("summary") or level)
+            if good
+            else "? " + str(card.get("detail") or "waiting for first run")
+        )
+        title: str = str(card.get("title") or card.get("id"))
+        if not unicode:
+            title = title.encode("ascii", "replace").decode()
+            what = what.encode("ascii", "replace").decode()
+        room: int = max(0, width - 13 - len(title))
+        if len(what) > room:
+            what = what[: max(0, room - 1)] + ("…" if unicode else "~")
+        add(
+            _paint(f"{'Plugins' if i == 0 else '':<10}", "ok", color)
+            + " "
+            + _paint("●" if unicode else "*", tone, color)
+            + " "
+            + _paint(title, "muted", color)
+            + " "
+            + _paint(what, tone if good else "muted", color)
+        )
 
     readings: list[float] = _temps_of(record)
     if readings:
@@ -1046,6 +1081,7 @@ def render_text(
     now: datetime | None = None,
     sparks: bool = True,
     services: Sequence[dict[str, Any]] | None = None,
+    cards: Sequence[dict[str, Any]] | None = None,
 ) -> str:
     """Render history records as a console report (pure; unit-tested).
 
@@ -1091,7 +1127,14 @@ def render_text(
     if view in ("latest", "both"):
         if live or records:
             left = _render_latest(
-                live or records[-1], unicode, now, color, thresholds, col_w, services
+                live or records[-1],
+                unicode,
+                now,
+                color,
+                thresholds,
+                col_w,
+                services,
+                cards,
             )
         else:
             left = [("", "No data yet.")]
@@ -1241,6 +1284,8 @@ JSON API (machine-readable; prefer these for exact values)
   GET /api/services              each http_targets URL: up or down at the last check,
                                  uptime {up, checks} over the last 1 / 24 / 168 h
   GET /api/services/history?hours=24   [passed, failed] checks per target per time bucket
+  GET /api/plugin-cards          plugin_cards: each card's values and level, and each
+                                 script's latest run with a failure report (plugins/README.md)
   GET /api/sensors               fans/temps/power snapshot (root collector, when installed)
   GET /api/alarms/history?hours=24 recorded hardware/host alarm events in a time range
   POST /api/alarms/retire        close an unchecked alarm, password and optional note
@@ -1343,6 +1388,9 @@ async def text_view(
         services_now = [
             {**t, "ok": None} if snapshot["stale"] else t for t in snapshot["targets"]
         ]
+    cards_now: list[dict[str, Any]] = (
+        plugincards.snapshot(time.time())["cards"] if view != "history" else []
+    )
     depths: dict[str, ColorDepth] = {"on": "24", "256": "256", "16": "16", "off": False}
     depth: ColorDepth = depths.get(color, "24" if style == "unicode" else False)
 
@@ -1361,6 +1409,7 @@ async def text_view(
             width=max(10, min(width, 400)),
             sparks=sparks,
             services=services_now,
+            cards=cards_now,
         )
 
     def layout() -> str:

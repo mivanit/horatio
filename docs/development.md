@@ -229,10 +229,11 @@ this table; `tests/unit/test_layout.py` fails on an import that points the other
 | `processes.py` | Per-process views: `/proc` readers, command-line redaction, the process table, the pidstat and nethogs captures | `core` |
 | `system.py` | Host probes: GPU, ping, CPU, public IP, filesystems and disk I/O, network interfaces, ZFS, local mail, the collector's snapshot reader | `core`, `processes` |
 | `services.py` | Service checks (`http_targets`): the checker loop, `services.jsonl`, uptime and bucket maths | `core` |
+| `plugincards.py` | Plugin cards (`plugin_cards`): the script runner and its loops, the output contract, the cards' state and live chart windows, the alarm rows and history block built from them, `/api/plugin-cards` | `core` |
 | `alarm_state.py` | What is wrong now and what was: the alarm sources (collector snapshots, hwmon sensors, host checks), the alarm memory and the pure tracker over it, the rows the API serves, the events log | `core`, `system` |
-| `alarms.py` | Acting on alarms: the tracker loop, `/api/alarms` and its history, retiring and reviewing, the file-drop inbox | `core`, `system`, `services`, `alarm_state` |
-| `history.py` | The recorder and the history API: collecting a sample, appending records, serving and exporting history, the history settings | `core`, `processes`, `system`, `alarm_state` |
-| `text.py` | The plain-text views: `/text` and its renderers, `/help`, `/tui.py` | `core`, `services`, `history` |
+| `alarms.py` | Acting on alarms: the tracker loop, `/api/alarms` and its history, retiring and reviewing, the file-drop inbox | `core`, `system`, `services`, `plugincards`, `alarm_state` |
+| `history.py` | The recorder and the history API: collecting a sample, appending records, serving and exporting history, the history settings | `core`, `processes`, `system`, `plugincards`, `alarm_state` |
+| `text.py` | The plain-text views: `/text` and its renderers, `/help`, `/tui.py` | `core`, `services`, `plugincards`, `history` |
 | `app.py` | The FastAPI application: Glances start/stop and its watchdog, lifespan, middleware, logging, the routes that belong to no feature (version, endpoint list, the Glances proxy, index, config, themes), the command line | everything above |
 
 `hwmon.py`, `storage.py`, `zfs.py`, `hostcheck.py`, `measurements.py` and `netio.py`

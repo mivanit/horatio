@@ -708,6 +708,13 @@ function servicesConfigured() {
     (availableEndpoints === null || availableEndpoints.has('/services'));
 }
 
+// Plugin cards (plugins/README.md) exist only with plugin_cards in config.json
+// and a backend that runs them (the Lua one does not).
+function pluginCardsConfigured() {
+  return Array.isArray(dashboardConfig.plugin_cards) && dashboardConfig.plugin_cards.length > 0 &&
+    (availableEndpoints === null || availableEndpoints.has('/plugin-cards'));
+}
+
 // History capability is independent of whether a particular device has data.
 // Explicit inventories cover derived fields such as CPU clock; endpoint checks
 // keep older servers compatible without coupling to a backend's name.
@@ -768,7 +775,9 @@ const dataCache = {
   storageHealth: { ttl: 10000, data: null, lastUpdate: null },
   sensors: { ttl: 10000, data: null, lastUpdate: null },
   alarms: { ttl: 10000, data: null, lastUpdate: null },
-  services: { ttl: 10000, data: null, lastUpdate: null }
+  services: { ttl: 10000, data: null, lastUpdate: null },
+  // Below the fast poll: every poll asks, and the server answers from memory.
+  pluginCards: { ttl: 1000, data: null, lastUpdate: null }
 };
 
 function isCacheValid(key) {

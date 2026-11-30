@@ -374,11 +374,12 @@
       </div>
     </div>
 
-    <!-- Hardware health: the collector's alarms + memory/backup lines; drives are on Drive Health -->
+    <!-- Alarms: everything /api/alarms lists (the collector's hardware alarms, the server's own checks,
+         opted-in service checks, plugin cards) + memory/backup lines; drives are on Drive Health -->
     <div class="card" id="hardware-card" data-card-id="hardware">
       <div class="drag-handle"></div>
       <div class="card-header">
-        <h2>Hardware health</h2>
+        <h2>Alarms</h2>
         <button class="history-btn" data-history-metric="alarms" title="Alarm history" aria-label="Alarm history">H</button>
         <span class="value" id="hardware-value">--</span>
         <div class="cache-info">
@@ -432,6 +433,7 @@
   <script src="/static/util.js"></script>
   <script src="/static/config.js"></script>
   <script src="/static/charts.js"></script>
+  <script src="/static/plugincards.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

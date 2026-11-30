@@ -456,6 +456,7 @@
       power: { 'Pwr Consumption': Math.round(s.totalW), 'CPU 0': r1(s.cpuW), 'DRAM 0': r1(s.dramW), ...Object.fromEntries(s.gpus.map((g, i) => ['GPU ' + i, g.power])) },
       load: s.load,
       processes: historyProcesses(t),
+      plugin_cards: pluginHistoryBlock(t),
       ping,
     });
   }
@@ -486,7 +487,7 @@
     return out;
   }
 
-  const SIDE_FIELDS = ['processes', 'temps'];
+  const SIDE_FIELDS = ['processes', 'temps', 'plugin_cards'];
   function history(query, field) {
     const t = now();
     // Clamped like the server's history.max_hours (CONFIG.history below).
@@ -519,7 +520,7 @@
 
   // ---- service checks (http_targets) ---------------------------------------
   const SERVICES = [
-    { name: 'photos', url: 'https://photos.demo.invalid/api/server/ping' },
+    { name: 'photos', url: 'https://photos.demo.invalid/api/server/ping', alarm: true },
     { name: 'files', url: 'https://files.demo.invalid/' },
     { name: 'docs site', url: 'http://docs.demo.invalid:8000/' },
   ];
@@ -545,7 +546,7 @@
       // The first failed check of the current outage, looking back at most a week like the server.
       let downSince = null;
       for (let at = last; !ok && at > t - 168 * 3600 && !serviceUp(i, at); at -= SERVICES_INTERVAL) downSince = at;
-      return { ...s, ok, status: ok ? 200 : null, ms: ok ? 20 + 15 * i + Math.round(8 * noise('svc' + i, t, 60)) : null,
+      return { ...s, alarm: s.alarm === true, ok, status: ok ? 200 : null, ms: ok ? 20 + 15 * i + Math.round(8 * noise('svc' + i, t, 60)) : null,
                error: ok ? null : 'ConnectError', checked: new Date(last * 1000).toISOString(), down_since: downSince, uptime };
     }) };
   }
@@ -618,14 +619,20 @@
 
   function alarmsSnapshot(t) {
     const services = servicesSnapshot(t).targets;
+    const plugins = pluginCardsSnapshot(t);
     const alarms = demoAlarmState();
     return {
       schema: 1, now: t, last_known: [], persistence: {},
       notes: [...(storageHealth(t).info || []), ...(sensorsSnapshot(t).info || [])],
       sources: { state: { status: 'ok', expected: true, age_sec: Math.round(t % 900) }, sensors: { status: 'ok', expected: true, age_sec: Math.round(t % 60) },
-                 dashboard: { status: 'ok' }, services: { status: 'ok', targets: services.length } },
-      active: [...alarms.active, ...services.filter(s => s.ok === false).map(s => ({
-        source: 'services', key: 'service/' + s.name, text: `${s.name}: down (${s.error})`, value: null, since: s.down_since, initial: null }))],
+                 dashboard: { status: 'ok' }, services: { status: 'ok', targets: services.length, alarms: services.filter(s => s.alarm).length },
+                 plugin_cards: { status: 'ok', ts: Math.floor(t / 30) * 30, cards: plugins.cards.length } },
+      // A down service is an alarm only when its target says "alarm": true.
+      active: [...alarms.active, ...services.filter(s => s.alarm && s.ok === false).map(s => ({
+        source: 'services', key: 'service/' + s.name, text: `${s.name}: down (${s.error})`, value: null, since: s.down_since, initial: null })),
+        ...plugins.cards.filter(c => c.level === 'warning' || c.level === 'critical').map(c => ({
+          source: 'plugin_cards', key: 'card/' + c.id, text: `${c.title}: ${c.summary || c.level}`, severity: c.level,
+          value: null, since: c.level_since, initial: false }))],
       held: alarms.held,
       reviewed: alarms.reviewed,
       retirement: { supported: false, password_configured: false },
@@ -650,12 +657,72 @@
     return { start, bucket_sec: bucket, count, cutoff: t - hours * 3600, now: t, truncated: false, targets };
   }
 
+  // ---- plugin cards (plugin_cards) -----------------------------------------
+  // Two entries as plugins/examples would print them: a NAS polled over HTTP
+  // (queue, disk, a two-trace network chart, text rows; warning while the queue
+  // is long) and this box's load averages (one chart, three traces).
+  const PLUGIN_ENTRIES = [
+    { id: 'nas', plugin: 'examples/http-json.py', title: 'NAS', interval: 60, history: true,
+      options: { url: 'http://nas.demo.invalid:8080/api/status' } },
+    { id: 'load', plugin: 'examples/load.sh', title: 'Load', interval: 30, history: true, args: ['6'] },
+  ];
+  function nasCard(t) {
+    const queue = Math.round(14 * noise('nasq', t, 1800) ** 3);
+    const level = queue >= 10 ? 'warning' : 'ok';
+    return { id: 'nas.main', title: 'NAS', level, summary: level === 'warning' ? `Queue ${queue} jobs ≥ 10` : null,
+      series: { queue: { value: queue, label: 'Queue', unit: 'jobs' },
+                disk: { value: r1(62 + 0.4 * ((t / 86400) % 10)), label: 'Disk', unit: '%' },
+                rx: { value: r2(40 * noise('nasrx', t, 600)), label: 'In', unit: 'MB/s' },
+                tx: { value: r2(12 * noise('nastx', t, 900)), label: 'Out', unit: 'MB/s' } },
+      widgets: [{ type: 'stat', series: 'queue' }, { type: 'meter', series: 'disk', max: 100 },
+                { type: 'chart', title: 'Network', series: ['rx', 'tx'], min: null, max: null },
+                { type: 'rows', title: null, rows: [{ label: 'Version', text: '2.4.1', level: null },
+                                                    { label: 'Scrub', text: 'last finished 3 days ago', level: 'ok' }] }] };
+  }
+  function loadCard(t) {
+    const s = state(t);
+    const one = r2(s.load.min1), level = one >= 6 ? 'warning' : 'ok';
+    return { id: 'load.load', title: 'Load average', level, summary: `1 min load ${one}`,
+      series: { '1m': { value: one, label: '1 min', unit: '' }, '5m': { value: r2(s.load.min5), label: '5 min', unit: '' },
+                '15m': { value: r2(s.load.min15), label: '15 min', unit: '' } },
+      widgets: [{ type: 'stat', series: '1m' }, { type: 'stat', series: '5m' }, { type: 'stat', series: '15m' },
+                { type: 'chart', title: 'Load', series: ['1m', '5m', '15m'], min: 0, max: null }] };
+  }
+  const PLUGIN_BUILDERS = [[PLUGIN_ENTRIES[0], nasCard], [PLUGIN_ENTRIES[1], loadCard]];
+  function pluginCardsSnapshot(t) {
+    const entries = {}, cards = [];
+    for (const [entry, build] of PLUGIN_BUILDERS) {
+      const last = Math.floor(t / entry.interval) * entry.interval;
+      const card = build(last);
+      const charted = card.widgets.filter(w => w.type === 'chart').flatMap(w => w.series);
+      const runs = Array.from({ length: 120 }, (_, i) => last - (119 - i) * entry.interval);
+      const points = { t: runs };
+      for (const key of charted) points[key] = runs.map(at => build(at).series[key].value);
+      let since = last;
+      while (since > last - 86400 && build(since - entry.interval).level === card.level) since -= entry.interval;
+      entries[entry.id] = { status: 'ok', detail: null, ts: last, duration_ms: 40, failure: null };
+      cards.push({ ...card, entry: entry.id, plugin: entry.plugin, interval: entry.interval, history: true, wide: false,
+        status: 'ok', detail: null, ts: last, level_since: since, points });
+    }
+    return { schema: 1, now: t, entries, cards };
+  }
+  function pluginHistoryBlock(t) {
+    const cards = {};
+    for (const [entry, build] of PLUGIN_BUILDERS) {
+      const last = Math.floor(t / entry.interval) * entry.interval;
+      const { id, title, level, series } = build(last);
+      cards[id] = { title, plugin: entry.plugin, observed_at: last, level, series };
+    }
+    return { schema: 1, cards };
+  }
+
   // ---- routing ------------------------------------------------------------
   const CONFIG = {
     title: 'Horatio demo',
     title_emoji: '🔭 Horatio demo',
     ping_targets: PING_TARGETS.map(address => ({ address })),
     http_targets: SERVICES,
+    plugin_cards: PLUGIN_ENTRIES,
     history: { ...HISTORY_SETTINGS, sample_count: SAMPLE_COUNT, max_hours: 24 * HISTORY_DAYS },
     limits: { network_mbps: 1250, disk_io_mbps: 15000 },
     sensor_labels: { FAN1: 'CPU fan', FAN2: 'Front intake', FAN3: 'GPU exhaust' },
@@ -671,8 +738,8 @@
     '/4/load', '/4/uptime', '/4/system', '/4/fs',
     '/cpu-info', '/gpu-info', '/ip-info', '/ping', '/gpu-processes', '/disk-processes', '/network-processes',
     '/processlist', '/history', '/history/settings', '/history/record', '/history/field/temps',
-    '/history/field/processes', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
-    '/services/history', '/version', '/list-endpoints',
+    '/history/field/processes', '/history/field/plugin_cards', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
+    '/services/history', '/plugin-cards', '/version', '/list-endpoints',
   ];
 
   // /network-io: the hardware interface is the total; the tunnel repeats traffic
@@ -756,6 +823,7 @@
     '/alarms/history': (q, t) => alarmsHistory(q, t),
     '/services': (q, t) => servicesSnapshot(t),
     '/services/history': (q, t) => servicesHistory(q, t),
+    '/plugin-cards': (q, t) => pluginCardsSnapshot(t),
     '/history': q => history(q, null),
     '/history/settings': () => ({ ...HISTORY_SETTINGS, password_configured: true, defaults: { ...HISTORY_SETTINGS, processes_enabled: false } }),
   };

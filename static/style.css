@@ -665,6 +665,31 @@ button.alarm-current-row:hover { text-decoration: underline; }
 .svc-up { color: var(--color-success); }
 .svc-down { color: var(--color-error-light); }
 .svc-unknown { color: var(--text-muted); }
+.svc-warn { color: var(--color-warning); }
+/* Two columns (label, text): a plugin card's rows widget */
+.svc-table.svc-cols-2 { grid-template-columns: fit-content(45%) minmax(0, 1fr); }
+
+/* Plugin cards (static/plugincards.js): widgets top to bottom */
+.plugin-card-body { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.plugin-card .card-header .value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-card-muted { color: var(--text-muted); }
+.plugin-card-error { overflow-wrap: anywhere; }
+.plugin-stats { flex-wrap: wrap; gap: 12px; padding: 8px 0; }
+.plugin-widget-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+/* .chart-container sizes itself as a flex child of .card; inside the body it needs its own height */
+.plugin-widget-chart { display: flex; flex-direction: column; }
+.plugin-widget-chart .chart-container { flex: none; height: 180px; min-height: 0; }
 
 /* Services history: one row of time buckets per service */
 .history-chart-container.history-grid-container { min-height: 0; }
