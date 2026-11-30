@@ -5,6 +5,17 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Phone notifications through ntfy, Python backend only
+  ([notifications](docs/notifications.md)). `python/server.py --setup-notify` sends
+  them to ntfy.sh with a random topic or to your own ntfy server, and saves the
+  settings in `notify.json`, a file visitors cannot fetch. `./install.sh` offers the
+  setup until it is done. You get one message per alarm check when an alarm is
+  raised, comes back, changes severity or clears, and when a service check goes
+  down or comes back. Alarms already open when tracking began are not sent. Other
+  dashboards listed under `watch` are checked once a minute, with a message after
+  3 misses in a row and again when they answer. Nothing is retried, and without
+  `notify.json` nothing changes.
+
 ## [0.5.0] - 2026-11-30
 
 - Power keeps its bar and legend visible; individual meter details move into Info.

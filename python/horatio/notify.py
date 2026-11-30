@@ -174,7 +174,7 @@ class PeerState:
                 message = Message(
                     HOST,
                     f"{name} is back after {duration(now - self.failing_since)}",
-                    3,
+                    2,
                 )
             self.misses, self.failing_since = 0, None
             return message
@@ -196,7 +196,7 @@ class PeerState:
 _TAGS: Final[dict[int, str]] = {
     5: "rotating_light",
     4: "rotating_light",
-    3: "warning",
+    3: "bell",
     2: "white_check_mark",
     1: "white_check_mark",
 }

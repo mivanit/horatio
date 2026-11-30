@@ -18,6 +18,9 @@ in it, including in target URLs.** The root collector has its own configuration 
 | `ping_targets` | `[{"address": "host"}]`, pinged every poll and recorded to history. |
 | `hidden_cards` | Card ids hidden by default, e.g. `["swap", "gpu-mem"]`; see [choosing cards](#choosing-cards). |
 
+Phone notifications are not set in `config.json`, because their topic name is a
+secret. They go in `notify.json`; see [notifications](notifications.md).
+
 ## Service checks
 
 Python backend only. `http_targets` is a list of `{name, url}` objects for the

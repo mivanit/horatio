@@ -141,7 +141,7 @@ sandboxes it: everything is read-only except the checkout's `logs/` (`ProtectSys
 and `/home`, `/root` and `/run/user` are empty (`ProtectHome=tmpfs`) except the checkout and the
 venv's Python, bound back in read-only. The checkout itself is read-only to the service because
 root runs code from it (`collector/install.sh` copies the collector scripts, `install.sh`), and
-`.password` is written only by `python/server.py --set-password`, run by hand. The IP card and each history record ask `api.ipify.org` for the public address.
+`.password` and `notify.json` are written only by `python/server.py --set-password` and `--setup-notify`, run by hand. The IP card and each history record ask `api.ipify.org` for the public address.
 
 Process labels retain recognized script paths or Python module names, but omit inline code
 and unrecognized interpreter options. This protects live data and new history records;
@@ -151,7 +151,9 @@ process-history API when those records are in range.
 The password does not protect the dashboard or ordinary JSON endpoints. Set it
 with `uv run python python/server.py --set-password`; it is stored hashed in
 `.password`. See [API authentication](api.md#authentication) for scripts.
-`config.json` is served to visitors: do not put passwords or tokens in it.
+`config.json` is served to visitors: do not put passwords or tokens in it. The
+ntfy topic and token for [notifications](notifications.md) live in `notify.json`,
+which is created readable by its owner only and is never served.
 
 [Plugin cards](../plugins/README.md) run scripts from `plugins/` as the service user,
 with all of its access: they can read the checkout, reach the network, and write

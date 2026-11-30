@@ -185,12 +185,10 @@ async def check_disconnected_clients() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage Glances subprocess lifecycle and background tasks."""
     glances_port: int = app.state.glances_port
-    # A notify.json that cannot be used stops the start, as a broken config.json
-    # does: running without the notifications it asks for is the silent failure.
-    try:
-        notify_settings: notify.Settings | None = notify.load_settings()
-    except ValueError as error:
-        sys.exit(str(error))
+    # A notify.json that cannot be used fails the start (its ValueError names the
+    # file and the problem), as a broken config.json does: running without the
+    # notifications it asks for is the silent failure.
+    notify_settings: notify.Settings | None = notify.load_settings()
 
     # Startup
     # Enforce 0600 on the password hash even if it was created/edited another way

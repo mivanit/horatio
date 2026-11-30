@@ -156,7 +156,7 @@ def test_peer_state(monkeypatch: pytest.MonkeyPatch) -> None:
     ), "the third miss in a row; the time is the first miss"
     assert peer.observe(False, start + 360) is None, "said once, not every minute"
     assert peer.observe(True, start + 180 + 2220) == notify.Message(
-        "serverus", "bodel is back after 37 min", 3
+        "serverus", "bodel is back after 37 min", 2
     )
     assert peer.observe(True, start + 3000) is None
 

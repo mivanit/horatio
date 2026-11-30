@@ -179,6 +179,8 @@ authentication, terminal output, and Lua differences. Start with `/api/version`,
 `/api/alarms`, or `/api/history`; `/help` is also available as plain text.
 The [alarm agent guide](docs/alarm-actions.md) covers inspection, closure, review,
 notes, and submitting actions through the API or local files.
+[Notifications](docs/notifications.md) sends alarms and down dashboards to your phone
+through ntfy (`python/server.py --setup-notify`).
 
 ## Development
 
@@ -190,7 +192,7 @@ Lua/OpenWrt test environments, CI, and releases.
 ## Documentation
 
 - [API](docs/api.md) · [Configuration](docs/configuration.md) · [Operations](docs/operations.md)
-- [Development](docs/development.md) · [Lua/Linux and OpenWrt](lua/README.md)
+- [Notifications](docs/notifications.md) · [Development](docs/development.md) · [Lua/Linux and OpenWrt](lua/README.md)
 - [Root collector](collector/README.md) · [Themes](themes/README.md) · [Nginx reverse proxy](nginx/README.md)
 - [Demo](docs/README.md) · [Changelog](CHANGELOG.md)
 

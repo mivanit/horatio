@@ -44,7 +44,7 @@ the same check arrive as one message, one line each.
 | `Now an alarm: <text>` / `Now a warning: <text>` | An alarm's severity changes. | high / low |
 | `Cleared (after 2 h 5 min): <text>` | The source stops reporting the alarm. | low |
 | `bodel not responding since 14:02` | A watched dashboard missed 3 checks in a row, one a minute. | high |
-| `bodel is back after 37 min` | It answers again. | default |
+| `bodel is back after 37 min` | It answers again. | low |
 
 A watched dashboard counts as answering when its `/api/version` returns 200.
 The Lua backend on a router answers that too, so a router can be watched.
