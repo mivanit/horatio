@@ -15,6 +15,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   dataset inventories replace obsolete names instead of accumulating them.
 - Alarm history shows severity transitions and initial severity. Mixed unchecked
   and resolved alarms have separate counts. Remaining binary chart labels use GiB.
+- `/text` labels memory, swap, GPU memory and filesystem sizes GiB, like the
+  dashboard; the numbers were already binary.
 - Demo space history shows an upload, deletion retained by snapshots, and cleanup,
   including unmounted datasets with consistent pool and filesystem measurements.
 

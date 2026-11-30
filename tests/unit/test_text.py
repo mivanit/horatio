@@ -279,7 +279,7 @@ def test_snapshot_rows_fit_the_minimum_width() -> None:
         ]
         # Nothing is lost: the wrapped details are on the following lines.
         joined: str = "\n".join(lines)
-        for part in ("15m 10.75", "/ 128 cores", "range 2.0-100.0%", "16000.0 GB"):
+        for part in ("15m 10.75", "/ 128 cores", "range 2.0-100.0%", "16000.0 GiB"):
             assert part in joined
     with patch.object(text.os, "cpu_count", return_value=16):
         # Where it fits, the Load row is still one line.

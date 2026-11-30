@@ -488,7 +488,7 @@ def _render_latest(
         )
 
     def gb(m: dict[str, Any], used: str = "used_gb", total: str = "total_gb") -> str:
-        return _paint(f"{_fmt(m.get(used))} / {_fmt(m.get(total))} GB", "muted", color)
+        return _paint(f"{_fmt(m.get(used))} / {_fmt(m.get(total))} GiB", "muted", color)
 
     cpu: Any = record.get("cpu") or {}
     burst: float = core._num(record.get("duration_sec")) or 0
