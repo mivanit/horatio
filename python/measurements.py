@@ -212,11 +212,11 @@ def drives(rows: list[dict[str, Any]], boot: str) -> list[dict[str, Any]]:
         reading(
             "smart",
             "temps",
-            d.get("serial") or d["device"],
+            d["id"],
             d["device"],
             d.get("temperature_c"),
             "C",
-            scope="hardware" if d.get("serial") else "boot",
+            scope=d["identity_scope"],
             boot=boot,
             warning=d.get("drive_trip_c", 55) - 5
             if number(d.get("drive_trip_c", 55)) is not None

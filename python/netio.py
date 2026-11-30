@@ -22,7 +22,10 @@ _DIRECTIONS = (("in", "bytes_recv_rate_per_sec"), ("out", "bytes_sent_rate_per_s
 
 def settings(value: Any) -> dict[str, Any]:
     """``network_io``: include/exclude/labels, as ``disk_io``. A given ``include``
-    replaces the hardware-only default and may name any interface."""
+    replaces the hardware-only default and may name any interface. ``hide`` is
+    the page's (which interfaces it draws) and changes no accounting."""
+    if isinstance(value, dict):
+        value = {k: v for k, v in value.items() if k != "hide"}
     config = storage.settings(value, "network_io")
     config["automatic"] = "include" not in value
     return config

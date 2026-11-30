@@ -15,6 +15,7 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   `network_io.include` names one. Python backend only.
 - Add a Network Interfaces card and history chart with one in/out pair per
   interface, and `GET /api/network-io`. History records store per-interface rates.
+  `network_io.hide` leaves chosen interfaces off that card; all are shown by default.
 
 - Remember duplicate SMART serials across collector runs so a sleeping or removed
   disk cannot lend its saved test result to another disk. Scope their alarms by

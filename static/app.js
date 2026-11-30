@@ -2497,6 +2497,14 @@ function networkScopeKey(net) {
   return JSON.stringify([net?.accounting_basis || 'legacy',
     (net?.interfaces || []).filter(row => row.counted).map(row => row.interface).sort()]);
 }
+// config.json network_io.hide: shell-style patterns (* and ?) of interfaces the
+// Network Interfaces card and its history leave out. Display only: hidden
+// interfaces are still measured, recorded, and counted if they are counted.
+function networkInterfaceHidden(name) {
+  const patterns = dashboardConfig.network_io?.hide;
+  return Array.isArray(patterns) && patterns.some(pattern => typeof pattern === 'string'
+    && new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$').test(name));
+}
 function networkDisplayName(row) {
   const name = row.name || row.interface || 'Unknown';
   return (row.interface && name !== row.interface ? `${name} (${row.interface})` : name)
@@ -2537,16 +2545,17 @@ function renderNetworkActivity(sample) {
   charts.net.update();
 
   // Keep surviving interfaces' history through additions, removals and label edits.
+  const shown = interfaces.filter(row => !networkInterfaceHidden(row.interface));
   if (net) {
-    const ids = interfaces.map(row => networkSeriesKey(net, row));
-    const names = interfaces.map(networkDisplayName);
+    const ids = shown.map(row => networkSeriesKey(net, row));
+    const names = shown.map(networkDisplayName);
     if (JSON.stringify(ids) !== JSON.stringify(netIfaceIds) || JSON.stringify(names) !== JSON.stringify(netIfaceNames)) {
       const old = new Map(netIfaceIds.map((id, i) => [id, [history.netIfaceIns[i], history.netIfaceOuts[i]]]));
       history.netIfaceIns = ids.map(id => old.get(id)?.[0] || Array(historyLength).fill(null));
       history.netIfaceOuts = ids.map(id => old.get(id)?.[1] || Array(historyLength).fill(null));
       netIfaceIds = ids;
       netIfaceNames = names;
-      charts.netInterfaces.data.datasets = interfaces.flatMap((row, i) => {
+      charts.netInterfaces.data.datasets = shown.flatMap((row, i) => {
         const color = GPU_COLORS[i % GPU_COLORS.length];
         return ['In', 'Out'].map((direction, j) => ({
           label: names[i] + ' ' + direction,
@@ -2560,12 +2569,12 @@ function renderNetworkActivity(sample) {
     }
   }
   netIfaceIds.forEach((id, i) => {
-    const row = interfaces.find(candidate => networkSeriesKey(net, candidate) === id);
+    const row = shown.find(candidate => networkSeriesKey(net, candidate) === id);
     pushHistory(history.netIfaceIns[i], finite(row?.in_mbps));
     pushHistory(history.netIfaceOuts[i], finite(row?.out_mbps));
   });
   charts.netInterfaces.update();
-  updateCardNoData('network-interfaces', useful);
+  updateCardNoData('network-interfaces', shown.some(row => finite(row.in_mbps) !== null || finite(row.out_mbps) !== null));
 }
 async function fetchDataOnce() {
   // Servers without /api/network-io (older ones) leave the summing to this page.
@@ -3997,6 +4006,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
       const byId = new Map();
       if (Array.isArray(rows)) for (const row of rows) {
+        if (metric === 'network-interfaces' && networkInterfaceHidden(row.interface)) continue;
         const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row)
           : metric === 'network-interfaces' ? networkSeriesKey(records[i].network, row) : row.id || row.mount;
         if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.

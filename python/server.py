@@ -1168,15 +1168,15 @@ def _run_ping(target: str = "8.8.8.8", timeout: int = 2) -> float | None:
 # ============================================================================
 
 
-def _parse_gpu_index(gpu: dict[str, Any]) -> int:
-    """Extract numeric GPU index from Glances gpu_id (e.g. 'nvidia0' -> 0)."""
-    glances_id: Any = gpu.get("gpu_id", 0)
-    if isinstance(glances_id, str) and glances_id.startswith("nvidia"):
-        try:
-            return int(glances_id.replace("nvidia", ""))
-        except ValueError:
-            return 0
-    return glances_id if isinstance(glances_id, int) else 0
+def _glances_gpu_id(gpu: dict[str, Any]) -> int | str | None:
+    """Match NVIDIA slots to nvidia-smi; preserve other vendors' opaque IDs."""
+    identity = gpu.get("gpu_id")
+    if isinstance(identity, str) and identity:
+        nvidia = re.fullmatch(r"nvidia(\d+)", identity)
+        return int(nvidia[1]) if nvidia else identity
+    if isinstance(identity, int) and not isinstance(identity, bool) and identity >= 0:
+        return identity  # Older Glances NVIDIA rows used numeric slots.
+    return None
 
 
 def _round(value: object, ndigits: int) -> float | None:
@@ -1407,12 +1407,14 @@ def build_gpu_records(
 
     nvidia-smi (``gpu_stats``) is the primary source — it reads GPUs that
     Glances' pynvml binding reports as null (some datacenter GPUs, e.g. the Tesla P40). Glances ``proc``
-    is a per-index fallback for utilization when nvidia-smi has none. Unreadable
-    fields stay None (never faked 0); a GPU without an index is dropped rather
-    than collapsed into "GPU 0". Pure (no I/O) so the null behaviour is testable.
+    supplies missing NVIDIA utilization and independently observed GPUs from
+    other vendors. Unreadable fields stay None; unidentified rows are omitted.
+    Pure (no I/O) so identity and missing-data behavior are testable.
     """
-    glances_util: dict[int, float | None] = {
-        _parse_gpu_index(g): _num(g.get("proc")) for g in (gpu_data or [])
+    glances = {
+        identity: g
+        for g in (gpu_data or [])
+        if (identity := _glances_gpu_id(g)) is not None
     }
 
     gpus: list[dict[str, Any]] = []
@@ -1424,7 +1426,7 @@ def build_gpu_records(
                 continue
             util: float | None = _num(st.get("util_percent"))
             if util is None:  # nvidia-smi had no util; try Glances for this GPU
-                util = glances_util.get(idx)
+                util = _num(glances.get(idx, {}).get("proc"))
             sw_us: float | None = _num(st.get("throttle_sw_thermal_us"))
             hw_us: float | None = _num(st.get("throttle_hw_thermal_us"))
             gpus.append(
@@ -1444,16 +1446,15 @@ def build_gpu_records(
                     else None,
                 }
             )
-    elif gpu_data:
-        # nvidia-smi unavailable: Glances utilization only, memory unknown.
-        gpu: dict[str, Any]
-        for gpu in gpu_data:
+    native_indices = {g["index"] for g in gpus}
+    for identity, gpu in glances.items():
+        if identity not in native_indices:
+            # Other vendors and NVIDIA slots absent from the native response.
+            # The existing index field keeps vendor-qualified names (e.g. amd0).
             gpus.append(
                 {
-                    "index": _parse_gpu_index(gpu),
-                    "id": json.dumps(
-                        [_BOOT_ID or _MEASUREMENT_SCOPE, _parse_gpu_index(gpu)]
-                    ),
+                    "index": identity,
+                    "id": json.dumps([_BOOT_ID or _MEASUREMENT_SCOPE, identity]),
                     "util_percent": _round(gpu.get("proc"), 1),
                     "mem_used_gb": None,
                     "mem_total_gb": None,
@@ -2012,21 +2013,18 @@ async def collect_history_sample(
     ]
     readings += measurements.collector(sensors, boot)
     readings += measurements.drives(physical_drives, boot)
-    if gpu_stats:
-        readings += measurements.gpu(gpu_stats, boot, snapshot=sensors)
-    else:
-        readings += measurements.gpu(
-            [
-                {
-                    "index": _parse_gpu_index(g),
-                    "name": g.get("name"),
-                    "temperature": g.get("temperature"),
-                }
-                for g in gpu_data
-            ],
-            boot,
-            "glances",
-        )
+    readings += measurements.gpu(gpu_stats, boot, snapshot=sensors)
+    native_indices = {g.get("index") for g in gpu_stats}
+    readings += measurements.gpu(
+        [
+            {"index": identity, "name": g.get("name"), "temperature": g.get("temperature")}
+            for g in gpu_data
+            if (identity := _glances_gpu_id(g)) is not None
+            and identity not in native_indices
+        ],
+        boot,
+        "glances",
+    )
     record.update(measurements.record(readings, record["timestamp"]))
 
     record["physical_drives"] = physical_drives
@@ -6554,7 +6552,7 @@ async def proxy_api(path: str, request: Request) -> Response:
                             g["measurements"] = measurements.gpu(
                                 [
                                     {
-                                        "index": _parse_gpu_index(g),
+                                        "index": _glances_gpu_id(g),
                                         "name": g.get("name"),
                                         "temperature": g.get("temperature"),
                                     }

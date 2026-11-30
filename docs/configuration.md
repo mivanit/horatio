@@ -315,7 +315,8 @@ rename labels; restart the server after changing them:
 "network_io": {
   "include": ["eth0", "ppp0"],
   "exclude": [],
-  "labels": {"eth0": "LAN"}
+  "labels": {"eth0": "LAN"},
+  "hide": ["veth*"]
 }
 ```
 
@@ -326,6 +327,12 @@ to keep hardware-only counting and use `exclude` to drop one interface from it,
 for example a hardware interface that only repeats another's traffic. `labels`
 maps an exact interface name to a label. An excluded interface stays visible on
 the Network Interfaces card.
+
+`hide` lists patterns (`*` and `?`) of interfaces to leave off the Network
+Interfaces card and its history chart; by default every interface is shown. It is
+display only: hidden interfaces are still measured and recorded, a hidden
+interface that is counted stays in the total, and removing the pattern shows its
+past history again. The page reads it on load.
 
 If no interface is selected (no hardware interface is visible, as inside a
 container, or `include` matches nothing), the total is unavailable and the
