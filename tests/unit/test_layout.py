@@ -85,6 +85,38 @@ print(json.dumps({
     assert not (app_dir / "python" / "config.json").exists()
 
 
+def test_config_warnings_from_loading_reach_server_log(app_dir: Path) -> None:
+    """config.json is read while the package loads, before setup_logging opens
+    server.log: its warnings used to reach only stderr (the journal)."""
+    config = json.loads((app_dir / "config.json").read_text())
+    config["history"] = {**config.get("history", {}), "sample_count": 0}
+    (app_dir / "config.json").write_text(json.dumps(config))
+    code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from horatio import app, core
+app.setup_logging()
+core.logger.info("logging is set up")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(app_dir / "python")],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    warning = "config.json history.sample_count=0 is invalid"
+    # Still printed when it happens, as before.
+    assert warning in result.stderr
+    log = (app_dir / "logs" / "server.log").read_text().splitlines()
+    assert [line for line in log if warning in line], log
+    first = next(i for i, line in enumerate(log) if warning in line)
+    assert "[WARNING]" in log[first]
+    assert first < next(i for i, line in enumerate(log) if "logging is set up" in line)
+    # Once only: setup_logging takes the startup handler off the logger.
+    assert sum(warning in line for line in log) == 1
+
+
 def test_glances_proxy_is_the_last_api_route() -> None:
     """The proxy matches every /api/ path, so a route registered after it would
     be answered by Glances instead."""

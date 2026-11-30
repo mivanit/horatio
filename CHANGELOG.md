@@ -9,6 +9,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   box's 24 h charts, at about 40 KiB per record, are no longer cut to about
   13 h. A long-range request can take about twice the memory it did. Lua stays
   at 4 MiB.
+- Python: config.json warnings given at startup (an out-of-range history
+  setting, say) are now in `logs/server.log` as well as on stderr. They are
+  read before the log file opens, so they used to reach only the journal.
 - Processes: a saved sort column that no longer exists, or cannot be sorted,
   is ignored, instead of leaving the table unsorted with no header marked.
 - Dashboard: the top bar no longer draws over the title or makes the page
