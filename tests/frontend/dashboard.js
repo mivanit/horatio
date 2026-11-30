@@ -367,6 +367,67 @@ function testNetworkAccountingHistory() {
   assert.equal(JSON.stringify(records), untouched, 'chart construction never mutates shared records');
 }
 
+function testCardVisibility() {
+  const store = new Map();
+  const cards = ['cpu', 'swap', 'gpu-mem'].map(id => {
+    const card = { dataset: { cardId: id }, userHidden: false };
+    card.classList = { toggle(name, on) { assert.equal(name, 'card-user-hidden'); card.userHidden = on; } };
+    return card;
+  });
+  let statusUpdates = 0;
+  const context = vm.createContext({
+    document: { querySelectorAll(selector) { assert.equal(selector, '.grid .card[data-card-id]'); return cards; } },
+    lsGet: key => store.get(key) ?? null, lsSet: (key, value) => store.set(key, String(value)), lsRemove: key => store.delete(key),
+    dashboardConfig: { hidden_cards: ['swap', 'no-such-card'] },
+    updateConnectionStatus() { statusUpdates++; },
+    userHiddenCards: new Set(),
+  });
+  evaluate(context, between(config, '// Which cards are shown.', '// The Services card and its history'));
+  const hidden = () => cards.filter(card => card.userHidden).map(card => card.dataset.cardId);
+  context.applyCardVisibility();
+  assert.deepEqual(hidden(), ['swap'], 'config.json hidden_cards is the default; unknown ids are ignored');
+  context.setCardShown('swap', true);
+  context.setCardShown('cpu', false);
+  assert.deepEqual(hidden(), ['cpu']);
+  assert.deepEqual(JSON.parse(store.get('cardVisibility')), { swap: true, cpu: false }, 'only the cards changed here are remembered');
+  assert.deepEqual([...context.userHiddenCards], ['cpu'], 'hidden cards are named for the connection status to skip');
+  assert.equal(statusUpdates, 2);
+  context.dashboardConfig = { hidden_cards: ['gpu-mem'] };
+  context.applyCardVisibility();
+  assert.deepEqual(hidden(), ['cpu', 'gpu-mem'], 'an untouched card follows a changed config; a chosen one keeps its choice');
+  context.resetCardVisibility();
+  assert.deepEqual(hidden(), ['gpu-mem'], 'Reset Layout returns to the config defaults');
+  assert(!store.has('cardVisibility'));
+  // A reload reads the stored choices; anything unreadable means no choices.
+  for (const [saved, expected] of [['{"gpu-mem":true,"swap":"yes"}', []], ['[1]', ['gpu-mem']], ['not json', ['gpu-mem']]]) {
+    store.set('cardVisibility', saved);
+    evaluate(context, 'cardChoices = null');
+    context.applyCardVisibility();
+    assert.deepEqual(hidden(), expected, saved);
+  }
+  context.dashboardConfig = {};
+  store.delete('cardVisibility');
+  evaluate(context, 'cardChoices = null');
+  context.applyCardVisibility();
+  assert.deepEqual(hidden(), [], 'every card is shown by default');
+
+  // A failing card that is hidden does not degrade the connection status.
+  const dom = makeDOM(['status', 'status-text', 'spinner', 'status-tooltip']);
+  dom.elements.get('status').querySelector = selector => dom.elements.get(selector.slice(1));
+  const status = vm.createContext({ ...dom, isConnected: true, COLORS: { success: 'green', errorLight: 'red', partial: 'orange' },
+    cardStatus: { cpu: { ok: true }, swap: { ok: false } } });
+  evaluate(status, between(config, 'function updateConnectionStatus', '// Something is actually bad'));
+  status.updateConnectionStatus();
+  assert.equal(dom.elements.get('status-text').textContent, 'Partial (1/2)');
+  evaluate(status, "userHiddenCards.add('swap')");
+  status.updateConnectionStatus();
+  assert.equal(dom.elements.get('status-text').textContent, 'Connected');
+  assert.equal(dom.elements.get('status-tooltip').textContent, '');
+  evaluate(status, 'userHiddenCards.clear()');
+  status.updateConnectionStatus();
+  assert.equal(dom.elements.get('status-text').textContent, 'Partial (1/2)', 'showing the card again restores its status');
+}
+
 async function testFetchBodyTimeout() {
   let stalledResponses = 0;
   const server = http.createServer((request, response) => {
@@ -3027,7 +3088,7 @@ function testFansHeader() {
 }
 
 (async () => {
-  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
