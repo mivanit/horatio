@@ -20,7 +20,7 @@ import secrets
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -376,12 +376,22 @@ def _save_password(password: str, path: Path | None = None) -> None:
     from the moment it exists (the hash is an offline brute-force target). It is
     written to a new file and renamed over the old one, so an interrupted write
     keeps the old password and no reader sees a partial hash."""
-    path = path or PASSWORD_FILE
+    _atomic_write(
+        path or PASSWORD_FILE, (_hash_password(password) + "\n").encode(), 0o600
+    )
+
+
+def _atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
+    """Replace ``path`` with ``data`` (sync): written to a new file beside it,
+    synced to disk, then renamed over it. A reader sees the old content or the
+    new, never part of either; a crash leaves the old file. The new file is
+    created with ``mode`` (less the umask), so 0o600 is private from the start.
+    The temporary file never outlives a failed write."""
     temporary: Path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    descriptor: int = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor: int = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(descriptor, "w") as output:
-            output.write(_hash_password(password) + "\n")
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(data)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
@@ -486,17 +496,21 @@ def json_response(
 _history_write_lock: _thread.LockType = threading.Lock()
 
 
-def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
-    """Append one record as a line of ``path`` (history.jsonl, services.jsonl)."""
-    line: bytes = json.dumps(record).encode("utf-8") + b"\n"
-    LOGS_DIR.mkdir(exist_ok=True)
+def _append_jsonl(path: Path, records: Sequence[dict[str, Any]]) -> None:
+    """Append records as lines of ``path`` (history, services, events) in one
+    write, so a batch is in the file whole or not at all. A tail that cannot be
+    read raises rather than risk joining two records."""
+    if not records:
+        return
+    line: bytes = b"".join(json.dumps(r).encode("utf-8") + b"\n" for r in records)
+    path.parent.mkdir(exist_ok=True)
     f: BinaryIO
     with _history_write_lock, open(path, "a+b") as f:
         if f.seek(0, os.SEEK_END):
             f.seek(-1, os.SEEK_END)
             tail: bytes = f.read(1)
             if not tail:
-                raise OSError("Cannot read history tail")
+                raise OSError(f"Cannot read the end of {path.name}")
             # Preserve a failed append's bytes, even an incomplete UTF-8 code
             # point. Separate them so the next valid record stays readable.
             if tail != b"\n":

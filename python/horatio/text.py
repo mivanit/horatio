@@ -302,6 +302,16 @@ def _get(record: dict[str, Any], *path: str) -> Any:
     return cur
 
 
+def _sensor_meta(record: dict[str, Any], metric: str) -> dict[str, dict[str, Any]]:
+    """A record's sensor_meta for one metric ("temps", "power"), keyed like the
+    metric's readings. Absent, null or malformed metadata is empty, so a
+    hand-edited history line cannot fail the whole report."""
+    meta: Any = _get(record, "sensor_meta", metric)
+    if not isinstance(meta, dict):
+        return {}
+    return {key: value for key, value in meta.items() if isinstance(value, dict)}
+
+
 def _gpu_field(record: dict[str, Any], i: int, field: str) -> Any:
     gpus: list[dict[str, Any]] = record.get("gpus") or []
     return gpus[i].get(field) if i < len(gpus) and isinstance(gpus[i], dict) else None
@@ -374,9 +384,24 @@ def _default_temp_limit(value: object) -> float:
     return 60.0 if limit is None else limit
 
 
+_FAN_SELECTOR: Final[re.Pattern[str]] = re.compile(r"^@(.+)/([^/]+)/(fan\d+)$")
+
+
+def _sensor_original_label(label: str) -> str:
+    """The label a legacy reading had before its " [chip/channel]" suffix (or
+    "chip fanN" for an "@path/chip/fanN" selector); static/charts.js's
+    sensorOriginalLabel, so /text and the page pick the same limit."""
+    fan = _FAN_SELECTOR.match(label)
+    return f"{fan[2]} {fan[3]}" if fan else re.sub(r" \[[^\]]+\]$", "", label)
+
+
 def _record_temp_limit(record: dict[str, Any], key: str, default: float) -> float:
-    meta = record.get("sensor_meta", {}).get("temps", {}).get(key, {})
-    for name in (key, meta.get("selector"), meta.get("label")):
+    meta = _sensor_meta(record, "temps").get(key, {})
+    # Like the page: a reading without normalized metadata may still be keyed
+    # by its name with a source suffix; its limit is set by the plain name.
+    legacy = record.get("sensor_schema") != 1 or not meta
+    original = _sensor_original_label(meta.get("label") or key) if legacy else None
+    for name in (key, meta.get("selector"), meta.get("label"), original):
         if not name:
             continue
         for candidate in (name, core.TEMP_LABELS.get(name)):
@@ -526,7 +551,7 @@ def _render_latest(
         temp_key = next(
             (
                 key
-                for key, meta in record.get("sensor_meta", {}).get("temps", {}).items()
+                for key, meta in _sensor_meta(record, "temps").items()
                 if meta.get("kind") == "gpu_core" and meta.get("gpu_index") == idx
             ),
             f"GPU {idx}",
@@ -565,7 +590,7 @@ def _render_latest(
 
     if record.get("power"):
         power = record["power"]
-        meta = record.get("sensor_meta", {}).get("power", {})
+        meta = _sensor_meta(record, "power")
         total_key = record.get("power_total")
         if record.get("sensor_schema") != 1 and not total_key:
             total_key = next(

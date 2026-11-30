@@ -540,7 +540,7 @@ def append_history_record(record: dict[str, Any]) -> None:
     worker threads; the lock keeps two records from interleaving into one torn
     line (a record over the 8 KiB text buffer is more than one write()).
     """
-    core._append_jsonl(core.HISTORY_FILE, record)
+    core._append_jsonl(core.HISTORY_FILE, [record])
     core.logger.info("History record saved: %s", record.get("timestamp"))
 
 
@@ -729,6 +729,13 @@ def _serve_history_window(
     return records, window.skipped, truncated, cutoff
 
 
+def _sensor_meta(record: dict[str, Any]) -> dict[str, Any]:
+    """A record's sensor_meta, or {} when it is absent or not an object (only a
+    hand-edited history line can be the latter)."""
+    meta: Any = record.get("sensor_meta")
+    return meta if isinstance(meta, dict) else {}
+
+
 def _recording_health() -> dict[str, Any]:
     """Recorder liveness for the frontend: last success, last error, and whether
     it looks stalled — no successful record within ~2 record intervals plus one
@@ -839,7 +846,7 @@ async def get_history(hours: float = 24, since: str | None = None) -> Response:
                                     if k not in left_out
                                 }
                             }
-                            if "sensor_meta" in rec
+                            if isinstance(rec.get("sensor_meta"), dict)
                             else {}
                         ),
                     }
@@ -900,7 +907,7 @@ async def get_history_field(
             **(
                 {
                     "sensor_schema": rec["sensor_schema"],
-                    "sensor_meta": {name: rec.get("sensor_meta", {}).get(name, {})},
+                    "sensor_meta": {name: _sensor_meta(rec).get(name, {})},
                 }
                 if "sensor_schema" in rec and name == "temps"
                 else {}

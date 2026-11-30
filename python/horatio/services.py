@@ -350,7 +350,7 @@ async def run_service_round(
     }
     # In memory first: a full disk must not blank the card's current state.
     _note_service_round(record, now.timestamp())
-    await asyncio.to_thread(core._append_jsonl, core.SERVICES_FILE, record)
+    await asyncio.to_thread(core._append_jsonl, core.SERVICES_FILE, [record])
     return record
 
 

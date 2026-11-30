@@ -12,7 +12,6 @@ import json
 import math
 import os
 import re
-import secrets
 import stat
 import time
 from pathlib import Path
@@ -656,16 +655,7 @@ def _write_alarm_action_result(path: Path, outcome: ActionResult) -> None:
         **outcome.body,
     }
     destination = path.with_name(path.stem + ".result.json")
-    temporary = path.with_name(f".{path.stem}.{secrets.token_hex(8)}.tmp")
-    try:
-        with temporary.open("x") as output:
-            json.dump(result, output)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+    core._atomic_write(destination, (json.dumps(result) + "\n").encode())
 
 
 async def process_alarm_actions(

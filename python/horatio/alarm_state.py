@@ -407,14 +407,8 @@ _alarm_memory: dict[str, Any] = {}
 
 
 def _number(value: Any) -> bool:
-    try:
-        return (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        )
-    except OverflowError:
-        return False
+    """A finite number (not a bool, not an int too large for a float)."""
+    return measurements.number(value) is not None
 
 
 def _epoch(value: Any) -> bool:
@@ -676,9 +670,10 @@ def observe_alarms(
 _alarm_io_errors: dict[str, str] = {}
 
 
-def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
+def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
     """What the tracker knew when it last ran (sync). A missing or unreadable file
     is an empty memory: every current alarm is then ``initial`` again."""
+    path = path or ALARM_MEMORY_FILE
     e: OSError | ValueError
     try:
         memory: Any = json.loads(path.read_text())
@@ -746,19 +741,13 @@ def _load_alarm_memory(path: Path = ALARM_MEMORY_FILE) -> dict[str, Any]:
     return out
 
 
-def _save_alarm_memory(memory: dict[str, Any], path: Path = ALARM_MEMORY_FILE) -> None:
-    """Replace the memory file (sync): written beside it, then renamed."""
+def _save_alarm_memory(memory: dict[str, Any], path: Path | None = None) -> None:
+    """Replace the memory file (sync). It is synced before the rename: an empty
+    file after a power cut would forget every alarm's start."""
+    path = path or ALARM_MEMORY_FILE
     try:
         path.parent.mkdir(exist_ok=True)
-        tmp: Path = path.with_name(path.name + ".tmp")
-        f: BinaryIO
-        with open(tmp, "wb") as f:
-            f.write(json.dumps(memory).encode())
-            f.flush()
-            os.fsync(
-                f.fileno()
-            )  # an empty file after a power cut would forget every start
-        os.replace(tmp, path)
+        core._atomic_write(path, json.dumps(memory).encode())
     except OSError as error:
         _alarm_io_errors["memory_write"] = str(error)
         raise
@@ -783,23 +772,11 @@ def _collector_alarms(snapshot: dict[str, Any]) -> tuple[list[Any], list[str]] |
     ) else []
 
 
-def _append_events(events: list[dict[str, Any]], path: Path = EVENTS_FILE) -> None:
+def _append_events(events: list[dict[str, Any]], path: Path | None = None) -> None:
     """Append the lines of one pass in a single write (sync), so a pass is in the
-    log whole or not at all."""
-    if not events:
-        return
-    lines: bytes = b"".join(json.dumps(e).encode("utf-8") + b"\n" for e in events)
+    log whole or not at all. A failure is kept for /api/alarms to report."""
     try:
-        path.parent.mkdir(exist_ok=True)
-        f: BinaryIO
-        with core._history_write_lock, open(path, "a+b") as f:
-            if f.seek(0, os.SEEK_END):
-                f.seek(-1, os.SEEK_END)
-                if f.read(1) != b"\n":  # a torn line from an earlier failed write
-                    lines = b"\n" + lines
-            f.seek(0, os.SEEK_END)
-            f.write(lines)
-            f.flush()
+        core._append_jsonl(path or EVENTS_FILE, events)
     except OSError as error:
         _alarm_io_errors["events_write"] = str(error)
         raise
