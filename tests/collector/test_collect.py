@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ TODAY: str = time.strftime("%m/%d/%y")
 
 
 def collect(
-    stage: Path, files: dict[str, str | None] | None = None
+    stage: Path, files: Mapping[str, str | None] | None = None
 ) -> tuple[dict[str, Any], int, str]:
     """Stage CAPTURES updated by `files` (None deletes one), run the python stage,
     and return (state.json, exit status, stderr)."""
