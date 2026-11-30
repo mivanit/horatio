@@ -56,7 +56,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   before the service was written or restarted, and how to rerun it.
 - A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by udev's
   model_serial, so its history no longer starts a new series after each reboot.
-  Such a disk starts one new series after this update.
+  Such a disk starts one new series after this update. USB disks are left out:
+  their udev serial is the enclosure's, which a swapped disk would inherit.
 - Alarms card rows show their severity colour again (red, orange) instead of grey.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is now
   recorded as a severity change, not a value change, so the alarm history says so.

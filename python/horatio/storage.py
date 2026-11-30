@@ -67,11 +67,16 @@ def _read(path: Path) -> str:
 
 def _udev_serial(record: Path) -> str:
     """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
-    or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks."""
-    for line in _read(record).splitlines():
-        if line.startswith("E:ID_SERIAL="):
-            return line.removeprefix("E:ID_SERIAL=").strip()
-    return ""
+    or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks.
+    Not for USB: there it is the enclosure's bridge, which a swapped disk keeps."""
+    fields = dict(
+        line[2:].split("=", 1)
+        for line in _read(record).splitlines()
+        if line.startswith("E:") and "=" in line
+    )
+    if fields.get("ID_BUS") == "usb":
+        return ""
+    return fields.get("ID_SERIAL", "").strip()
 
 
 def read_inventory(

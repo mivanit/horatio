@@ -117,9 +117,12 @@ def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
         ("sdb", "8:16", "Clone_0000"),
         ("sdc", "8:32", "Clone_0000"),
         ("sdd", "8:48", ""),
+        # A USB enclosure's bridge serial stays with the enclosure, not the disk.
+        ("sde", "8:64", "USB_Bridge_1234"),
     ):
         (block(root, name) / "dev").write_text(number)
-        record = f"S:disk/by-id/ata-{serial}\nE:ID_BUS=ata\n"
+        bus = "usb" if name == "sde" else "ata"
+        record = f"S:disk/by-id/{bus}-{serial}\nE:ID_BUS={bus}\n"
         record += f"E:ID_SERIAL={serial}\n" if serial else ""
         (udev / f"b{number}").write_text(record)
     boot = tmp_path / "boot"
@@ -129,7 +132,7 @@ def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
     second = storage.read_inventory(root, boot, udev).devices
     assert first["sda"]["id"] == second["sda"]["id"] == "udev:SSD_HB2024"
     assert first["sda"]["identity_scope"] == "hardware"
-    for name in ("sdb", "sdc", "sdd"):
+    for name in ("sdb", "sdc", "sdd", "sde"):
         assert first[name]["identity_scope"] == "boot"
         assert first[name]["id"] != second[name]["id"]
     # Without udev's records nothing changes: boot-scoped, as before.
