@@ -338,6 +338,15 @@ def test_build(tmp_path: Path) -> None:
     # The picker's list, and the themes it names, ship with the demo.
     themes: list[str] = json.loads((out / "themes" / "index.json").read_text())
     assert "light" in themes and "classic" in themes
+    assert {
+        "parchment",
+        "amber",
+        "slate",
+        "daybreak",
+        "pixel-desk",
+        "tabtop",
+        "ripple",
+    } <= set(themes)
     assert all((out / "themes" / f"{name}.css").is_file() for name in themes)
     assert (out / "README.md").read_text() == "keep me"
     assert not (out / "static" / "stale.js").exists()

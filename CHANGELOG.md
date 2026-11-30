@@ -59,6 +59,18 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 ### Changes
 
+#### Themes
+
+- Seven new themes: Parchment, Amber, Slate, Daybreak, Pixel Desk, Tabtop and
+  Ripple. Ripple uses a lightweight CSS glass approximation; charts and tables
+  stay opaque. The new themes use installed fonts and no external assets.
+- Classic title bars now sit above the controls inside their beveled frames;
+  all card controls share its raised/pressed treatment.
+- Improved small-text and numeric-scale contrast, visible keyboard focus,
+  larger High Contrast labels, and theme-aware ping uptime colors.
+- System reduced-motion preferences and Print also stop interpolated readings
+  and initial chart tooltip fades. Glass themes support reduced transparency.
+
 #### Notifications
 
 - Phone notifications through ntfy, Python backend only

@@ -964,7 +964,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 /* No-data card state */
 .card.no-data {
-  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  background: color-mix(in srgb, var(--color-error) 12%, var(--bg-card));
   border-color: var(--color-error);
 }
 
@@ -986,7 +986,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 /* Something is actually bad (a failed drive, a degraded array, an alarm): red, like no-data */
 .card.critical {
-  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+  background: color-mix(in srgb, var(--color-error) 14%, var(--bg-card));
   border-color: var(--color-error);
 }
 

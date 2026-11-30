@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from tests.support import ROOT
 
 STYLE: Path = ROOT / "static" / "style.css"
@@ -104,3 +106,46 @@ def test_no_hex_alpha_concatenation() -> None:
             continue
         hits: list[str] = re.findall(r"\+\s*'[0-9a-fA-F]{2}'", path.read_text())
         assert not hits, f"{path.name}: {hits}"
+
+
+def hex_luminance(color: str) -> float:
+    digits = color.removeprefix("#")
+    if len(digits) == 3:
+        digits = "".join(c * 2 for c in digits)
+    channels = [int(digits[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    linear = [
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+    ]
+    return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+@pytest.mark.parametrize("path", [STYLE, *theme_files()], ids=lambda p: p.stem)
+def test_small_text_and_numeric_scales_are_readable(path: Path) -> None:
+    """Scale stops are also small process-table text, not just decorative bars.
+
+    Check the flat card surface; browser checks cover tinted/transparent states.
+    """
+    base, _ = root_and_rest(strip_comments(STYLE.read_text()))
+    override, _ = root_and_rest(strip_comments(path.read_text()))
+    values = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", base + override))
+    keys = {
+        "--text-primary",
+        "--text-secondary",
+        "--text-muted",
+        "--text-dim",
+        "--text-faint",
+    }
+    keys |= {key for key in values if key.startswith("--scale-")}
+    keys |= {
+        "--color-success",
+        "--color-error",
+        "--color-error-light",
+        "--color-warning",
+    }
+    background = hex_luminance(values["--bg-card"])
+    for key in sorted(keys):
+        foreground = hex_luminance(values[key])
+        ratio = (max(foreground, background) + 0.05) / (
+            min(foreground, background) + 0.05
+        )
+        assert ratio >= 4.5, f"{path.name} {key}: {ratio:.2f}:1 on --bg-card"
