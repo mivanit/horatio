@@ -1,0 +1,188 @@
+// Chromium's DevTools pipe keeps this fixture dependency-free (Node 18+).
+// Run through test_browser_themes.py, which builds an isolated synthetic demo.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const [root, executable, artifacts] = process.argv.slice(2);
+assert(root && executable && artifacts, 'usage: browser_themes.js SITE CHROMIUM ARTIFACTS');
+fs.mkdirSync(artifacts, { recursive: true });
+const themes = ['default', ...JSON.parse(fs.readFileSync(path.join(root, 'themes/index.json')))];
+const results = [], errors = [], pending = new Map();
+let browser, capture, activeTheme = 'startup', browserLog = '', messageId = 0;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const server = http.createServer((request, response) => {
+  const url = new URL(request.url, 'http://localhost');
+  const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+  if (!file.startsWith(path.resolve(root) + path.sep)) { response.writeHead(403).end(); return; }
+  try {
+    const types = { '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml' };
+    response.setHeader('Content-Type', types[path.extname(file)] || 'text/html');
+    response.end(fs.readFileSync(file));
+  } catch { response.writeHead(404).end(); }
+});
+
+async function main() {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const flags = ['--headless', '--disable-dev-shm-usage', '--disable-gpu', '--remote-debugging-pipe',
+    '--no-first-run', '--disable-background-networking', '--user-data-dir=' + path.join(artifacts, 'profile')];
+  if (process.env.HORATIO_BROWSER_NO_SANDBOX === '1') flags.push('--no-sandbox');
+  browser = spawn(executable, flags, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  const rejectPending = error => {
+    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error); }
+    pending.clear();
+  };
+  browser.on('error', rejectPending);
+  browser.on('exit', code => rejectPending(new Error(`Chromium exited (${code}): ${browserLog}`)));
+  browser.stderr.on('data', data => { browserLog = (browserLog + data).slice(-8000); });
+  browser.stdio[3].on('error', rejectPending);
+  let buffer = '';
+  browser.stdio[4].on('data', data => {
+    buffer += data.toString();
+    let end;
+    while ((end = buffer.indexOf('\0')) >= 0) {
+      const raw = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+      if (!raw) continue;
+      const message = JSON.parse(raw);
+      if (message.id) {
+        const request = pending.get(message.id);
+        pending.delete(message.id);
+        if (request) {
+          clearTimeout(request.timer);
+          if (message.error) request.reject(message.error);
+          else request.resolve(message.result);
+        }
+      } else if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails);
+      else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') errors.push(message.params.args);
+    }
+  });
+  const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++messageId;
+    const timer = setTimeout(() => {
+      pending.delete(id); reject(new Error(`${activeTheme}: DevTools timeout: ${method}\n${browserLog}`));
+    }, 10000);
+    pending.set(id, { resolve, reject, timer });
+    browser.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0');
+  });
+  const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+  const command = (method, params) => call(method, params, sessionId);
+  const evaluate = async expression => {
+    const result = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  const waitFor = async (expression, description) => {
+    for (let i = 0; i < 80; i++) {
+      if (await evaluate(expression)) return;
+      await delay(100);
+    }
+    throw new Error(`${activeTheme}: timed out waiting for ${description}`);
+  };
+  const settle = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const viewport = async (width, height) => {
+    await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await settle();
+  };
+  const media = features => command('Emulation.setEmulatedMedia', { features });
+  const closePicker = () => evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
+  capture = async name => {
+    const { data } = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    fs.writeFileSync(path.join(artifacts, name + '.png'), Buffer.from(data, 'base64'));
+  };
+  const layout = () => evaluate(`({
+    page: document.documentElement.scrollWidth, viewport: innerWidth,
+    overflow: [...document.querySelectorAll('.grid > .card')]
+      .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+      .map(el => el.dataset.cardId || el.dataset.historyId)
+  })`);
+  const checkLayout = (value, label) => {
+    assert(value.page <= value.viewport, `${label}: page overflow ${JSON.stringify(value)}`);
+    assert.deepEqual(value.overflow, [], label + ': overflowing cards');
+  };
+  await command('Runtime.enable');
+  await command('Page.enable');
+  await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
+  await waitFor("typeof charts === 'object'", 'initial scripts');
+
+  for (const theme of themes) {
+    activeTheme = theme;
+    await viewport(1480, 1100);
+    // Each theme starts with the same layout and no restored history cards.
+    await evaluate(`localStorage.clear(); localStorage.setItem('horatioTheme', ${JSON.stringify(theme)})`);
+    await command('Page.reload');
+    await waitFor("typeof charts === 'object' && charts.cpu?.data.datasets[0].data.some(Number.isFinite) && document.querySelectorAll('.plugin-card').length > 0", 'live and plugin data');
+    await settle();
+    assert.equal(await evaluate("document.getElementById('theme-select').textContent"), theme);
+    await evaluate("document.getElementById('theme-select').click()");
+    await waitFor("document.querySelectorAll('.dropdown-picker-item').length > 1", 'theme picker');
+    const listed = await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].map(el => el.textContent)");
+    assert.deepEqual([...listed].sort(), [...themes].sort(), theme + ': discover every shipped theme');
+    await closePicker();
+
+    await evaluate("createHistoryCard('cpu')");
+    await waitFor("historyCards.get('cpu')?.chart?.data.datasets.some(ds => ds.data.some(Number.isFinite))", 'history values');
+    const focus = await evaluate(`(() => {
+      const el = historyCards.get('cpu').card.querySelector('.history-range-input');
+      el.focus(); const style = getComputedStyle(el);
+      return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+    })()`);
+    assert(focus.style !== 'none' && focus.width >= 2, theme + ': visible input focus');
+    await evaluate("document.activeElement.blur(); document.querySelector('.grid').prepend(historyCards.get('cpu').card); window.scrollTo(0, 0)");
+    await settle();
+    const desktop = await layout();
+    checkLayout(desktop, theme + ' desktop');
+    await capture(theme + '-desktop');
+    await viewport(420, 900);
+    const narrow = await layout();
+    checkLayout(narrow, theme + ' narrow');
+    await capture(theme + '-narrow');
+
+    await media([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    assert.equal(await evaluate('motionEnabled()'), false, theme + ': reduced motion');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('h1'), '::after').animationName"), 'none');
+    await media([]);
+    if (theme === 'print') assert.equal(await evaluate('motionEnabled()'), false, 'Print never interpolates');
+    if (theme === 'classic') {
+      assert(await evaluate(`(() => {
+        const card = document.querySelector('[data-card-id="system-info"]');
+        const frame = card.getBoundingClientRect();
+        const title = card.querySelector('.card-header').getBoundingClientRect();
+        const toolbar = card.querySelector('.card-toolbar').getBoundingClientRect();
+        return toolbar.top >= frame.top + 3 && toolbar.left >= frame.left + 3
+          && toolbar.right <= frame.right - 3 && toolbar.bottom <= title.top
+          && title.left >= frame.left + 3 && title.right <= frame.right - 3;
+      })()`), 'Classic control bar and title strip stay inside the frame, in that order');
+    }
+    if (theme === 'ripple') {
+      assert(await evaluate("[...document.querySelectorAll('.card,.card-toolbar,.top-controls')].every(el => getComputedStyle(el).backdropFilter === 'none')"), 'Ripple avoids per-card and toolbar filters');
+      await media([{ name: 'prefers-reduced-transparency', value: 'reduce' }]);
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.card:not(.warning):not(.critical):not(.no-data)')).backgroundImage"), 'none');
+      await evaluate("document.getElementById('theme-select').click()");
+      await waitFor("document.querySelector('.dropdown-picker') !== null", 'opaque picker');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.dropdown-picker')).backdropFilter"), 'none');
+      await closePicker();
+      await media([]);
+    }
+    results.push({ theme, desktop, narrow, focus });
+    console.log(`PASS ${theme}: charts, picker, focus, layout and motion`);
+  }
+  assert.deepEqual(errors, [], 'no browser runtime or console errors');
+  console.log(`PASS all ${themes.length} themes`);
+}
+
+main().catch(async error => {
+  console.error(`${activeTheme}:`, error);
+  process.exitCode = 1;
+  try { await capture?.(activeTheme + '-failure'); } catch { /* Browser may have exited. */ }
+}).finally(() => {
+  fs.writeFileSync(path.join(artifacts, 'results.json'), JSON.stringify({ results, errors }, null, 2));
+  for (const { timer } of pending.values()) clearTimeout(timer);
+  browser?.kill();
+  server.close();
+});

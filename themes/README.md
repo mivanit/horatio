@@ -47,6 +47,35 @@ and respect `prefers-reduced-transparency`.
 Classic places controls and refresh timers in a blue gradient bar, followed by
 a pale-blue title/readings strip, both contained inside the beveled frame.
 
+## Checking themes
+
+The normal test suite checks variables, small-text/value-scale contrast, theme
+discovery, and JavaScript behavior. The optional real-browser check uses Node
+18+ and an installed Chromium-family browser, with no browser automation package.
+It runs the synthetic demo on a temporary loopback port, never the live backend.
+
+```sh
+HORATIO_BROWSER=/path/to/chromium uv run --locked pytest tests/frontend/test_browser_themes.py -q -s
+```
+
+Use an actual browser executable, not a desktop launcher. When `HORATIO_BROWSER`
+is unset, pytest skips this one test. If configured but missing or broken, it
+fails. Containers that cannot use Chromium's sandbox can explicitly set
+`HORATIO_BROWSER_NO_SANDBOX=1` for this local fixture.
+
+The test uses the pinned `static/chart.umd.min.js` from an existing installation
+and checks its SHA-256. For a fresh checkout, build the demo once with
+`docs/build-demo.sh /tmp/horatio-demo`, then set
+`HORATIO_CHARTJS=/tmp/horatio-demo/static/chart.umd.min.js`. The test itself never
+downloads dependencies or accesses real metrics.
+
+Every discovered theme is checked at desktop and phone widths, including live,
+history and plugin charts, picker entries, keyboard focus, overflow, and motion
+preferences. Classic frame geometry and Ripple's low-cost/reduced-transparency
+behavior have dedicated checks. Screenshots and a JSON report go under pytest's
+temporary test directory; `-s` prints its location. Screenshots aid review;
+assertions check behavior and geometry rather than comparing time-varying pixels.
+
 ## Variables
 
 The full list, grouped and commented, is the `:root` block at the top of
