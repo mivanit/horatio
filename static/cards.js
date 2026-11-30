@@ -65,8 +65,11 @@ function setupCardControls(card, closeAction) {
   left.appendChild(drag);
   header.querySelectorAll('.history-btn').forEach(button => {
     const label = button.textContent.trim();
+    // Icon only, like the other card controls: a text label (ZFS "Snapshot
+    // history") wrapped the toolbar to two rows. The name stays as the tooltip.
     button.setAttribute('aria-label', label === 'H' ? `${name} history` : label);
-    button.innerHTML = cardIcon('history') + (label === 'H' ? '' : `<span>${escapeHtml(label)}</span>`);
+    if (label !== 'H' && !button.title) button.title = label;
+    button.innerHTML = cardIcon('history');
     left.appendChild(button);
   });
   const close = card.querySelector('.history-close-btn') || document.createElement('button');

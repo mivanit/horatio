@@ -373,6 +373,41 @@ def test_failed_units_and_journal_errors(tmp_path: Path) -> None:
     }
 
 
+def test_journal_sudo_lines_drop_the_command(tmp_path: Path) -> None:
+    fields: str = " ; TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/"
+    journal: str = (
+        journal_line(
+            "24T01:00:00",
+            "sudo[2]",
+            "  alice : 3 incorrect password attempts" + fields + "mysql -phunter2",
+        )
+        + journal_line(
+            "24T02:00:00",
+            "sudo[3]",
+            "  alice : 2 incorrect password attempts" + fields + "mysql -psecret",
+        )
+        + journal_line(
+            "24T03:00:00", "sudo[4]", "     bob : user NOT in sudoers" + fields + "id"
+        )
+        # Only sudo's own lines are cut.
+        + journal_line("24T04:00:00", "app[5]", "a ; b")
+    )
+    state: dict[str, Any] = collect(tmp_path, {"tmp/journal-err.txt": journal})[0]
+    assert state["alarms"] == [
+        "journal: sudo: alice : 2 incorrect password attempts"
+        " (2 in 24h, first 2026-11-24 01:00, last 2026-11-24 02:00)",
+        "journal: sudo: bob : user NOT in sudoers (1 in 24h, at 2026-11-24 03:00)",
+        "journal: app: a ; b (1 in 24h, at 2026-11-24 04:00)",
+    ]
+    assert state["journal_errors"]["distinct"] == [
+        "a ; b",
+        "alice : 2 incorrect password attempts",
+        "alice : 3 incorrect password attempts",
+        "bob : user NOT in sudoers",
+    ]
+    assert "hunter2" not in json.dumps(state) and "COMMAND" not in json.dumps(state)
+
+
 def test_err_sidecars_alarm_except_empty_sel(tmp_path: Path) -> None:
     state: dict[str, Any] = collect(
         tmp_path,
@@ -1201,6 +1236,134 @@ def test_serial_override_enables_overdue_with_disabled_default(tmp_path: Path) -
     tests = {d["serial"]: d["self_tests"] for d in state["drives"]}
     assert tests["S1"]["max_days"] == 14 and tests["S1"]["overdue"]
     assert tests["S2"]["max_days"] is None and tests["S2"]["overdue"] is False
+
+
+def test_default_limit_leaves_a_day_past_a_weekly_schedule(tmp_path: Path) -> None:
+    def ata_long(age: int) -> dict[str, Any]:
+        return {
+            "serial_number": "S1",
+            "smart_status": {"passed": True},
+            "power_on_time": {"hours": 1000},
+            "ata_smart_self_test_log": {
+                "standard": {
+                    "count": 1,
+                    "table": [
+                        {
+                            "type": {"value": 2},
+                            "status": {"value": 0},
+                            "lifetime_hours": 1000 - age,
+                        }
+                    ],
+                }
+            },
+        }
+
+    # A weekly test that finished an hour later than the week before.
+    late = collect(tmp_path / "late", smart(tmp_path, "sda", 0, ata_long(7 * 24 + 1)))[
+        0
+    ]
+    assert late["drives"][0]["self_tests"]["max_days"] == 8
+    assert late["alarms"] == []
+    assert covered(late, "smart/S1/long-test-overdue")
+    missed = collect(
+        tmp_path / "missed", smart(tmp_path, "sda", 0, ata_long(8 * 24 + 1))
+    )[0]
+    assert keys(missed) == ["smart/S1/long-test-overdue"]
+
+
+def test_short_tests_only_note_that_no_long_test_is_on_record(tmp_path: Path) -> None:
+    report = {
+        "serial_number": "S1",
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 1000},
+        "ata_smart_self_test_log": {
+            "standard": {
+                "count": 1,
+                "table": [
+                    {
+                        "type": {"value": 1},
+                        "status": {"value": 0},
+                        "lifetime_hours": 990,
+                    }
+                ],
+            }
+        },
+    }
+    state = collect(tmp_path / "short", smart(tmp_path, "sda", 0, report))[0]
+    assert state["alarms"] == []
+    assert state["info"] == ["sda: no successful long test on record"]
+    assert state["drives"][0]["self_tests"]["age_powered_hours"] is None
+    off = collect(
+        tmp_path / "off",
+        {
+            **smart(tmp_path, "sda", 0, report),
+            "config.json": '{"smart_selftests": false}',
+        },
+    )[0]
+    assert off["info"] == []
+    # An empty log already says so, once.
+    report["ata_smart_self_test_log"]["standard"] = {"count": 0}
+    empty = collect(tmp_path / "empty", smart(tmp_path, "sda", 0, report))[0]
+    assert empty["info"] == ["sda: no self-test on record"]
+    # An unreadable log says nothing about which tests ran.
+    del report["ata_smart_self_test_log"]
+    unread = collect(tmp_path / "unread", smart(tmp_path, "sda", 0, report))[0]
+    assert unread["info"] == []
+
+
+SMART_LOOP: str = SOURCE[
+    SOURCE.index("if command -v smartctl > /dev/null; then") : SOURCE.index(
+        "\nfi\n", SOURCE.index("if command -v smartctl > /dev/null; then")
+    )
+    + len("\nfi\n")
+]
+
+
+def test_removable_media_are_not_queried(tmp_path: Path) -> None:
+    # Regular files under a fake /dev stand in for the block devices.
+    loop: str = SMART_LOOP.replace(
+        "/dev/sd* /dev/nvme*n*", '"$FAKE_DEV"/sd* "$FAKE_DEV"/nvme*n*'
+    ).replace('[ -b "$dev" ]', '[ -e "$dev" ]')
+    assert loop != SMART_LOOP
+    dev: Path = tmp_path / "dev"
+    block: Path = tmp_path / "block"
+    out: Path = tmp_path / "tmp"
+    for path in (dev, block, out):
+        path.mkdir()
+    name: str
+    removable: str
+    for name, removable in (("sda", "0"), ("sdb", "1"), ("nvme0n1", "0")):
+        (dev / name).write_text("")
+        (block / name).mkdir()
+        (block / name / "removable").write_text(f"{removable}\n")
+    (dev / "sda1").write_text("")
+    fake_bin: Path = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "smartctl").write_text('#!/bin/bash\necho "{}"\n')
+    (fake_bin / "smartctl").chmod(0o755)
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -uo pipefail\ntmp="$1"\nSMART_TIMEOUT=60\n'
+            'bounded_timeout() { shift; "$@"; }\n' + loop,
+            "bash",
+            str(out),
+        ],
+        env=dict(
+            os.environ,
+            PATH=f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            FAKE_DEV=str(dev),
+            HEALTH_SYSBLOCK=str(block),
+        ),
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert sorted(p.name for p in out.glob("smart_*.rc")) == [
+        "smart_nvme0n1.rc",
+        "smart_sda.rc",
+    ]
 
 
 def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:

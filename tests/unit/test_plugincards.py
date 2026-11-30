@@ -490,6 +490,36 @@ def test_judge_truncates_the_excerpts() -> None:
     assert report["stderr_truncated"] is True
 
 
+def test_script_text_reaching_a_report_or_the_log_is_cleaned(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Terminal escapes (C0 and C1) and bidi overrides never reach the detail,
+    the report, /text or the log, whichever field carried them."""
+    from horatio import plugincards
+
+    unsafe = "\x1b\x07\x9b\x7f\u202e\u2066"
+    printed = output(card_with(series={"\x1b]0;x\x07\x1b[2J": {"value": 1}}))
+    got: Any = plugincards.judge(
+        entry(), raw(printed, stderr=b"a\x1b[2J\n\xc2\x9bb"), []
+    )
+    report: Any = got.failure
+    for text in (got.detail, report["where"], report["got"], report["stderr"]):
+        assert not set(unsafe) & set(text), text
+    assert report["where"] == "cards[0].series.�]0;x��[2J"
+    assert report["stderr"] == "a�[2J\n�b", "line breaks stay in the excerpt"
+    plugincards._log_outcome(plugincards.EntryState(entry()), got)
+    (line,) = [
+        r.getMessage() for r in caplog.records if "Plugin card" in r.getMessage()
+    ]
+    assert "(stderr: a�[2J �b)" in line, "stderr is logged on one line"
+
+    (card,) = plugincards.parse_output(
+        output(card_with(title="T\x9b2J\u202eevil", summary="s\u2066\u2069\x85")),
+        "Entry",
+    )
+    assert (card["title"], card["summary"]) == ("T�2J�evil", "s���")
+
+
 # ============================================================================
 # Running a script
 # ============================================================================
@@ -543,6 +573,26 @@ def test_run_script_caps_output(tmp_path: Path) -> None:
     assert got.kind == "output_too_large"
     assert len(got.stdout) == 64 * 1024
     assert time.monotonic() - started < 4
+
+
+def test_run_script_stops_reading_a_stderr_flood(tmp_path: Path) -> None:
+    """Past the excerpt and a little more, the stderr pipe is paused: the
+    script blocks on it instead of the server reading at full speed until the
+    timeout. Some noise before the output still works."""
+    flood = write_script(tmp_path, "flood.sh", "#!/bin/sh\nexec yes x >&2\n")
+    cpu = time.process_time()
+    got = run([str(flood)], tmp_path, timeout=1)
+    assert got.kind == "timeout"
+    assert len(got.stderr) == 2048
+    assert time.process_time() - cpu < 0.5
+    noisy = write_script(
+        tmp_path,
+        "noisy.py",
+        "import sys\nsys.stderr.write('e' * 100_000)\nsys.stderr.flush()\nprint('{}')\n",
+    )
+    got = run([sys.executable, "-I", str(noisy)], tmp_path)
+    assert (got.kind, got.exit_code, got.stdout) == (None, 0, b"{}\n")
+    assert got.stderr_bytes > 2048
 
 
 def test_run_script_timeout_kills_the_process_group(tmp_path: Path) -> None:
@@ -1116,6 +1166,42 @@ def test_http_json_example_never_prints_the_token(tmp_path: Path) -> None:
     )
     assert token not in done.stdout + done.stderr
     assert json.loads(done.stdout)["error"].startswith("cannot reach 127.0.0.1")
+
+
+def test_http_json_example_series_keys_from_paths() -> None:
+    """Keys made from paths start with a letter or digit, and paths that cut to
+    the same 32 characters still get distinct keys; the card is valid."""
+    import importlib.util
+
+    from horatio import plugincards
+
+    spec = importlib.util.spec_from_file_location(
+        "http_json", EXAMPLES / "http-json.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    long = "averyveryverylongprefix_metrics"
+    doc = {
+        "_links": {"n": 1},
+        "@count": 7,
+        "@": 3,
+        long: {"rx_per_s": 1, "tx_per_s": 2},
+    }
+    values = [
+        {"path": "_links.n"},
+        {"path": "@count"},
+        {"path": "@"},
+        {"path": ""},
+        {"path": f"{long}.rx_per_s", "chart": "Net"},
+        {"path": f"{long}.tx_per_s", "chart": "Net"},
+    ]
+    card = module.build({"values": values}, doc)
+    (parsed,) = plugincards.parse_output(output(card), "T")
+    keys = list(parsed["series"])
+    assert keys == ["links.n", "count", "v", "v_2", f"{long}.", f"{long[:30]}_2"]
+    assert all(len(k) <= 32 for k in keys)
+    assert parsed["widgets"][-1]["series"] == keys[-2:]
 
 
 @pytest.mark.parametrize("broken_step", ["apply_outcome", "_log_outcome"])

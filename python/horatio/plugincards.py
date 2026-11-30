@@ -62,6 +62,10 @@ POINTS: Final[int] = 240
 # What a failure report keeps of each stream.
 STDOUT_EXCERPT: Final[int] = 4096
 STDERR_EXCERPT: Final[int] = 2048
+# Stderr read (and dropped) past the excerpt before the pipe is paused: a
+# script that floods stderr then blocks on the full pipe instead of keeping
+# the server reading at full speed, while some noise still costs nothing.
+STDERR_READ: Final[int] = 64 * 1024
 GOT_EXCERPT: Final[int] = 200
 # Allowance past a run's sleep and timeout before the poller itself counts as stuck.
 STALL_GRACE: Final[float] = 5.0
@@ -187,6 +191,10 @@ class _Run(asyncio.SubprocessProtocol):
         self.stop: asyncio.Future[None] = loop.create_future()
         self.out_eof: asyncio.Future[None] = loop.create_future()
         self.exited: asyncio.Future[None] = loop.create_future()
+        self.transport: asyncio.SubprocessTransport | None = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = cast("asyncio.SubprocessTransport", transport)
 
     @staticmethod
     def _resolve(fut: asyncio.Future[None]) -> None:
@@ -209,6 +217,9 @@ class _Run(asyncio.SubprocessProtocol):
             room = STDERR_EXCERPT - len(self.err)
             if room > 0:
                 self.err.extend(chunk[:room])
+            if self.err_bytes > STDERR_READ and self.transport is not None:
+                pipe: Any = self.transport.get_pipe_transport(2)
+                pipe.pause_reading()
 
     def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
         if fd == 1:
@@ -338,12 +349,23 @@ def _fail(where: str, problem: str, value: Any = _MISSING) -> NoReturn:
     raise Invalid("invalid_output", where, problem, _got(value))
 
 
-def _clean(text: str) -> str:
-    """Control characters and lone surrogates become U+FFFD."""
-    return "".join(
-        "�" if ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF else c
-        for c in text
+def _unsafe(c: str) -> bool:
+    """C0 and C1 controls (terminals act on both, as escape sequences), DEL,
+    bidi overrides and isolates (they reorder the text around them), and lone
+    surrogates."""
+    n: int = ord(c)
+    return (
+        n < 32
+        or 127 <= n <= 159
+        or 0x202A <= n <= 0x202E
+        or 0x2066 <= n <= 0x2069
+        or 0xD800 <= n <= 0xDFFF
     )
+
+
+def _clean(text: str) -> str:
+    """Unsafe characters (see _unsafe) become U+FFFD."""
+    return "".join("�" if _unsafe(c) else c for c in text)
 
 
 def _text(obj: Mapping[Any, Any], key: str, where: str, limit: str) -> str | None:
@@ -572,10 +594,9 @@ def parse_output(stdout: bytes, default_title: str) -> list[dict[str, Any]]:
 
 
 def _excerpt(data: bytes, limit: int) -> str:
+    """Like _clean, but keeps line breaks and tabs: it is shown as a block."""
     text: str = data[:limit].decode("utf-8", errors="replace")
-    return "".join(
-        c if c in "\n\t" or not (ord(c) < 32 or ord(c) == 127) else "�" for c in text
-    )
+    return "".join(c if c in "\n\t" or not _unsafe(c) else "�" for c in text)
 
 
 class Outcome(NamedTuple):
@@ -605,7 +626,11 @@ def judge(entry: PluginEntry, raw: RawRun, argv_shown: list[str]) -> Outcome:
             if raw.exit_code != 0:
                 kind, detail = "exit_status", _exit_detail(raw.exit_code)
             else:
-                kind, where, problem, got = e.kind, e.where, e.problem, e.got
+                # `where` holds the script's own keys (a series name), so it
+                # is cleaned like any text the script printed.
+                kind, problem = e.kind, _clean(e.problem)
+                where = e.where and _clean(e.where)
+                got = e.got and _clean(e.got)
                 detail = (f"{where}: " if where else "") + problem
                 if got is not None:
                     detail += f", got {got}"
@@ -808,7 +833,8 @@ def _log_outcome(st: EntryState, outcome: Outcome) -> None:
         if not first:
             core.logger.info("Plugin card %s: ok again", st.entry.id)
         return
-    stderr: str = ((outcome.failure or {}).get("stderr") or "").strip()
+    # On one line: a script's newlines must not forge log lines of their own.
+    stderr: str = " ".join(((outcome.failure or {}).get("stderr") or "").split())
     core.logger.warning(
         "Plugin card %s failed: %s%s",
         st.entry.id,

@@ -455,6 +455,9 @@ function testCardVisibility() {
   evaluate(status, 'userHiddenCards.clear()');
   status.updateConnectionStatus();
   assert.equal(dom.elements.get('status-text').textContent, 'Partial (1/2)', 'showing the card again restores its status');
+  evaluate(status, "userHiddenCards.add('cpu'); userHiddenCards.add('swap')");
+  status.updateConnectionStatus();
+  assert.equal(dom.elements.get('status-text').textContent, 'Connected', 'with every card hidden nothing is failing');
 }
 
 async function testFetchBodyTimeout() {

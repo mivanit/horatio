@@ -518,7 +518,8 @@ historyLengthBtn.addEventListener('click', () => {
     const name = card.querySelector('h2')?.textContent?.trim();
     if (!name) return;
     card.querySelectorAll('.history-btn').forEach(btn => {
-      btn.title = `Show ${name} history`;
+      // A button with its own title (ZFS snapshot history) keeps it.
+      if (!btn.title) btn.title = `Show ${name} history`;
     });
     card.querySelectorAll('.refresh-btn').forEach(btn => {
       btn.title = `Refresh ${name}`;

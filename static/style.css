@@ -240,39 +240,55 @@ h1 {
 }
 
 .top-controls {
-  display: flex;
-  justify-content: space-between;
+  /* Controls | title | controls. The equal side columns keep the title centred;
+     the title takes up to 40% before it wraps, and the controls wrap to fit
+     what is left, so nothing overlaps the title or overflows the page. */
+  display: grid;
+  grid-template-columns: 1fr fit-content(40%) 1fr;
   align-items: center;
+  gap: 8px 16px;
   margin-bottom: 20px;
-  position: relative;
   min-height: 36px;
 }
 
 .top-controls h1 {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  pointer-events: none;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
 }
 
 .toolbar-left {
+  grid-column: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  z-index: 1;
+  gap: 8px 12px;
 }
 
 .toolbar-right {
+  grid-column: 3;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  z-index: 1;
 }
 
 .status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* Too narrow for three columns: the title gets its own row above the controls. */
+@media (max-width: 1100px) {
+  .top-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .top-controls h1 { grid-column: 1 / -1; }
+  .toolbar-left { grid-row: 2; }
+  .toolbar-right { grid-column: 2; grid-row: 2; }
 }
 
 .status-text {
@@ -297,6 +313,7 @@ h1 {
 
 .layout-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -1432,31 +1449,30 @@ a.svc-label:hover { text-decoration: underline; }
   }
 
   .top-controls {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    position: static;
   }
 
   .top-controls h1 {
-    position: static;
-    transform: none;
-    pointer-events: auto;
-    order: 1;
-    text-align: center;
-    width: 100%;
+    grid-column: 1;
+    grid-row: 1;
   }
 
   .toolbar-right {
-    order: 2;
-    flex-wrap: wrap;
+    grid-column: 1;
+    grid-row: 2;
     justify-content: center;
   }
 
   .toolbar-left {
-    order: 3;
-    flex-wrap: wrap;
+    grid-row: 3;
     justify-content: center;
     gap: 8px;
+  }
+
+  /* The grid is one column here, so there is no width to choose. */
+  .card-toolbar .card-width-btn {
+    display: none;
   }
 
   .history-controls-group {

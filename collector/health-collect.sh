@@ -180,6 +180,10 @@ if command -v smartctl > /dev/null; then
         name=$(basename "$dev")
         # Whole disks only, however many there are (sdaa, nvme10n1): not sda1, nvme0n1p1.
         [[ $name =~ ^(sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || continue
+        # Removable media (USB sticks, card readers) come and go and rarely speak
+        # SMART: one present for a single run would hold "unreadable" for weeks.
+        # USB hard disks report 0 here and stay watched.
+        [ "$(< "${HEALTH_SYSBLOCK:-/sys/block}/$name/removable")" = 1 ] && continue
         bounded_timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
         echo $? > "$tmp/smart_$name.rc"
     done
@@ -357,7 +361,7 @@ SEL_FAULT_PATTERNS_DEFAULT = [
 # fall back to "nothing accepted, nothing ignored" instead of crashing the
 # drives and journal sections with it.
 smart_baseline, journal_ignore = {}, []
-selftest_policy = {"max_days": 7, "drives": {}}
+selftest_policy = {"max_days": 8, "drives": {}}
 def load_config():
     global sel_fault_patterns, grown_defect_baseline, smart_baseline, journal_ignore, selftest_policy
     try:
@@ -374,7 +378,7 @@ def load_config():
     # what a drive already has, and the alarm returns when the count grows past it.
     smart_baseline = config.get("smart_baseline", {})
     journal_ignore = config.get("journal_ignore", [])
-    policy = config.get("smart_selftests", {"max_days": 7, "drives": {}})
+    policy = config.get("smart_selftests", {"max_days": 8, "drives": {}})
     if policy is None or policy is False or policy == 0:
         policy = {"max_days": None}
     if not isinstance(policy, dict) or set(policy) - {"max_days", "drives"} or not isinstance(policy.get("drives", {}), dict):
@@ -386,7 +390,7 @@ def load_config():
             raise ValueError("smart_selftests ages must be positive days or null/false/0 to disable")
         return value
     selftest_policy = {
-        "max_days": days(policy.get("max_days", 7)),
+        "max_days": days(policy.get("max_days", 8)),
         "drives": {serial: days(value) for serial, value in policy.get("drives", {}).items()},
     }
 part(load_config)
@@ -638,7 +642,7 @@ def self_tests(s, rc, name, did, identity=None):
             info.append(f"{name}: self-test log hours stop at 65535; long-test age unknown")
         elif 0 <= then < 65535:
             age = (poh - then) % 65536 if isinstance(ata, dict) else poh - then
-    max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 7))
+    max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 8))
     overdue = False if max_days is None else age > max_days * 24 if age is not None else None
     if overdue:
         alarm(f"{did}/long-test-overdue", f"{name}: successful long test at least {age / 24:.1f} powered days ago (limit {max_days:g}d)")
@@ -648,6 +652,9 @@ def self_tests(s, rc, name, did, identity=None):
         check(f"{did}/long-test-overdue")
     if empty:
         info.append(f"{name}: current self-test log empty; retaining observed long-test success" if success else f"{name}: no self-test on record")
+    elif complete and not success and max_days is not None:
+        # Short tests only: the age is unknown, so the overdue rule cannot fire.
+        info.append(f"{name}: no successful long test on record")
     in_progress = any(r["result"] == "in-progress" for r in rows)
     if isinstance(s.get("ata_smart_data"), dict):
         current = (s["ata_smart_data"].get("self_test") or {}).get("status") or {}
@@ -979,9 +986,15 @@ def journal():
     # lines indented. The "timestamp host unit[pid]:" prefix is three tokens; sudo
     # pads its message with spaces after that, hence the strip.
     JOURNAL_PREFIX = re.compile(r"^\S+ \S+ \S+ ")
+    # sudo appends " ; TTY=... ; PWD=... ; USER=... ; COMMAND=..." and the command
+    # can hold a password typed on its command line: keep only "user : what happened"
+    # in the shown and stored text (evidence hashes the whole line).
+    SUDO = re.compile(r"^\S+ \S+ sudo(?:\[\d+\])?: ")
+    def said_part(l):
+        return l.split(" ; ", 1)[0] if SUDO.match(l) else l
     lines = [l for l in read("journal-err.txt").splitlines()
              if re.match(r"\d{4}-\d\d-\d\dT", l) and not any(p.search(l) for p in ignore)]
-    msgs = [JOURNAL_PREFIX.sub("", l).strip() for l in lines]
+    msgs = [JOURNAL_PREFIX.sub("", said_part(l)).strip() for l in lines]
     distinct = set(msgs)
     samples = sorted(distinct)[:128]
     state["journal_errors"] = {"hours": 24, "count": len(msgs),
@@ -994,9 +1007,10 @@ def journal():
     # counts, addresses) do not make two messages different.
     groups = {}
     for l in lines:
-        m = re.match(r"(\S+) \S+ (\S+?)(?:\[\d+\])?: ?(.*)", l)
+        cut = said_part(l)
+        m = re.match(r"(\S+) \S+ (\S+?)(?:\[\d+\])?: ?(.*)", cut)
         when = l.split()[0][:16].replace("T", " ")
-        who, msg = (m.group(2), m.group(3).strip()) if m else ("?", JOURNAL_PREFIX.sub("", l).strip())
+        who, msg = (m.group(2), m.group(3).strip()) if m else ("?", JOURNAL_PREFIX.sub("", cut).strip())
         said = msg if msg.startswith(f"{who}:") else f"{who}: {msg}"
         digest = hashlib.sha1(re.sub(r"\d+", "#", said).encode()).hexdigest()[:8]
         g = groups.setdefault(digest, {"n": 0, "first": when, "lines": []})

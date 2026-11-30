@@ -56,6 +56,8 @@ copy it up a level first.
   `{"schema": 1, "id": "<entry id>", "options": {...}}`.
 - One run at a time per entry. A run that outlasts `timeout` is killed with
   everything it started.
+- Stderr is for short notes: past about 64 KiB Horatio stops reading it, so a
+  script that keeps writing there blocks until its `timeout`.
 - Under systemd the only writable scratch space is `/tmp` (private to the
   service, cleared on restart).
 
@@ -117,7 +119,8 @@ removed from the page.
 To report a failure, print `{"schema": 1, "error": "what went wrong"}`.
 
 Strings are trimmed (title 60 characters, summary 120, label 40, unit 12, row
-text 120, error 200). Unknown keys are ignored. Anything else that breaks
+text 120, error 200). Control characters and bidirectional overrides in any
+text become `�`. Unknown keys are ignored. Anything else that breaks
 these rules fails the whole run: a mistyped `level` is an error, not `ok`, and
 a quoted number is an error, not null.
 
@@ -168,7 +171,9 @@ safe. The shipped `examples/http-json.py` does this.
   argument is the 1-minute load that turns the card to warning.
 - `examples/http-json.py`: fetch a JSON document and show chosen values as
   stats, meters, chart traces and rows, with warning and critical limits of
-  its own; a bearer token from a file. Its docstring lists the options.
+  its own; a bearer token from a file. Its docstring lists the options. A
+  value without a `key` is named after its path, without leading `_` or `@`,
+  cut to 32 characters, with `_2`, `_3` added to a name already used.
 
 ## Trust
 

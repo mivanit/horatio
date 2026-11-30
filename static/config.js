@@ -252,7 +252,8 @@ function updateConnectionStatus() {
   const working = cards.filter(([, s]) => s.ok).length;
   const total = cards.length;
 
-  if (working === 0) {
+  // With every card hidden there is nothing failing, so that is not "Disconnected".
+  if (working === 0 && total > 0) {
     statusText.textContent = 'Disconnected';
     statusText.style.color = COLORS.errorLight;
     spinner.style.borderTopColor = COLORS.errorLight;

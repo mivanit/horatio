@@ -90,7 +90,7 @@ function renderHardware(data) {
   const serverUnknown = view.serverStatus !== 'ok';
   const sensorsAbsent = sensor.status === 'missing' && sensor.expected === false;
   const sensorsUnknown = sensor.status !== 'ok' && !sensorsAbsent;
-  const pluginsFailing = view.pluginsFailing;
+  const pluginsFailing = view.pluginsFailing || [];  // the legacy view has none
   const ageText = stateKnown ? snapshotAgeText(state) : '';
   const alarms = rows.map(row => row.text);
   // A row with warning severity (ZFS capacity, a plugin card at warning) is

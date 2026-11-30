@@ -5,6 +5,39 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Dashboard: the top bar no longer draws over the title or makes the page
+  scroll sideways at narrow widths. The controls wrap around a centred title,
+  and below 1100 px the title gets its own row. The ZFS Pools "Snapshot
+  history" button is an icon like the other card controls (its name is the
+  tooltip), so that toolbar fits on one row. The per-card width button is
+  hidden on narrow screens, where the grid is always one column. Hiding every
+  card no longer turns the header status to a red "Disconnected".
+- Collector: the default long-test limit (`smart_selftests.max_days`) is now 8
+  days, so a weekly smartd test that finishes a little later than the week
+  before no longer shows as overdue for a few hours. A drive whose readable
+  self-test log has no successful long test (only short tests) gets the note
+  "no successful long test on record" instead of a check that is silently off.
+- Collector: removable media (USB sticks, card readers:
+  `/sys/block/X/removable` = 1) are no longer queried with smartctl, so a stick
+  plugged in for one run no longer leaves an "unreadable" alarm for weeks.
+- Collector: journal alarms and stored samples for sudo lines keep only
+  "user : what happened" and drop TTY, PWD, USER and COMMAND, which could hold a
+  password typed on the command line. Existing sudo journal alarms retire on
+  their own.
+- Plugin cards: C1 control characters, DEL and bidirectional overrides or
+  isolates in anything a plugin prints become `�`, like C0 controls: in card
+  text, in the failure detail (including a bad series name), in the
+  stdout/stderr excerpts, and in the server log, where the stderr head is now
+  written on one line.
+- Plugin cards: a plugin that floods stderr no longer keeps the server reading
+  at full speed until its timeout; after about 64 KiB the stderr pipe is paused
+  and the plugin blocks, then times out.
+- `examples/http-json.py`: a value read from a path starting with `_` or `@`
+  (HAL `_links`, `@count`) no longer fails the card, and paths that are the
+  same in their first 32 characters get distinct series names (`_2`, `_3`).
+- Docs: the Lua backend's network total follows the lowest-metric IPv4 default
+  route, so with a full-tunnel VPN or dual-WAN/mwan3 it counts one interface;
+  set `network_io.include` to choose.
 - Alarms card: a plugin whose script keeps failing is shown as "N plugins
   failing" with a warning row naming it, instead of "all clear".
   `/api/alarms` `sources.plugin_cards.failing` lists those entries.

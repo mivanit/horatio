@@ -87,6 +87,21 @@ def fetch(options: dict[str, Any]) -> Any:
         return json.loads(response.read().decode("utf-8"))
 
 
+def series_key(spec: dict[str, Any], path: str, taken: dict[str, Any]) -> str:
+    """The spec's key, else one made from the path: Horatio's series names
+    start with a letter or digit (HAL's "_links", "@count" do not) and fit in
+    32 characters, and paths cut to 32 can collide, so a repeat gets _2, _3."""
+    key: str = str(
+        spec.get("key") or re.sub(r"[^A-Za-z0-9_.-]", "_", path).lstrip("_.-") or "v"
+    )[:32]
+    base: str = key
+    n: int = 2
+    while key in taken:
+        key = f"{base[: 32 - len(str(n)) - 1]}_{n}"
+        n += 1
+    return key
+
+
 def judge(
     spec: dict[str, Any], value: float, label: str, unit: str
 ) -> tuple[str, str | None]:
@@ -118,9 +133,7 @@ def build(options: dict[str, Any], doc: Any) -> dict[str, Any]:
             text: str = raw if isinstance(raw, str) else ("yes" if raw else "no")
             rows.append({"label": label, "text": text})
             continue
-        key: str = str(
-            spec.get("key") or re.sub(r"[^A-Za-z0-9_.-]", "_", path) or f"v{i}"
-        )[:32]
+        key: str = series_key(spec, path, series)
         value: float | None = (
             raw
             if isinstance(raw, (int, float)) and raw == raw and abs(raw) <= 1e15

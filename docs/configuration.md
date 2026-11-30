@@ -159,7 +159,7 @@ For the segmented power bar:
 | `thresholds.power_warn_fraction` | Orange threshold as a fraction of the PSU rating. |
 
 Meters may overlap: CPU estimates, RAPL domains, GPU board power and PSU inputs
-remain separate readings in **Info**. The bar combines distinct CPU/GPU components
+remain separate readings, listed on the Power card below the bar. The bar combines distinct CPU/GPU components
 and adds the unattributed remainder when a whole-machine meter is available. If
 components exceed that meter, the bar shows the meter alone. The headline uses one available whole-machine meter
 (BMC preferred), or says **Total unavailable**. Without a whole-machine meter,
@@ -400,6 +400,10 @@ main table, lowest metric). Its records carry
 `include` replaces the default-route choice. Set it when:
 
 - the uplink is IPv6-only, since no IPv4 default route exists;
+- more than one interface carries internet traffic. Only the lowest-metric
+  default route counts, so a full-tunnel VPN (`wg0` or `tun0` with a lower
+  metric) is counted instead of the WAN, and dual-WAN or mwan3 counts one uplink;
+  list the interfaces you want in `include`;
 - the uplink is PPPoE or a VLAN and flow offloading (software or hardware) is
   on. The default-route interface is then a sub-interface whose counters miss
   offloaded traffic; name the physical port instead;
@@ -468,11 +472,13 @@ For ATA drives, the current execution status supplies the running-test indicatio
 historical log entries are the fallback when that status is unavailable.
 
 ```json
-"smart_selftests": { "max_days": 7, "drives": { "DRIVE_SERIAL": 14 } }
+"smart_selftests": { "max_days": 8, "drives": { "DRIVE_SERIAL": 14 } }
 ```
 
 This setting belongs in the collector's `/etc/horatio/config.json` (as with SMART
-baselines). The default is seven days; overrides use serial numbers. SMART logs
+baselines). The default is eight days: a weekly smartd schedule plus a day's slack,
+since a weekly test that finishes later than the week before would otherwise be
+overdue for those hours. Overrides use serial numbers. SMART logs
 usually provide powered hours, **not calendar completion dates**. Horatio records
 those hours and the observation time, reports age as a lower bound in powered days,
 and flags overdue when that lower bound exceeds the configured age. A smaller
@@ -481,6 +487,9 @@ no dates are invented. Successful results are retained in the collector snapshot
 by unambiguous serial/model/protocol identity, even across standby or log rollover.
 A later readable power-on counter can establish age from that retained result.
 Without observed success, or with ambiguous or reset clocks, age stays unknown.
+A drive whose readable log holds no successful long test (only short tests, say)
+gets an info note, "no successful long test on record", so the unknown age is
+visible; it does not alarm.
 ATA and SCSI self-test logs store a test's power-on hours in 16 bits. Past 65,535
 hours (about 7.5 years) an ATA log keeps counting from 0 again and Horatio adds the
 missing 65,536; a SCSI log stores 65535 for every later test. A logged 65535 is
@@ -490,7 +499,7 @@ parsed even when smartctl does not set the ATA self-test error exit bit.
 
 Set `smart_selftests` to `null`, `false`, or `0` to disable overdue warnings on
 all drives. The same values work for `max_days` and individual serial overrides:
-`{"max_days": 7, "drives": {"DRIVE_SERIAL": null}}` disables only that drive's
+`{"max_days": 8, "drives": {"DRIVE_SERIAL": null}}` disables only that drive's
 overdue warning. A positive serial override can enable the warning when
 `max_days` is disabled. Disabling deliberately clears an existing overdue
 finding; test results, successful-test ages, and self-test failure alarms are
@@ -557,7 +566,9 @@ a plugin entry that has not run yet shows as `plugin-<entry>`.
 
 Each card has a controls row: drag dots, History (when available), close, and
 Info (when there is an explanation) and a full-width toggle on the left; time
-since the last successful refresh and Refresh on the right. Width choices are
+since the last successful refresh and Refresh on the right (plugin cards have no
+Refresh: the page cannot make a script run sooner). Ages are coarse: "<10s ago",
+then 10-second steps ("20s ago"), then whole minutes and hours. Width choices are
 remembered per card in this browser; Reset Layout restores the defaults. Alarms
 is full width by default.
 
@@ -567,14 +578,14 @@ sections are open, the CPU Cores order and the process table's sort. Reset Layou
 returns all of these, and Columns, to the defaults and closes the history cards. History trace
 selections (legend clicks) are not saved. Cards in the same grid row share a height.
 The title and current values occupy the row beneath it. Source snapshot ages
-remain separate from refresh age. Info contains explanations and raw power meters.
+remain separate from refresh age. Info contains explanations.
 
 Physical-drive status badges open SMART test details. Capacity bars on that card
 show associated filesystems or shared pools, labeled accordingly; they are not
 physical allocation totals. Bars require a current association and a known
 capacity reading. Unknown filesystem I/O is omitted from the Filesystems card.
 
-**CPU Cores** switches between **Core order** and **Highest usage**. The browser
+**CPU Cores** switches between **Highest usage** (the default) and **Core order**. The browser
 remembers the choice; labels and tooltips always identify the original core.
 
 The toolbar's Theme picker lists the CSS files in `themes/`. Horatio ships `light`,
