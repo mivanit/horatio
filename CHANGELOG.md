@@ -5,6 +5,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Python: the default `history.max_read_mb` is now 128 MiB (was 64), so a busy
+  box's 24 h charts, at about 40 KiB per record, are no longer cut to about
+  13 h. A long-range request can take about twice the memory it did. Lua stays
+  at 4 MiB.
+- Processes: a saved sort column that no longer exists, or cannot be sorted,
+  is ignored, instead of leaving the table unsorted with no header marked.
 - Dashboard: the top bar no longer draws over the title or makes the page
   scroll sideways at narrow widths. The controls wrap around a centred title,
   and below 1100 px the title gets its own row. The ZFS Pools "Snapshot

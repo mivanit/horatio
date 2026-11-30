@@ -88,7 +88,7 @@ receives and prints, the widgets, debugging, and what a plugin may do.
 | `history.sample_duration`, `history.sample_count` | Python: average `sample_count` samples over `sample_duration` seconds per record. | 10 seconds, 5 samples |
 | `history.max_gap_seconds` | Leave a gap in charts when records are further apart than this; `0` joins everything. | 3600 |
 | `history.max_hours` | Python: largest history window any read serves, in hours. | 8760 |
-| `history.max_read_mb` | Maximum history tail read per request, in MiB (a number; Python accepts 0.001–65536 and uses the default otherwise). Restart after changing. | Python: 64; Lua: 4 |
+| `history.max_read_mb` | Maximum history tail read per request, in MiB (a number; Python accepts 0.001–65536 and uses the default otherwise). Restart after changing. | Python: 128; Lua: 4 |
 | `history.max_file_mb` | Lua: history file size that triggers archiving its older half. | 16 |
 | `history.ping_enabled` | Python: ping the `ping_targets` during each record and store the results. | `true` |
 | `history.processes_enabled`, `history.process_count` | Python: record processes, and how many top processes to select by CPU and by memory. | `false`, 10 |
@@ -110,7 +110,7 @@ On Python, `history.max_hours` accepts 0.1–8760 hours and clamps larger reques
 a year-long window parses up to `history.max_read_mb` of the history tail into memory.
 Both backends accept a positive number of MiB, including fractions. A larger read
 budget can cover more records but requires more memory to parse them. The default
-is 64 MiB on Python and 4 MiB on Lua; neither guarantees a fixed duration, since
+is 128 MiB on Python (about a day on a busy box) and 4 MiB on Lua; neither guarantees a fixed duration, since
 record sizes and recording intervals vary. For example, `"max_read_mb": 32` inside
 the `history` object sets a 32 MiB budget after restarting Horatio.
 

@@ -3257,6 +3257,21 @@ function testOpenPanels() {
   }
 }
 
+// A saved sort is kept only for a sortable column that still exists.
+function testSavedProcessSort() {
+  const load = saved => {
+    const context = vm.createContext({ lsGet: () => saved });
+    evaluate(context, between(app, '// Unified processes table state', '// Helper to enrich'));
+    return plain(context.savedProcessSort());
+  };
+  assert.deepEqual(load(JSON.stringify({ key: 'memory_rss', dir: 'asc' })), { key: 'memory_rss', dir: 'asc' });
+  // 'path' exists but is not sortable.
+  for (const bad of [{ key: 'gone', dir: 'asc' }, { key: '__proto__', dir: 'asc' }, { key: 'path', dir: 'asc' }, { key: 'memory_rss', dir: 'up' }]) {
+    assert.deepEqual(load(JSON.stringify(bad)), { key: 'cpu_percent', dir: 'desc' }, JSON.stringify(bad));
+  }
+  assert.deepEqual(load('{'), { key: 'cpu_percent', dir: 'desc' });
+}
+
 function testSavedCardOrder() {
   const store = { cardOrder: JSON.stringify(['cpu', 'plugin-nas.q', 'history:cpu', 'mem', 'history:mem']) };
   const grid = [];
@@ -3383,7 +3398,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

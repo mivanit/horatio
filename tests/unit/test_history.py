@@ -865,15 +865,15 @@ print(json.dumps([core.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
 @pytest.mark.parametrize(
     "value, expected",
     [
-        (None, 64.0),
-        ("abc", 64.0),
-        ("32", 64.0),
-        (True, 64.0),
-        (0, 64.0),
-        (-1, 64.0),
-        (1e9, 64.0),
+        (None, 128.0),
+        ("abc", 128.0),
+        ("32", 128.0),
+        (True, 128.0),
+        (0, 128.0),
+        (-1, 128.0),
+        (1e9, 128.0),
         (0.5, 0.5),
-        (128, 128.0),
+        (256, 256.0),
     ],
 )
 def test_history_read_budget_rejects_invalid_config(
@@ -899,7 +899,7 @@ def test_history_read_budget_rejects_invalid_config(
     assert result.returncode == 0, result.stderr
     assert int(result.stdout) == int(expected * 1024 * 1024)
     warned = "history.max_read_mb" in result.stderr
-    assert warned == (expected == 64.0), result.stderr
+    assert warned == (expected == 128.0), result.stderr
 
 
 def test_history_compatibility_views_preserve_stored_observations() -> None:
