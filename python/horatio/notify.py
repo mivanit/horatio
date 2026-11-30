@@ -41,8 +41,10 @@ WATCH_INTERVAL: Final[float] = 60.0
 WATCH_MISSES: Final[int] = 3
 WATCH_TIMEOUT: Final[float] = 10.0
 SEND_TIMEOUT: Final[float] = 15.0
-# Messages waiting to be sent. Each tracker pass adds at most one, so this is
-# only reached when ntfy has been unreachable for a long time.
+# Messages waiting to be sent: at most one per alarm-tracker pass (30 s), plugin
+# run or service-check round that changed something, plus watched-dashboard
+# outages and recoveries. Sends time out after SEND_TIMEOUT, so this fills only
+# while ntfy is slow or unreachable for a long time; later messages are dropped.
 QUEUE_LIMIT: Final[int] = 100
 # ntfy turns a message over 4096 bytes into an attachment, which a server without
 # an attachment cache refuses; longer bodies are cut to this many bytes.
@@ -405,7 +407,18 @@ async def _answers(client: httpx.AsyncClient, url: str) -> bool:
     except Exception:
         core.logger.exception("ntfy: cannot check %s", url)
         return False
-    return response.status_code == 200
+    if response.status_code != 200:
+        return False
+    # A proxy's login/error page can also return 200 after a redirect.
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("version"), str)
+        and bool(payload["version"].strip())
+    )
 
 
 async def _watcher(client: httpx.AsyncClient, watch: Watch) -> None:

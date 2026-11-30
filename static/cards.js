@@ -636,6 +636,7 @@ function driveCapacityRows(drive, filesystems, zfs, filesystemsFresh = true) {
   const rows = (filesystems || [])
     .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
     .map(fs => ({ id: JSON.stringify([drive.id, 'filesystem', fs.id || fs.mnt_point]), label: fs.mnt_point,
+      association_unverified: !!membershipNote,
       capacity_note: [membershipNote, fs.capacity_note || (filesystemsFresh ? '' : 'Capacity reading is stale.')].filter(Boolean).join(' '),
       percent: fs.percent, used_gb: Number.isFinite(fs.used) ? fs.used / 1024**3 : null,
       size_gb: Number.isFinite(fs.size) ? fs.size / 1024**3 : null }));
@@ -643,6 +644,7 @@ function driveCapacityRows(drive, filesystems, zfs, filesystemsFresh = true) {
     for (const pool of zfs.pools || []) {
       if ((drive.zfs_pools || []).includes(pool.name)) rows.push({
         id: JSON.stringify([drive.id, 'pool', pool.id || pool.name]), label: `${pool.name} (pool)`,
+        association_unverified: !!membershipNote,
         capacity_note: [membershipNote, zfs.status === 'ok' ? '' : 'Capacity reading is stale.'].filter(Boolean).join(' '),
         percent: pool.percent, used_gb: Number.isFinite(pool.used_bytes) ? pool.used_bytes / 1024**3 : null,
         size_gb: Number.isFinite(pool.size_bytes) ? pool.size_bytes / 1024**3 : null,
@@ -652,13 +654,21 @@ function driveCapacityRows(drive, filesystems, zfs, filesystemsFresh = true) {
   return rows.map(row => ({ ...row, name: `${drive.name || drive.device} · ${row.label}` }));
 }
 
+// "(unverified)" only when the drive's link to this filesystem or pool is not
+// current; a current link with an old capacity reading is "(stale)".
+function capacityFlagHTML(note, associationUnverified) {
+  return note ? ` <span class="text-warning" title="${escapeHtml(note)}">${associationUnverified ? '(unverified)' : '(stale)'}</span>` : '';
+}
+
 function driveCapacityHTML(drive, health) {
-  const gib = value => Number.isFinite(value) ? value.toFixed(1) : '--';
   return driveCapacityRows(drive, getCache('drives'), health.zfs, !!getFreshCache('drives', 120000))
-    .filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row =>
-    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}${row.capacity_note ? ` <span class="text-warning" title="${escapeHtml(row.capacity_note)}">(unverified)</span>` : ''}</span><span>${gib(row.used_gb)} / ${gib(row.size_gb)} GiB · ${row.percent.toFixed(1)}%</span></div>`
-    + `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${row.percent}%;background:${getDriveUsageColor(row.percent)}"></div></div></div>`
-  ).join('');
+    .filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row => {
+    // One unit for both numbers, from the size: TiB from 1 TiB up.
+    const tib = Number.isFinite(row.size_gb) && row.size_gb >= 1024;
+    const show = value => Number.isFinite(value) ? (tib ? value / 1024 : value).toFixed(1) : '--';
+    return `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}${capacityFlagHTML(row.capacity_note, row.association_unverified)}</span><span>${show(row.used_gb)} / ${show(row.size_gb)} ${tib ? 'TiB' : 'GiB'} · ${row.percent.toFixed(1)}%</span></div>`
+    + `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${row.percent}%;background:${getDriveUsageColor(row.percent)}"></div></div></div>`;
+  }).join('');
 }
 
 // Click-to-copy handler for IP addresses
@@ -740,7 +750,7 @@ function renderDrives(data) {
       const color = getDriveUsageColor(percent);
       return `<div class="drive-usage-item">
         <div class="drive-usage-header">
-          <span class="drive-usage-mount">${mountPoint}${drive.capacity_note ? ` <span class="text-warning" title="${escapeHtml(drive.capacity_note)}">(unverified)</span>` : ''}</span>
+          <span class="drive-usage-mount">${mountPoint}${drive.capacity_note ? ` <span class="text-warning" title="${escapeHtml(drive.capacity_note)}">(stale)</span>` : ''}</span>
           <span class="drive-usage-stats">${space}</span>
         </div>
         ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}

@@ -5,96 +5,167 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
-- Notification repeats respect severity and successful publication; failed or
-  uncertain delivery cannot silence a later alert. Setup retains saved tokens
-  only for the same server origin. Alarm expiry text no longer infers an old
-  event's duration from current settings; critical capacity messages distinguish
-  downgrading to warning from clearing.
-- Failed storage refreshes retain last-known capacity with a warning, without
-  resetting observation times. ZFS pool and dataset history also keeps available
-  stale capacity with uncertainty markers; missing readings remain gaps.
-- New `power_components.include` / `.exclude` selectors customize independent
-  component readings. Separate RAPL DRAM is included by default; one selection
-  drives the bar, lower bound and PSU warning. Individual history stays unchanged.
-- New `alarm_held_expire_days` defaults to 30; `null` disables unchecked-alarm
-  expiry. Active faults and resolved latches are unaffected; history is never deleted.
-- Completed plugin runs are recorded independently of writer delays and applied
-  once per run. Successful dataset inventories replace obsolete names instead of
-  accumulating them.
-- Physical-drive capacity bars and history retain last known associations when
-  collector data is stale. Unverified bars and dashed history segments flag the
-  uncertainty instead of hiding capacity; hover notes explain the reason.
-- Alarm history shows severity transitions and initial severity. Mixed unchecked
-  and resolved alarms have separate counts. Remaining binary chart labels use GiB.
-- `/text` labels memory, swap, GPU memory and filesystem sizes GiB, like the
-  dashboard; the numbers were already binary.
-- Lua history records filesystems in the Python record shape, keyed by mount point,
-  so router Filesystems charts no longer label every line "(legacy)". Lines from
-  earlier records stay as separate "(legacy)" series.
-- Demo space history shows an upload, deletion retained by snapshots, and cleanup,
-  including unmounted datasets with consistent pool and filesystem measurements.
+### Summary
+
+Changes since 0.4.0, in short; the full list is under Changes.
+
+- **Phone notifications** (Python backend, opt-in): alarms that are raised,
+  come back, change severity or clear, service outages and recoveries, and
+  other dashboards that stop answering, sent through ntfy.sh or your own ntfy
+  server. `python/server.py --setup-notify` sets them up. Repeats within a day
+  arrive silently.
+- **Alarm lifecycle**: plugin-card alarms join the persistent alarm history.
+  `alarm_latch` keeps chosen resolved alarms on screen until someone closes
+  them, and `alarm_held_expire_days` sets how long an unchecked alarm lasts.
+  Alarm history shows severity changes.
+- **Filesystem alarms**: non-ZFS filesystems alarm at 85% and 95% full, for
+  bytes and inodes, and clear 5 points below. A check that itself fails is a
+  critical alarm.
+- **Storage history**: three views, Physical Drives, Filesystems / Datasets
+  (including unmounted ZFS datasets and snapshot usage) and ZFS Pools, opening
+  on used space.
+- **Storage that cannot be refreshed** keeps its last known values, marked
+  "(unverified)" or "(stale)" and drawn dashed in history, instead of
+  disappearing.
+- **Power**: separate RAM (RAPL DRAM) readings count as components,
+  `power_components` includes or excludes readings, and without a
+  whole-machine meter the headline shows a `≥` lower bound.
+- **Disk identity**: SATA disks without a WWID keep one history series across
+  reboots, using udev's serial.
+- **Units**: sizes use binary units (KiB, MiB, GiB, TiB) everywhere, `/text`
+  included.
+
+### Upgrade requirements
+
+- **Python:** rerun `./install.sh` (or `./install.sh --update`). It offers
+  notification setup; answer N to skip it. The root collector is unchanged.
+- **OpenWrt:** run `sh lua/install-openwrt.sh --update` for the new history
+  record format.
+- **Configuration:** every new setting is optional with a default. An invalid
+  `filesystem_alarms`, `alarm_latch`, `alarm_held_expire_days` or
+  `power_components` (a misspelt key included) stops the server at startup with
+  the reason in the journal, so check the journal after upgrading.
+- **Behaviour changes to expect:**
+  - Non-ZFS filesystems already over 85% full raise alarms right after the
+    upgrade. Change the limits under `filesystem_alarms`.
+  - The power `≥` subtotal and the PSU warning include RAM, so they read
+    higher. `power_components.exclude` takes it out.
+  - SATA disks that now get a udev ID start one new history series, and a
+    label set for such a disk's old boot-scoped ID no longer matches.
+  - Router (Lua) filesystem charts start new series; earlier lines stay as
+    "(legacy)".
+  - Filesystems history opens on used space including ZFS children and
+    snapshots. Records from before this release have no value there; choose
+    "Reported used / referenced" to see them.
+
+### Changes
+
+#### Notifications
 
 - Phone notifications through ntfy, Python backend only
-  ([notifications](docs/notifications.md)). `python/server.py --setup-notify` sends
-  them to ntfy.sh with a random topic or to your own ntfy server, and saves the
-  settings in `notify.json`, a file visitors cannot fetch. `./install.sh` offers the
-  setup until it is done. Alarm raises, returns, severity changes and clears, plus
-  service outages and recoveries, produce notifications. Changes are grouped per
-  tracker pass, plugin run or service-check round, with no shared batching window.
-  Alarms already open when tracking began are not sent. Other
-  dashboards listed under `watch` are checked once a minute, with a message after
-  3 misses in a row and again when they answer. Nothing is retried, and without
-  `notify.json` nothing changes. Setup refuses to run as root (the dashboard could
-  not read the file), URLs and tokens are checked when the file is saved and when
-  the dashboard starts, and a message over 3,500 bytes is cut with a count of the rest.
-  An alarm that comes back within `repeat_quiet_hours` (default 24) of being sent
-  arrives silently as an "again" line; a returning latched fault is always loud, and
-  a review that lapses only because its evidence is unreadable is not sent.
-- A watched dashboard behind a redirect (http to https, a reverse proxy) is no
-  longer reported as not responding; sends to ntfy still do not follow redirects.
-- `./install.sh` says plainly when notification setup fails: the install stopped
-  before the service was written or restarted, and how to rerun it.
-- A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by udev's
-  model_serial, so its history no longer starts a new series after each reboot.
-  Such a disk starts one new series after this update. USB disks are left out:
-  their udev serial is the enclosure's, which a swapped disk would inherit.
-- Alarms card rows show their severity colour again (red, orange) instead of grey.
-- A ZFS pool or filesystem capacity alarm going from warning to critical is now
-  recorded as a severity change, not a value change, so the alarm history says so.
-- A misspelt `power_components` key (anything but `include` and `exclude`) stops
-  the server at startup instead of being ignored.
-- On a box without ZFS, Show All skips ZFS histories automatically. Manual and
-  saved historical views, including dataset snapshots, remain available.
+  ([notifications](docs/notifications.md)). `python/server.py --setup-notify`
+  sends them to ntfy.sh with a random topic or to your own ntfy server, and
+  saves the settings in `notify.json`, a file visitors cannot fetch. Without
+  `notify.json` nothing changes.
+- Alarm raises, returns, severity changes and clears, plus service outages and
+  recoveries, are sent. Changes are grouped per tracker pass, plugin run or
+  service-check round, with no shared batching window. Alarms already open when
+  tracking began are not sent.
+- Dashboards listed under `watch` are checked once a minute, with a message
+  after 3 misses in a row and again when they answer. A dashboard behind a
+  redirect (http to https, a reverse proxy) counts as answering; sends to ntfy
+  do not follow redirects.
+- An alarm that comes back within `repeat_quiet_hours` (default 24) of being
+  published at its normal priority, at the same or a lower severity, arrives
+  silently as an "again" line. A higher severity is always loud, as is a
+  returning latched fault. A failed send, a full queue or a cut message never
+  starts the quiet period. A review that lapses only because its evidence is
+  unreadable is not sent.
+- Nothing is retried. A message over 3,500 bytes is cut with a count of the
+  rest.
+- Setup refuses to run as root (the dashboard could not read the file). URLs
+  and tokens are checked when the file is saved and when the dashboard starts.
+  A saved token is kept only when the server's scheme, host and port are
+  unchanged.
+- `./install.sh` offers the setup until it is done, and says plainly when setup
+  fails: the install stopped before the service was written or restarted, and
+  how to rerun it.
 
-- Power keeps its bar and legend visible; individual meter details move into Info.
-  When no whole-machine meter is available, known components show a `≥` subtotal.
-- Storage history has three primary views: Physical Drives, Filesystems/Datasets
-  and ZFS Pools. Field selectors include associated drive fill and unmounted
-  dataset usage. Saved charts keep their field meanings. Device Activity and
-  Snapshot Freshness stay separate.
-- Plugin-card warning/critical alarms now use persistent alarm history, keeping
-  occurrence start and initial severity across restarts. Failed or invalid runs
-  hold previous alarms; held plugin alarms support the existing retirement action.
+#### Alarms
+
+- Plugin-card warning and critical alarms use the persistent alarm history,
+  keeping occurrence start and initial severity across restarts. Each completed
+  run is recorded once, whatever the tracker is doing. Failed or invalid runs
+  hold previous alarms, and held plugin alarms can be retired. Plugin evidence
+  review remains deferred.
 - New `alarm_latch` patterns (default `[]`) keep matching resolved collector,
-  host and plugin alarms visible as "cleared, not closed" until manual closure.
-- New `filesystem_alarms.capacity` and `.inodes` warning/critical percentage
-  settings default to 85/95. A raised alarm holds until the reading drops
-  `clear_margin_percent` (default 5) below its threshold, so a filesystem hovering
-  at a threshold is one alarm. Non-ZFS filesystems enter the existing alarm
-  lifecycle; ZFS pools retain their own rules. If the checks themselves fail, a
-  critical `filesystem/checks` alarm is raised (after about 90 seconds when only
-  Glances is unreachable) instead of an error stopping the alarm tracker.
-- Dataset history plots used, referenced and snapshot-used GiB.
-  Dataset GUID identity survives stale/failed metadata caches. Live dataset rows
-  distinguish used, referenced, shared available space and snapshot usage.
-- Physical-drive fill bars include used/size GiB; associated history fields
-  identify each device/filesystem or device/pool pair. Valid pool
-  readings are no longer hidden by another pool's partial capacity status. Mirror
-  copies are not added to logical pool fill.
-- Plugin warning/critical row text is coloured. Byte formatting uses binary unit
-  labels. Plugin documentation explains public output and permanent stored labels.
-- Existing history IDs and series are unchanged; all new history views are additive.
-  No history is deleted or rewritten. Plugin evidence review remains deferred.
+  host and plugin alarms visible as "cleared, not closed" until closed with the
+  settings password.
+- New `alarm_held_expire_days` (default 30; `null` disables expiry) sets how
+  long an unchecked alarm stays. Active faults and resolved latches are
+  unaffected, and history is never deleted. Expired events read "expired
+  without re-check" rather than quoting the current setting.
+- New `filesystem_alarms.capacity` and `.inodes` warning and critical
+  percentages, default 85 and 95, put non-ZFS filesystems into the alarm
+  lifecycle; ZFS pools keep their own rules. A raised alarm holds until the
+  reading drops `clear_margin_percent` (default 5) below its threshold, so a
+  filesystem hovering at a threshold is one alarm; a held critical says when it
+  drops to warning. A filesystem without a `/dev/disk/by-uuid` alias is keyed by
+  mount point, so its alarm survives a reboot.
+- If the filesystem checks themselves fail, a critical `filesystem/checks`
+  alarm is raised (after about 90 seconds when only Glances is unreachable),
+  instead of an error stopping the alarm tracker.
+- A ZFS pool or filesystem capacity alarm going from warning to critical is
+  recorded as a severity change. Alarm history shows severity transitions and
+  initial severity, and unchecked and resolved alarms are counted separately.
+- Alarms card rows show their severity colour again (red, orange) instead of
+  grey.
+
+#### Storage and history
+
+- Storage history has three primary views: Physical Drives, Filesystems /
+  Datasets and ZFS Pools. New space charts open on used space. Device Activity
+  and Snapshot Freshness stay separate. On a box without ZFS, Show All skips
+  the ZFS views; they can still be opened by hand.
+- Filesystems / Datasets includes unmounted ZFS datasets, with used (children
+  and snapshots included), referenced and snapshot-used space. Dataset identity
+  is the GUID and survives stale or failed metadata; a successful listing
+  replaces renamed and deleted names. Live dataset rows show used, referenced,
+  shared available space and snapshot usage.
+- Physical Drives fill bars show used/size, in TiB from 1 TiB up, for each
+  associated filesystem or pool, and history has a field per device and
+  filesystem or pool pair. One pool's capacity failure no longer hides another
+  pool's readings, and mirror copies are not added to pool fill.
+- A failed storage refresh keeps the last known capacity without resetting
+  observation times. A bar whose drive association is not current is marked
+  "(unverified)"; a current association with an old reading is marked
+  "(stale)". History keeps stale capacity as dashed segments with a hover note;
+  missing readings stay gaps.
+- A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by
+  udev's model_serial, so its history no longer starts a new series after each
+  reboot. USB disks are left out: their udev serial is the enclosure's.
+- Lua history records filesystems in the Python record shape, keyed by mount
+  point, so router Filesystems charts no longer label every line "(legacy)".
+- Existing history IDs and series are unchanged, and no history is deleted or
+  rewritten.
+
+#### Power
+
+- Power keeps its bar and legend visible; individual meter details move into
+  Info. Without a whole-machine meter, known components show a `≥` subtotal.
+- Separate RAPL DRAM readings count as components by default. New
+  `power_components.include` / `.exclude` selectors choose independent
+  readings; one selection drives the bar, the lower bound and the PSU warning.
+  Individual history is unchanged. A misspelt key stops the server at startup.
+
+#### Display and docs
+
+- Sizes use binary units (KiB, MiB, GiB, TiB) on the dashboard, in charts and in
+  `/text`; the numbers were already binary.
+- Plugin warning and critical row text is coloured. Plugin documentation says
+  plugin output is public and which labels are stored permanently.
+- The demo's space history shows an upload, a deletion kept by snapshots, and
+  cleanup, with unmounted datasets and consistent pool and filesystem numbers.
 
 ## [0.4.0] - 2026-11-30
 

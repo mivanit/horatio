@@ -270,6 +270,10 @@ def test_watch_follows_redirects() -> None:
             )
         if request.url.host == "loop":
             return httpx.Response(302, headers={"location": str(request.url)})
+        if request.url.host == "login":
+            if request.url.path == "/api/version":
+                return httpx.Response(302, headers={"location": "/login"})
+            return httpx.Response(200, text="<html>Sign in</html>")
         return httpx.Response(200, json={"version": "0.5.0"})
 
     async def check(url: str) -> bool:
@@ -278,6 +282,33 @@ def test_watch_follows_redirects() -> None:
 
     assert asyncio.run(check("http://nas:8080/"))
     assert not asyncio.run(check("http://loop:8080"))
+    assert not asyncio.run(check("http://login:8080"))
+
+
+@pytest.mark.parametrize(
+    ("payload", "healthy"),
+    [
+        ({"version": "0.5.0", "build": "abc123"}, True),
+        ({"version": "unknown"}, True),
+        ({"version": "demo"}, True),
+        ({"error": "unavailable"}, False),
+        ({"version": " "}, False),
+        ({"version": None}, False),
+        ({"version": 5}, False),
+        ([{"version": "0.5.0"}], False),
+    ],
+)
+def test_watch_requires_version_data(payload: Any, healthy: bool) -> None:
+    from horatio import notify
+
+    async def check() -> bool:
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, json=payload)
+        )
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await notify._answers(client, "http://nas:8080")
+
+    assert asyncio.run(check()) is healthy
 
 
 def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:

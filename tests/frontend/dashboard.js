@@ -169,7 +169,10 @@ function testStorageCards() {
   context.dataCache.drives.lastUpdate = 1;
   const staleCapacity = context.driveCapacityHTML(attached, { zfs: { ...capacity.zfs, status: 'stale' } });
   assert(staleCapacity.includes('42.0 / 100.0 GiB') && staleCapacity.includes('70.0 / 100.0 GiB'));
-  assert(staleCapacity.includes('Capacity reading is stale.') && staleCapacity.includes('(unverified)'));
+  assert(staleCapacity.includes('Capacity reading is stale.') && staleCapacity.includes('(stale)'));
+  assert(!staleCapacity.includes('(unverified)'), 'a current association with an old reading is stale, not unverified');
+  const big = { zfs: { status: 'ok', pools: [{ id: 'zpool:big', name: 'tank', percent: 50, used_bytes: 2 * 1024**4, size_bytes: 4 * 1024**4 }] } };
+  assert(context.driveCapacityHTML({ ...attached, holds: [] }, big).includes('2.0 / 4.0 TiB'), 'pools of 1 TiB or more use TiB');
   assert.equal(context.driveCapacityHTML({ ...attached, holds: [], zfs_pools: [] }, capacity), '', 'no capacity is invented without an association');
 
   context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, self_tests: { last_long: null, last_successful_long: { result: 'passed' }, age_powered_hours: 200, max_days: 7, overdue: true } }] });
@@ -249,7 +252,8 @@ function testStorageCards() {
   }
   assert.equal(JSON.stringify(healthy), original, 'display fallback does not mutate the successful response');
   context.applyDrives({ ok: false });
-  assert(context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('(stale)'));
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
   assert(context.elements.get('drive-usage-content').innerHTML.includes('42.0%'));
   assert.equal(context.dataCache.drives.lastUpdate, 1);
   assert(context.driveCapacityHTML(attached, capacity).includes('Capacity refresh failed'));
@@ -257,6 +261,8 @@ function testStorageCards() {
   context.applyStorageHealth({ ok: true, data: healthy });
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(unverified)'));
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
+  assert(!context.elements.get('drive-health-content').innerHTML.includes('(stale)'));
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('(stale)'));
   assert(!context.elements.get('zfs-content').innerHTML.includes('Refresh failed'));
   assert.equal(context.statuses['drive-health'], true);
   context.applyStorageHealth({ ok: true, data: { ...healthy, zfs: { status: 'absent', pools: [] } } });
@@ -406,6 +412,7 @@ function testDiskAccountingHistory() {
   evaluate(context, between(config, 'function formatBytes', 'function formatNetworkRate'));
   assert.equal(context.formatBytes(1024**3), '1.0 GiB');
   assert.equal(context.formatBytes(1024**2), '1.0 MiB');
+  assert.equal(context.formatBytes(4e12), '3.6 TiB', 'a 4 TB drive reads in TiB, not 3725.3 GiB');
 
 }
 

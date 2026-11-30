@@ -232,8 +232,8 @@ if [ "$OPTIONAL" = 1 ] && [ ! -e "$SCRIPT_DIR/notify.json" ]; then
         if ! "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/python/server.py" --setup-notify; then
             echo "" >&2
             echo "Error: notification setup failed (see above). The install STOPPED here:" >&2
-            echo "  the service was not written or restarted, so any running dashboard is" >&2
-            echo "  still the old version. Rerun ./install.sh (answer N to skip notifications)." >&2
+            echo "  the service was not written or restarted." >&2
+            echo "  Rerun ./install.sh (answer N to skip notifications)." >&2
             exit 1
         fi
     else

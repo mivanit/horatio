@@ -904,9 +904,11 @@ function formatBytes(bytes) {
   const kb = bytes / 1024;
   const mb = kb / 1024;
   const gb = mb / 1024;
+  const tb = gb / 1024;
   if (mb < 1) return kb.toFixed(1) + ' KiB';
   if (gb < 1) return mb.toFixed(1) + ' MiB';
-  return gb.toFixed(1) + ' GiB';
+  if (tb < 1) return gb.toFixed(1) + ' GiB';
+  return tb.toFixed(1) + ' TiB';
 }
 
 function formatNetworkRate(kbps) {

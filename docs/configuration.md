@@ -429,8 +429,9 @@ mirror copies. Two mirror partitions on one disk show the pool once. Never sum
 these repeated resource measurements across drives. Physical allocation accounting
 is deferred. Last known associations and available capacity readings remain
 visible when the collector is stale or the drive is no longer independently
-identified. The live bars say **unverified**; history uses dashed segments and
-hover notes explaining whether the association or capacity reading is stale.
+identified. The live bars say **(unverified)** when the association is not
+current and **(stale)** when only the capacity reading is old; history uses
+dashed segments and hover notes explaining which.
 SMART failure alone does not mark capacity uncertain. Missing values are never
 invented, and one pool's capacity failure does not hide another pool's readings.
 Failed refreshes retain the last known drive, filesystem and pool capacity with
@@ -707,8 +708,10 @@ Physical-drive status badges open SMART test details. Capacity bars on that card
 show associated filesystems or shared pools, labeled accordingly; they are not
 physical allocation totals. Bars need a known capacity reading. When the drive's
 association is not current (stale or failed drive health, or collector-only
-data), the bar uses the last known membership and is marked "(unverified)"; a
-stale capacity reading is noted too. Unknown filesystem I/O is omitted from the Filesystems card.
+data), the bar uses the last known membership and is marked "(unverified)". With
+a current association but an old capacity reading, it is marked "(stale)", as are
+Filesystems rows kept after a failed refresh. A bar for a filesystem or pool of
+1 TiB or more gives used/size in TiB. Unknown filesystem I/O is omitted from the Filesystems card.
 
 **CPU Cores** switches between **Highest usage** (the default) and **Core order**. The browser
 remembers the choice; labels and tooltips always identify the original core.

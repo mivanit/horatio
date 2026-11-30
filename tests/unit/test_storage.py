@@ -140,6 +140,30 @@ def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
     assert missing["sda"]["identity_scope"] == "boot"
 
 
+@pytest.mark.parametrize("bus", ["ata", "usb"])
+@pytest.mark.parametrize("serial_first", [True, False])
+def test_long_udev_record(tmp_path: Path, bus: str, serial_first: bool) -> None:
+    """Read both identity fields even when either lies beyond the old 4 KiB limit."""
+    from horatio import storage
+
+    root = tmp_path / "block"
+    (block(root, "sda") / "dev").write_text("8:0")
+    udev = tmp_path / "udev"
+    udev.mkdir()
+    fields = ["E:ID_SERIAL=SSD_123\n", f"E:ID_BUS={bus}\n"]
+    if not serial_first:
+        fields.reverse()
+    padding = "".join(f"S:disk/by-id/alias-{i:04d}\n" for i in range(300))
+    assert len(padding) > 4096
+    (udev / "b8:0").write_text(fields[0] + padding + fields[1])
+    boot = tmp_path / "boot"
+    boot.write_text("boot1")
+
+    device = storage.read_inventory(root, boot, udev).devices["sda"]
+    assert device["id"] == ("udev:SSD_123" if bus == "ata" else "boot:boot1:sda")
+    assert device["identity_scope"] == ("hardware" if bus == "ata" else "boot")
+
+
 def inventory() -> Any:
     from horatio import storage
 
