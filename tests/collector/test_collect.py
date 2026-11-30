@@ -1365,6 +1365,14 @@ def test_removable_media_are_not_queried(tmp_path: Path) -> None:
         "smart_nvme0n1.rc",
         "smart_sda.rc",
     ]
+    assert [p.name for p in out.glob("removable_*")] == ["removable_sdb"]
+
+
+def test_removable_media_get_an_info_note(tmp_path: Path) -> None:
+    # A bay that wrongly says removable must not hide a real disk silently.
+    state: dict[str, Any] = collect(tmp_path, {"tmp/removable_sdb": ""})[0]
+    assert "sdb: removable media, not SMART-checked" in state["info"]
+    assert state["alarms"] == []
 
 
 def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:

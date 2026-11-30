@@ -353,6 +353,13 @@ def setup_logging() -> None:
     core.logger.addHandler(file_handler)
     core.logger.addHandler(console_handler)
 
+    # Warnings from loading (config.json) went to stderr when they happened;
+    # server.log gets them too, with their own times.
+    core.logger.removeHandler(core.startup_warnings)
+    for record in core.startup_warnings.kept:
+        file_handler.handle(record)
+    core.startup_warnings.kept.clear()
+
 
 class _RevalidatedStaticFiles(StaticFiles):
     """StaticFiles with Cache-Control: no-cache. Without it browsers cache the JS

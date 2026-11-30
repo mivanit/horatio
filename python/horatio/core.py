@@ -36,6 +36,41 @@ from horatio.measurements import number as _num
 
 _MEASUREMENT_SCOPE = secrets.token_hex(8)
 
+# Most startup warnings a server keeps until setup_logging (see below).
+STARTUP_WARNINGS_KEPT: Final[int] = 200
+
+
+class _StartupWarnings(logging.Handler):
+    """Warnings given while the server loads (config.json problems), before
+    app.setup_logging opens server.log. Each still goes to stderr at once, as
+    Python's last-resort output did; setup_logging copies the kept ones into
+    server.log, so a bad setting is in the log people read, not only the journal."""
+
+    def __init__(self: _StartupWarnings) -> None:
+        super().__init__(logging.WARNING)
+        self.kept: list[logging.LogRecord] = []
+
+    def emit(self: _StartupWarnings, record: logging.LogRecord) -> None:
+        if len(self.kept) < STARTUP_WARNINGS_KEPT:
+            self.kept.append(record)
+        try:
+            sys.stderr.write(self.format(record) + "\n")
+        except Exception:
+            self.handleError(record)
+
+
+def _keep_startup_warnings() -> _StartupWarnings:
+    log: logging.Logger = logging.getLogger("dashboard")
+    # Loading the app again (each unit test does) replaces the last one's.
+    for old in [h for h in log.handlers if type(h).__name__ == "_StartupWarnings"]:
+        log.removeHandler(old)
+    handler: _StartupWarnings = _StartupWarnings()
+    log.addHandler(handler)
+    return handler
+
+
+startup_warnings: Final[_StartupWarnings] = _keep_startup_warnings()
+
 # The python/ folder: this package's parent, where tui.py sits.
 SOURCE_DIR: Final[Path] = Path(__file__).resolve().parent.parent
 ROOT_DIR: Final[Path] = SOURCE_DIR.parent

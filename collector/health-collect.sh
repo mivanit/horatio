@@ -182,8 +182,12 @@ if command -v smartctl > /dev/null; then
         [[ $name =~ ^(sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || continue
         # Removable media (USB sticks, card readers) come and go and rarely speak
         # SMART: one present for a single run would hold "unreadable" for weeks.
-        # USB hard disks report 0 here and stay watched.
-        [ "$(< "${HEALTH_SYSBLOCK:-/sys/block}/$name/removable")" = 1 ] && continue
+        # USB hard disks report 0 here and stay watched. The marker file becomes an
+        # info note, so a real disk behind a bay that says removable is not silent.
+        if [ "$(< "${HEALTH_SYSBLOCK:-/sys/block}/$name/removable")" = 1 ]; then
+            : > "$tmp/removable_$name"
+            continue
+        fi
         bounded_timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
         echo $? > "$tmp/smart_$name.rc"
     done
@@ -811,6 +815,8 @@ def smart():
             alarm(f"smart/dev:{name}/crash", f"collector: smart crashed: {name}: {why}")
             drives.append({"device": name, "error": f"collector crashed ({why})"})
             traceback.print_exc()
+    for path in sorted(glob.glob(os.path.join(tmp, "removable_*"))):
+        info.append(f"{os.path.basename(path)[10:]}: removable media, not SMART-checked")
 part(smart)
 
 # ---- what each drive holds (lsblk, no privileges) ---------------------------

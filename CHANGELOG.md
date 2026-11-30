@@ -25,7 +25,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   "no successful long test on record" instead of a check that is silently off.
 - Collector: removable media (USB sticks, card readers:
   `/sys/block/X/removable` = 1) are no longer queried with smartctl, so a stick
-  plugged in for one run no longer leaves an "unreadable" alarm for weeks.
+  plugged in for one run no longer leaves an "unreadable" alarm for weeks. Each
+  skipped drive gets the info note "sdX: removable media, not SMART-checked", so
+  a real disk behind a bay that reports removable is not left out silently.
 - Collector: journal alarms and stored samples for sudo lines keep only
   "user : what happened" and drop TTY, PWD, USER and COMMAND, which could hold a
   password typed on the command line. Existing sudo journal alarms retire on
