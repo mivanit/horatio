@@ -2064,6 +2064,46 @@ a.svc-label:hover { text-decoration: underline; }
   color: var(--color-accent);
 }
 
+/* Theme groups share the current theme's popup styling. The small palette
+   chips preview the destination theme without loading its stylesheet. */
+.dropdown-picker-themed {
+  width: 248px;
+  max-width: calc(100vw - 16px);
+  min-width: 0;
+  max-height: calc(100vh - 16px);
+  max-height: min(560px, calc(100dvh - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
+}
+.dropdown-picker-group { display: flex; flex-direction: column; flex-shrink: 0; }
+.dropdown-picker-group + .dropdown-picker-group { border-top: 1px solid var(--border-color); margin-top: 5px; }
+.dropdown-picker-heading {
+  padding: 9px 14px 5px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.dropdown-picker-themed .dropdown-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.theme-swatches { display: inline-flex; gap: 2px; margin-left: auto; flex-shrink: 0; }
+.theme-swatch {
+  width: 11px;
+  height: 14px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 35%, transparent);
+  border-radius: var(--radius-xs);
+}
+.theme-check { width: 12px; flex-shrink: 0; text-align: center; }
+.dropdown-picker-themed .dropdown-picker-item:focus-visible { outline-offset: -3px; }
+
 .dropdown-picker-custom {
   display: flex;
   align-items: center;

@@ -124,7 +124,7 @@ async function main() {
     await waitFor(() => pageLoads > previousLoads, 'new document load');
     await waitFor("typeof charts === 'object' && charts.cpu?.data.datasets[0].data.some(Number.isFinite) && document.querySelectorAll('.plugin-card').length > 0", 'live and plugin data');
     await settle();
-    assert.equal(await evaluate("document.getElementById('theme-select').textContent"), theme);
+    assert.equal(await evaluate("document.getElementById('theme-select').textContent"), theme.replace(/(^|-)([a-z])/g, (_, sep, letter) => (sep ? ' ' : '') + letter.toUpperCase()));
     // A picker label alone does not prove its stylesheet loaded. Check both the
     // CSSOM and colors read at startup by canvas charts against the source file.
     const themePath = theme === 'default' ? 'static/style.css' : `themes/${theme}.css`;
@@ -137,7 +137,7 @@ async function main() {
     assert(await evaluate("charts.cpu.options.scales.y.ticks.color === getCssColor('--text-muted')"), theme + ': canvas uses theme colors');
     await evaluate("document.getElementById('theme-select').click()");
     await waitFor("document.querySelectorAll('.dropdown-picker-item').length > 1", 'theme picker');
-    const listed = await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].map(el => el.textContent)");
+    const listed = await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].map(el => el.dataset.value)");
     assert.deepEqual([...listed].sort(), [...themes].sort(), theme + ': discover every shipped theme');
     await closePicker();
 

@@ -2447,9 +2447,9 @@ async function testThemes() {
   s = pickerContext('gone', listing);
   await tick();
   assert.equal(s.store.has('horatioTheme'), false, 'a deleted theme is forgotten');
-  assert.equal(s.button.textContent, 'default');
+  assert.equal(s.button.textContent, 'Default');
   await s.click();
-  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default', 'classic', 'light']);
+  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default', 'light', 'classic']);
   assert.equal(s.picked.currentValue, 'default');
   s.picked.onSelect('default');
   assert.equal(s.reloads, 0, 'choosing the current theme does nothing');
@@ -2459,11 +2459,37 @@ async function testThemes() {
   s.picked.onSelect('default');
   assert.equal(s.store.has('horatioTheme'), false);
   assert.equal(s.reloads, 2);
+  assert.deepEqual(plain(s.picked.options.map(o => [o.label, o.group])),
+    [['Default', 'Everyday'], ['Light', 'Everyday'], ['Classic', 'Retro']]);
+  assert(s.picked.options.every(o => o.swatches.length === 4));
+  // Unknown files stay selectable and do not accidentally inherit object properties.
+  const customListing = async () => ({ ok: true, json: async () => ['my_theme', 'pixel-desk', '__proto__', 'my_theme'] });
+  s = pickerContext('pixel-desk', customListing);
+  await tick();
+  assert.equal(s.button.textContent, 'Pixel Desk');
+  await s.click();
+  const customOptions = s.picked.options.filter(o => o.group === 'Custom');
+  assert.deepEqual(plain(customOptions.map(o => o.value).sort()), ['__proto__', 'my_theme']);
+  assert.equal(customOptions.find(o => o.value === 'my_theme').label, 'My Theme');
+  assert(customOptions.every(o => o.swatches === undefined), 'unknown themes have no invented palette');
+  s.picked.onSelect('my_theme');
+  assert.equal(s.store.get('horatioTheme'), 'my_theme', 'display names never change stored IDs');
+
+  // Built-in previews match the real CSS; keep palette samples from going stale.
+  const metadata = vm.createContext({});
+  evaluate(metadata, between(app, 'const THEME_CATALOG', 'const themeSelectBtn'));
+  const ids = vm.runInContext('Object.keys(THEME_CATALOG)', metadata);
+  for (const id of ids) {
+    const css = fs.readFileSync(path.join(ROOT, id === 'default' ? 'static/style.css' : `themes/${id}.css`), 'utf8');
+    const expected = ['bg-card', 'text-primary', 'color-download', 'color-upload']
+      .map(key => css.match(new RegExp('--' + key + ':\\s*([^;]+);'))[1].trim());
+    assert.deepEqual(plain(metadata.themeOption(id).swatches), expected, id + ' swatches match CSS');
+  }
   // An unreadable list (offline, demo without it) keeps the choice and offers default.
   s = pickerContext('classic', async () => { throw new Error('offline'); });
   await tick();
   assert.equal(s.store.get('horatioTheme'), 'classic');
-  assert.equal(s.button.textContent, 'classic');
+  assert.equal(s.button.textContent, 'Classic');
   await s.click();
   assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default']);
 }
