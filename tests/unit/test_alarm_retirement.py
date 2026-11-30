@@ -514,6 +514,39 @@ def pool_payload(
     }
 
 
+@pytest.mark.parametrize("held", [False, True])
+def test_missing_pool_actions_have_pool_semantics(
+    pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    from horatio import alarm_state, alarms
+
+    item = {"key": pool_payload["key"], "text": "tank missing"}
+    if held:
+        alarm_state.observe_alarms(
+            alarm_state._alarm_memory, "dashboard", [], [], STAMP + 60
+        )
+    monkeypatch.setattr(
+        alarm_state,
+        "server_findings",
+        lambda *a: {
+            "status": "ok",
+            "partial": held,
+            "alarm_items": [] if held else [item],
+            "notes": [],
+        },
+    )
+    monkeypatch.setattr(alarm_state, "_collector_expected", lambda *a: False)
+    result = json.loads(bytes(asyncio.run(alarms.alarms()).body))
+    rows = result["held" if held else "active"]
+    pool = next(row for row in rows if row["key"] == pool_payload["key"])
+    assert pool["retirement"] == "pool"
+    assert all(
+        "retirement" not in row
+        for row in result["held"]
+        if row["key"] != pool_payload["key"]
+    )
+
+
 def test_pool_retirement_uses_existing_action_and_preserves_recurrence(
     pool_payload: dict[str, Any],
 ) -> None:

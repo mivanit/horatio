@@ -287,6 +287,7 @@ function testNetworkAccounting() {
   tick([{ ...nic, in_mbps: null }, bridge], { in_complete: false, in_mbps: null });
   assert.equal(text('net-in-value'), '--', 'an incomplete total is unknown, not a partial sum');
   assert.equal(text('net-out-value'), '3.60');
+  assert(context.statuses.network, 'one readable direction is still data for the totals card');
   assert.equal(evaluate(context, 'history.netIn.at(-1)'), null);
   assert.equal(evaluate(context, 'history.netIfaceOuts[1].at(-1)'), 63.1);
   tick([bridge], { in_complete: false, out_complete: false, in_mbps: null, out_mbps: null,
@@ -294,7 +295,7 @@ function testNetworkAccounting() {
   assert.equal(text('net-accounting-note'), 'No interface is counted; the total is unavailable.');
   assert(context.elements.get('net-accounting-note').title.includes('network_io.include'));
   assert.equal(text('net-out-value'), '--');
-  assert(context.statuses.network && context.statuses['network-interfaces'], 'per-interface readings are still data');
+  assert(!context.statuses.network && context.statuses['network-interfaces'], 'interface readings do not make unavailable totals readable');
   context.renderNetworkActivity(null);
   assert.equal(context.statuses.network, false);
   assert.equal(context.statuses['network-interfaces'], false);
@@ -305,6 +306,7 @@ function testNetworkAccounting() {
   assert.deepEqual(plain(evaluate(context, 'history.netIn.slice(-2)')), [null, 70.7], 'a changed counted set starts a new total');
   tick([{ ...nic, in_mbps: 0, out_mbps: 0 }], { in_mbps: 0, out_mbps: 0 });
   assert.equal(text('net-in-value'), '0.00', 'measured idle is zero');
+  assert(context.statuses.network, 'zero totals are available readings');
   // network_io.hide leaves interfaces off this card only; the total is the server's.
   context.dashboardConfig = { network_io: { hide: ['veth*', 'br-?834', 7] } };
   tick([nic, bridge, row('veth1', false, 0.7, 63.2), row('vethernet', false, 1, 1), row('br-x', false, 1, 1)]);
@@ -1533,16 +1535,17 @@ async function testStaticInfoRecovery() {
   const calls = {}, statuses = {}, rendered = { cpu: [], system: [] };
   let now = 1000;
   let pendingIp = null;
+  let failCpu = false;
   const context = vm.createContext({
     ...dom, Date: { now: () => now }, API_BASE: '/api/4', IP_INFO_TIMEOUT_MS: 20000,
     async safeFetch(url) {
       calls[url] = (calls[url] || 0) + 1;
       if (url === '/api/ip-info' && pendingIp) return pendingIp;
-      if (url === '/api/cpu-info') return { ok: calls[url] > 1, data: { model: 'CPU' } };
+      if (url === '/api/cpu-info') return { ok: calls[url] > 1 && !failCpu, data: { model: 'CPU' } };
       if (url === '/api/4/system') return { ok: calls[url] > 2, data: { hostname: 'server' } };
       return { ok: true, data: `${now}s` };
     },
-    renderCpuInfo(data) { rendered.cpu.push(data); statuses['cpu-info'] = true; },
+    renderCpuInfo(data) { rendered.cpu.push(data); dom.elements.get('cpu-info-content').innerHTML = data.model; statuses['cpu-info'] = true; },
     renderSystemInfo(data, uptime) { rendered.system.push({ data, uptime }); statuses['system-info'] = true; },
     updateCardNoData(id, ok) { statuses[id] = ok; },
     renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {},
@@ -1601,6 +1604,16 @@ async function testStaticInfoRecovery() {
   await context.refreshData('systemInfo', button);
   assert.equal(calls['/api/cpu-info'], 4, 'manual CPU refresh bypasses the permanent cache');
   assert.equal(calls['/api/4/system'], 4, 'manual system refresh bypasses the permanent cache');
+  failCpu = true;
+  await context.refreshData('cpuInfo', button);
+  assert.equal(dom.elements.get('cpu-info-content').innerHTML, 'CPU', 'failed refresh retains readable metadata');
+  assert.equal(context.isCacheValid('cpuInfo'), false, 'failed refresh allows the next poll to retry');
+  assert.equal(statuses['cpu-info'], false);
+  failCpu = false;
+  await context.fetchSlowData();
+  assert.equal(calls['/api/cpu-info'], 6);
+  assert.equal(statuses['cpu-info'], true);
+  assert(context.isCacheValid('cpuInfo'));
 }
 
 async function testSlowPollRenderIsolation() {
@@ -2931,6 +2944,13 @@ function testModernAlarmPresentation() {
   context.renderHardware({});
   assert(html().includes('Retire removed pool'));
   assert.equal(context.critical, true);
+  const heldPool = { ...current.active[0], kind: 'held', unchecked_since: since + 1 };
+  assert.equal(context.alarmAction(heldPool, current).label, 'Retire removed pool');
+  assert(context.alarmAction(heldPool, current).enabled);
+  current.sources.dashboard.status = 'stale';
+  assert(!context.alarmAction(heldPool, current).enabled);
+  assert.equal(context.alarmAction({ source: 'state', key: 'fan/x', kind: 'held', since, unchecked_since: since + 1 }, current).label, 'Close unchecked alarm');
+  current.sources.dashboard.status = 'ok';
   const removed = {source: 'state', key: 'journal/old', since, kind: 'last_known', retirement: 'collector'};
   assert(context.alarmAction(removed, current).enabled, 'confirmed collector removal uses retirement');
   current.sources.state.expected = true;

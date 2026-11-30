@@ -665,9 +665,23 @@ def test_alarms_snapshot_merges_the_four_sources() -> None:
     alarm_state.observe_alarms(memory, "dashboard", [], None, 1000)
     alarm_state.observe_alarms(memory, "dashboard", [fan], None, 1030)
     checks: dict[str, Any] = services(
-        {"name": "Immich", "ok": False, "error": "timeout", "down_since": 1200.5},
-        {"name": "LuCI", "ok": True, "error": None, "down_since": None},
+        {
+            "name": "Immich",
+            "ok": False,
+            "error": "timeout",
+            "down_since": 1200.5,
+            "alarm": True,
+        },
+        {"name": "LuCI", "ok": True, "error": None, "down_since": None, "alarm": True},
         {"name": "new", "ok": None, "error": None, "down_since": None},
+        # Explicitly opted out: the Services card shows it, alarms do not.
+        {
+            "name": "quiet",
+            "ok": False,
+            "error": "timeout",
+            "down_since": 5.0,
+            "alarm": False,
+        },
     )
     events: list[dict[str, Any]] = [{"event": "raised", "key": "gpu/1/slowdown"}]
     out: dict[str, Any] = alarm_state.alarms_snapshot(
@@ -684,7 +698,7 @@ def test_alarms_snapshot_merges_the_four_sources() -> None:
         "state": {"status": "ok", "age_sec": 1, "ts": 1900},
         "sensors": {"status": "ok", "age_sec": 1, "ts": 1960},
         "dashboard": {"status": "ok"},
-        "services": {"status": "ok", "targets": 3},
+        "services": {"status": "ok", "targets": 4, "alarms": 2},
     }
     assert [
         (a["source"], a["key"], a["since"], a["initial"]) for a in out["active"]
@@ -730,7 +744,13 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
         "alarms": ["GPU 0: retired pages pending"],
     }
     down: dict[str, Any] = services(
-        {"name": "Immich", "ok": False, "error": "timeout", "down_since": 1.0}
+        {
+            "name": "Immich",
+            "ok": False,
+            "error": "timeout",
+            "down_since": 1.0,
+            "alarm": True,
+        }
     )
 
     def merged(

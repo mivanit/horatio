@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,6 +39,44 @@ def test_source_loss_retains_evidence_without_granting_actions() -> None:
     assert "unchecked_since" not in last and "retirement" not in last
     assert result["sources"]["state"]["expected"] is True
     assert result["sources"]["sensors"]["expected"] is False
+    assert json.dumps(memory, sort_keys=True) == before
+
+
+@pytest.mark.parametrize("observed", [1000, None])
+def test_stale_dashboard_keeps_known_observation_time(
+    monkeypatch: pytest.MonkeyPatch, observed: int | None
+) -> None:
+    from horatio import alarm_state, hostcheck, system
+
+    monkeypatch.setattr(alarm_state, "time", SimpleNamespace(monotonic=lambda: 2000))
+    monkeypatch.setattr(
+        alarm_state, "_host_cache", {"at": 0, "data": hostcheck.Findings()}
+    )
+    monkeypatch.setattr(
+        system,
+        "_zfs_cache",
+        {"at": 0, "data": (hostcheck.Findings(), {"status": "ok", "pools": []})},
+    )
+    monkeypatch.setattr(
+        alarm_state, "get_hw_sensors", lambda: {"alarm_items": [], "checked": []}
+    )
+    item = {"key": "fans/cpu", "text": "CPU fan stopped", "since": 900}
+    memory = {"dashboard": {"ts": observed, "alarms": {item["key"]: item}}}
+    before = json.dumps(memory, sort_keys=True)
+    hw = alarm_state.server_findings(False)
+    assert hw["status"] == "stale"
+    result = alarm_state.alarms_snapshot(
+        2000,
+        {"status": "missing"},
+        {"status": "missing"},
+        hw["alarm_items"],
+        {"targets": [], "stale": False},
+        memory,
+        [],
+        hw["status"],
+    )
+    assert result["last_known"][0]["last_observed"] == observed
+    assert result["active"] == result["held"] == []
     assert json.dumps(memory, sort_keys=True) == before
 
 

@@ -2,16 +2,66 @@
 
 from __future__ import annotations
 
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.support import forget_application, load_application
 
 
+def _guard_host_programs(
+    monkeypatch: pytest.MonkeyPatch, allowed: list[Path]
+) -> list[str]:
+    """Fail a test that starts a program from this machine (zpool, lsblk,
+    smartctl, ...). Fakes under `allowed` and Python itself may run. The code
+    under test often catches errors from a failed tool, so the guard raises
+    pytest's own failure, which `except Exception` does not catch, and also
+    returns the list of offenders for the fixture to check at teardown."""
+    python = Path(sys.executable).resolve()
+    started: list[str] = []
+
+    def may_run(program: str, search: str | None) -> bool:
+        if os.sep in program:
+            path = Path(program)
+        else:
+            found = shutil.which(program, path=search)
+            if found is None:
+                return False  # a host program this machine happens to lack
+            path = Path(found)
+        path = path.resolve()
+        return path == python or any(path.is_relative_to(a) for a in allowed)
+
+    class GuardedPopen(subprocess.Popen[Any]):
+        def __init__(self, args: Any, *rest: Any, **kwargs: Any) -> None:
+            argv = shlex.split(args) if isinstance(args, str) else list(args)
+            program = os.fspath(kwargs.get("executable") or argv[0])
+            env = kwargs.get("env") or os.environ
+            if not may_run(program, env.get("PATH")):
+                started.append(program)
+                pytest.fail(f"unit test started a host program: {program}")
+            super().__init__(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", GuardedPopen)
+    return started
+
+
 @pytest.fixture(autouse=True)
-def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def isolated_app(
+    app_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    # Tests write their fake tools under pytest's or tempfile's temporary folder.
+    temporary = [tmp_path_factory.getbasetemp(), Path(tempfile.gettempdir())]
+    started = _guard_host_programs(monkeypatch, [p.resolve() for p in temporary])
     load_application(app_dir, monkeypatch)
     from horatio import hostcheck, storage, system
 
@@ -43,3 +93,4 @@ def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Non
     (app_dir / "mountinfo").write_text("")
     yield
     forget_application()
+    assert not started, f"unit test started host programs: {started}"

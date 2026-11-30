@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -413,7 +416,9 @@ def test_btrfs_subvolumes_remain_distinct(
     assert result[0]["mounts"] == ["/a", "/alias"]
 
 
-def test_dataset_rates_warm_reset_missing_and_cache(tmp_path: Path) -> None:
+def test_dataset_rates_warm_reset_missing_and_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from horatio import storage
 
     path = tmp_path / "tank/objset-0x1"
@@ -425,18 +430,67 @@ def test_dataset_rates_warm_reset_missing_and_cache(tmp_path: Path) -> None:
         )
 
     rates = storage.DatasetRates()
+    clock = iter([10, 20, 21, 30, 40, 50])
+    monkeypatch.setattr(storage, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     write(0, 0)
-    assert rates.read(tmp_path, 10)["tank/library"]["read_mbps"] is None
+    assert rates.read(tmp_path)["tank/library"]["read_mbps"] is None
     write(10_000_000, 20_000_000)
-    measured = rates.read(tmp_path, 20)["tank/library"]
+    measured = rates.read(tmp_path)["tank/library"]
     assert (measured["read_mbps"], measured["write_mbps"]) == (1, 2)
-    assert rates.read(tmp_path, 21)["tank/library"] == measured
+    assert rates.read(tmp_path)["tank/library"] == measured
     write(1, 1)
-    assert rates.read(tmp_path, 30)["tank/library"]["io_status"] == "warming"
+    assert rates.read(tmp_path)["tank/library"]["io_status"] == "warming"
     path.unlink()
-    assert rates.read(tmp_path, 40) == {}
+    assert rates.read(tmp_path) == {}
     write(1_000_000, 1_000_000)
-    assert rates.read(tmp_path, 50)["tank/library"]["read_mbps"] is None
+    assert rates.read(tmp_path)["tank/library"]["read_mbps"] is None
+
+
+def test_dataset_rate_clock_waits_for_counter_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horatio import storage
+
+    path = tmp_path / "tank/objset-1"
+    path.parent.mkdir()
+    path.write_text("dataset_name 7 tank/data\nnread 4 0\nnwritten 4 0\n")
+    now = 10
+    ticks: list[int] = []
+
+    def clock() -> int:
+        ticks.append(now)
+        return now
+
+    monkeypatch.setattr(storage, "time", SimpleNamespace(monotonic=clock))
+    rates = storage.DatasetRates()
+    rates.read(tmp_path)
+    ticks.clear()
+    waiting = threading.Event()
+    lock = threading.Lock()
+
+    class ObservedLock:
+        def __enter__(self) -> None:
+            waiting.set()
+            lock.acquire()
+
+        def __exit__(self, *args: Any) -> None:
+            lock.release()
+
+    monkeypatch.setattr(rates, "lock", ObservedLock())
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with lock:
+            pending = worker.submit(rates.read, tmp_path)
+            assert waiting.wait(5)
+            assert ticks == [], (
+                "a waiting request must not timestamp its future observation"
+            )
+            now = 20
+            path.write_text(
+                "dataset_name 7 tank/data\nnread 4 10000000\nnwritten 4 20000000\n"
+            )
+        result = pending.result(timeout=5)["tank/data"]
+    assert ticks == [20]
+    assert (result["read_mbps"], result["write_mbps"]) == (1, 2)
 
 
 def test_physical_capacity_is_never_filesystem_usage() -> None:
@@ -581,7 +635,7 @@ def test_filesystem_selectors_and_labels_accept_reported_and_canonical_source(
 
 @pytest.mark.parametrize("live_polls", [[], [20], [14, 20, 26]])
 def test_live_dataset_reads_do_not_change_recorder_interval(
-    tmp_path: Path, live_polls: list[int]
+    tmp_path: Path, live_polls: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import storage
 
@@ -594,15 +648,18 @@ def test_live_dataset_reads_do_not_change_recorder_interval(
         )
 
     recorder, live = storage.DatasetRates(), storage.DatasetRates()
+    now = 10
+    monkeypatch.setattr(storage, "time", SimpleNamespace(monotonic=lambda: now))
     write(0)
-    recorder.read(tmp_path, 10)
-    live.read(tmp_path, 10)
+    recorder.read(tmp_path)
+    live.read(tmp_path)
     # A burst followed by idle time must remain in the recorded average even
     # when a dashboard samples it between recorder observations.
     write(20_000_000)
     for now in live_polls:
-        live.read(tmp_path, now)
-    rates = recorder.read(tmp_path, 30)["tank/library"]
+        live.read(tmp_path)
+    now = 30
+    rates = recorder.read(tmp_path)["tank/library"]
     assert (rates["read_mbps"], rates["write_mbps"]) == (1, 2)
 
 

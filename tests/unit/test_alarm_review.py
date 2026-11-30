@@ -455,7 +455,11 @@ def test_nested_json_rejected_without_blocking_later_actions(
     asyncio.run(alarms.process_alarm_actions(tmp_path))
     rejected = json.loads((tmp_path / "a-nested.result.json").read_text())
     assert rejected["status_code"] == 400
-    assert rejected["error"].startswith("Invalid action file:")
+    # Up to 3.13 the parser runs out of recursion depth; 3.14 parses the list
+    # and the file is refused as not being an object.
+    assert rejected["error"].startswith(
+        ("Invalid action file:", "Expected a JSON object")
+    )
     accepted = json.loads((tmp_path / "z-review.result.json").read_text())
     assert accepted["status_code"] == 200 and accepted["status"] == "reviewed"
     before = alarm_state.EVENTS_FILE.read_bytes()

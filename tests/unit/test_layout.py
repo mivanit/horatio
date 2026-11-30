@@ -17,6 +17,7 @@ IMPORT_ORDER: tuple[str, ...] = (
     "processes",
     "system",
     "services",
+    "plugincards",
     "alarm_state",
     "alarms",
     "history",
@@ -116,11 +117,15 @@ def test_package_files_import_only_downward() -> None:
     for name in sorted(files):
         imported: set[str] = set()
         for node in ast.walk(ast.parse((package / f"{name}.py").read_text())):
-            if isinstance(node, ast.ImportFrom) and node.module == "horatio":
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                if node.module.startswith("horatio."):
-                    imported.add(node.module.split(".")[1])
+            if isinstance(node, ast.ImportFrom):
+                # `from . import x` and `from .x import y` are the package too.
+                module = node.module or ""
+                if node.level:
+                    module = f"horatio.{module}".rstrip(".")
+                if module == "horatio":
+                    imported.update(alias.name for alias in node.names)
+                elif module.startswith("horatio."):
+                    imported.add(module.split(".")[1])
             elif isinstance(node, ast.Import):
                 imported.update(
                     alias.name.split(".")[1]

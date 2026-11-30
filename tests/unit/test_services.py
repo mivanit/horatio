@@ -32,14 +32,19 @@ def test_read_http_targets() -> None:
                     "url": "https://box:9200/",
                     "status": 302,
                     "insecure": True,
+                    "alarm": True,
                 },
+                {"name": "quiet", "url": "http://quiet/", "alarm": False},
             ]
         }
     )
     assert targets == [
         services.HttpTarget("pages", "http://example-host:8000/", None, False),
-        services.HttpTarget("cloud", "https://box:9200/", 302, True),
+        services.HttpTarget("cloud", "https://box:9200/", 302, True, True),
+        services.HttpTarget("quiet", "http://quiet/", None, False, False),
     ]
+    assert targets[0].alarm is True, "existing targets raise alarms by default"
+    assert targets[2].alarm is False, "targets can explicitly disable alarms"
     bad: object
     for bad in (
         "http://x/",
@@ -53,6 +58,8 @@ def test_read_http_targets() -> None:
         [{"name": "x", "url": "http://x/", "status": True}],
         [{"name": "x", "url": "http://x/", "status": 99}],
         [{"name": "x", "url": "http://x/", "insecure": "yes"}],
+        [{"name": "x", "url": "http://x/", "alarm": "yes"}],
+        [{"name": "x", "url": "http://x/", "alarm": 1}],
         [{"name": "x", "url": "http://a/"}, {"name": "x", "url": "http://b/"}],
     ):
         with pytest.raises(SystemExit, match="http_targets must be a list"):

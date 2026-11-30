@@ -955,6 +955,45 @@ def test_a_baseline_of_the_wrong_type_accepts_nothing_and_crashes_nothing(
         assert (rc, state["alarms"]) == (0, ["sde: reallocated=8"]), bad
 
 
+@pytest.mark.parametrize(
+    ("current", "logged", "expected"),
+    [
+        (249, 0, True),
+        (249, None, True),
+        (0, 249, False),
+        (None, 249, True),
+        (None, 0, False),
+        ("unreadable", 0, False),
+    ],
+)
+def test_ata_current_test_progress(
+    tmp_path: Path, current: Any, logged: int | None, expected: bool
+) -> None:
+    report = {
+        "serial_number": "ATA1",
+        "smart_status": {"passed": True},
+        "ata_smart_self_test_log": {
+            "standard": {
+                "count": 1,
+                "table": [
+                    {
+                        "type": {"value": 2},
+                        "status": {"value": logged},
+                        "lifetime_hours": 10,
+                    },
+                ],
+            }
+        },
+    }
+    if current is not None:
+        report["ata_smart_data"] = {"self_test": {"status": {"value": current}}}
+    if logged is None:
+        del report["ata_smart_self_test_log"]
+    state, rc, error = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})
+    assert rc == 0, error
+    assert state["drives"][0]["self_tests"]["in_progress"] is expected
+
+
 def test_selftest_age_preserves_last_successful_long(tmp_path: Path) -> None:
     report = {
         "serial_number": "S1",

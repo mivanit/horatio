@@ -22,6 +22,12 @@ def copy_application(destination: Path) -> Path:
         shutil.copy2(ROOT / name, destination / name)
     shutil.copytree(ROOT / "static", destination / "static")
     shutil.copytree(ROOT / "themes", destination / "themes")
+    # The shipped plugin examples only: never the checkout's own scripts or tokens.
+    shutil.copytree(
+        ROOT / "plugins" / "examples",
+        destination / "plugins" / "examples",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     shutil.copy2(ROOT / "config.example.json", destination / "config.json")
     return destination
 

@@ -472,6 +472,8 @@ def storage_check(
     snapshots: str = "tank/library@auto_old\t1000\n",
     failure: str = "",
     now: float | None = 10000,
+    targets: str = "tank/library\n",
+    policies: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     from horatio import zfs
 
@@ -488,6 +490,13 @@ def storage_check(
             )
         if "name,guid,used,available,referenced,quota,refquota" in args:
             return 0, "tank/library\t9\t100\t800\t50\t0\t0\n", ""
+        if "filesystem,volume" in args:
+            assert args[-2:] == ["-o", "name"]
+            return (
+                (1, "", "permission denied")
+                if failure == "targets"
+                else (0, targets, "")
+            )
         assert "snapshot" in args
         return (
             (1, "", "permission denied")
@@ -497,7 +506,9 @@ def storage_check(
 
     return zfs.storage_details(
         {"status": "ok", "pools": [{"name": "tank", "state": "ONLINE"}]},
-        zfs.storage_settings({"snapshots": {"tank/library": {"pattern": "auto_*"}}}),
+        zfs.storage_settings(
+            {"snapshots": policies or {"tank/library": {"pattern": "auto_*"}}}
+        ),
         now=now,
         run=run,
         zpool="zpool",
@@ -515,6 +526,37 @@ def test_pool_capacity_thresholds(percent: int, severity: str) -> None:
     assert pool["id"] == "zpool:42" and pool["capacity_severity"] == severity
     alarms = [a for a in found.alarms if a["key"] == "zfs/tank/capacity"]
     assert (alarms[0]["severity"] if alarms else "ok") == severity
+
+
+@pytest.mark.parametrize("failure", ["", "targets", "snapshots"])
+def test_snapshot_policies_include_volumes_without_filesystem_space(
+    failure: str,
+) -> None:
+    names = ("tank/library", "tank/volume", "tank/empty", "tank/gone")
+    found, summary = storage_check(
+        targets="tank/library\ntank/volume\ntank/empty\n",
+        policies={name: {"pattern": "auto_*"} for name in names},
+        snapshots="tank/library@auto_new\t9900\ntank/volume@auto_new\t9900\n",
+        failure=failure,
+    )
+    assert summary["datasets_status"] == "ok"
+    assert [d["name"] for d in summary["datasets"]] == ["tank/library"]
+    statuses = {s["dataset"]: s["status"] for s in summary["snapshots"]}
+    if failure == "targets":
+        assert set(statuses.values()) == {"unavailable"}
+    elif failure == "snapshots":
+        assert statuses == dict.fromkeys(names[:3], "unavailable") | {
+            "tank/gone": "dataset-missing"
+        }
+    else:
+        assert statuses == {
+            "tank/library": "ok",
+            "tank/volume": "ok",
+            "tank/empty": "missing",
+            "tank/gone": "dataset-missing",
+        }
+    for name, status in statuses.items():
+        assert (f"zfs/snapshot/{name}" in found.checked) == (status != "unavailable")
 
 
 def test_snapshots_selection_grace_future_and_failures() -> None:
