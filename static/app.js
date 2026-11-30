@@ -185,6 +185,41 @@ document.addEventListener('visibilitychange', () => {
 // Set up theme selector. The theme loads in index.html's <head>, before these
 // scripts read their colors from CSS, so choosing one reloads the page.
 const THEME_KEY = 'horatioTheme';
+// Built-in labels and representative colors; custom files still come from the server.
+// Swatches are --bg-card, --text-primary, --color-download and --color-upload.
+// The theme regression test keeps these tiny previews in sync with their CSS.
+const THEME_CATALOG = {
+  'default': { label: 'Default', group: 'Everyday', swatches: ['#101010', '#f0f0f0', '#06b6d4', '#f97316'] },
+  'light': { label: 'Light', group: 'Everyday', swatches: ['#ffffff', '#111827', '#0891b2', '#ea580c'] },
+  'parchment': { label: 'Parchment', group: 'Everyday', swatches: ['#fffcf5', '#28261f', '#176b82', '#a14423'] },
+  'ripple': { label: 'Ripple', group: 'Everyday', swatches: ['#f8fbff', '#23364f', '#176b82', '#a14423'] },
+  'slate': { label: 'Slate', group: 'Everyday', swatches: ['#192334', '#f1f5fb', '#67d9ed', '#ffb47b'] },
+  'amber': { label: 'Amber', group: 'Retro', swatches: ['#1d160c', '#ffe6ad', '#81d8cf', '#f0b56f'] },
+  'classic': { label: 'Classic', group: 'Retro', swatches: ['#c0c0c0', '#000000', '#000080', '#800000'] },
+  'daybreak': { label: 'Daybreak', group: 'Retro', swatches: ['#f5fbff', '#173247', '#176b82', '#a14423'] },
+  'phosphor': { label: 'Phosphor', group: 'Retro', swatches: ['#020a03', '#33ff66', '#00e5ff', '#ffb000'] },
+  'pixel-desk': { label: 'Pixel Desk', group: 'Retro', swatches: ['#fffff9', '#181818', '#176b82', '#a14423'] },
+  'tabtop': { label: 'Tabtop', group: 'Retro', swatches: ['#f5f4ef', '#272820', '#176b82', '#a14423'] },
+  'afterglow': { label: 'Afterglow', group: 'Cinematic', swatches: ['#0b1218', '#e8f7fc', '#8ce4f5', '#b9afff'] },
+  'vector': { label: 'Vector', group: 'Cinematic', swatches: ['#030a10', '#e0faff', '#80eaff', '#ffbd73'] },
+  'wiretap': { label: 'Wiretap', group: 'Cinematic', swatches: ['#17101f', '#f3edf9', '#80e8f0', '#ffc26a'] },
+  'high-contrast': { label: 'High Contrast', group: 'Accessibility', swatches: ['#000000', '#ffffff', '#00ffff', '#ff8000'] },
+  'print': { label: 'Print', group: 'Accessibility', swatches: ['#ffffff', '#000000', '#000000', '#808080'] },
+};
+const THEME_GROUPS = ['Everyday', 'Retro', 'Cinematic', 'Accessibility', 'Custom'];
+function themeOption(name) {
+  const builtIn = Object.hasOwn(THEME_CATALOG, name) ? THEME_CATALOG[name] : null;
+  return builtIn ? { value: name, ...builtIn } : {
+    value: name,
+    label: name.replace(/[-_]+/g, ' ').trim().replace(/\b[a-z]/g, c => c.toUpperCase()) || name,
+    group: 'Custom',
+  };
+}
+function themeOptions(names) {
+  return [...new Set(['default', ...names])].map(themeOption).sort((a, b) =>
+    THEME_GROUPS.indexOf(a.group) - THEME_GROUPS.indexOf(b.group)
+      || (a.value === 'default' ? -1 : b.value === 'default' ? 1 : a.label.localeCompare(b.label)));
+}
 const themeSelectBtn = document.getElementById('theme-select');
 // Names in themes/ (themes/index.json), or null when the list can't be read.
 async function fetchThemeNames() {
@@ -204,20 +239,21 @@ function selectTheme(name) {
   else lsSet(THEME_KEY, name);
   location.reload();
 }
-themeSelectBtn.textContent = lsGet(THEME_KEY) || 'default';
+themeSelectBtn.textContent = themeOption(lsGet(THEME_KEY) || 'default').label;
 // A stored theme that was deleted draws the default look; forget it and say so.
 if (lsGet(THEME_KEY)) {
   fetchThemeNames().then(names => {
     if (names && !names.includes(lsGet(THEME_KEY))) {
       lsRemove(THEME_KEY);
-      themeSelectBtn.textContent = 'default';
+      themeSelectBtn.textContent = themeOption('default').label;
     }
   });
 }
 themeSelectBtn.addEventListener('click', async () => {
   const names = await fetchThemeNames() || [];
   createDropdownPicker(themeSelectBtn, {
-    options: ['default', ...names].map(n => ({ value: n, label: n })),
+    options: themeOptions(names),
+    label: 'Choose theme',
     currentValue: lsGet(THEME_KEY) || 'default',
     onSelect: selectTheme,
   });

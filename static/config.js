@@ -944,7 +944,8 @@ let _activeDropdown = null;
  *
  * @param {Element} triggerEl - Element to position the picker below
  * @param {Object} opts
- * @param {Array<{value:*, label:string}>} opts.options - Preset options
+ * @param {Array<{value:*, label:string, group?:string, swatches?:string[]}>} opts.options - Preset options
+ * @param {string} [opts.label] - Accessible title for a grouped picker
  * @param {*} opts.currentValue - Currently active value (highlighted)
  * @param {function(*):void} opts.onSelect - Called when a value is chosen
  * @param {Object|null} [opts.custom] - Custom input config, or null to omit
@@ -955,15 +956,37 @@ let _activeDropdown = null;
  * @param {string} [opts.custom.placeholder]
  * @returns {{close: function():void}}
  */
-function createDropdownPicker(triggerEl, { options, currentValue, onSelect, custom }) {
+function createDropdownPicker(triggerEl, { options, currentValue, onSelect, custom, label: pickerLabel }) {
   if (_activeDropdown) _activeDropdown.close();
 
   const picker = document.createElement('div');
   picker.className = 'dropdown-picker';
+  const grouped = options.some(option => option.group);
+  if (grouped) {
+    picker.classList.add('dropdown-picker-themed');
+    picker.setAttribute('role', 'dialog');
+    picker.setAttribute('aria-label', pickerLabel || 'Choose option');
+    triggerEl.setAttribute('aria-haspopup', 'dialog');
+    triggerEl.setAttribute('aria-expanded', 'true');
+  }
 
   const isPreset = options.some(o => o.value === currentValue);
+  let groupName, container = picker;
 
-  options.forEach(({ value, label, checked }) => {
+  options.forEach(({ value, label, checked, group, swatches }) => {
+    if (group && group !== groupName) {
+      groupName = group;
+      container = document.createElement('div');
+      container.className = 'dropdown-picker-group';
+      container.setAttribute('role', 'group');
+      container.setAttribute('aria-label', group);
+      const heading = document.createElement('div');
+      heading.className = 'dropdown-picker-heading';
+      heading.textContent = group;
+      heading.setAttribute('aria-hidden', 'true');
+      container.appendChild(heading);
+      picker.appendChild(container);
+    }
     if (typeof checked === 'boolean') {
       // A checklist entry toggles in place; the picker stays open for the next.
       const item = document.createElement('label');
@@ -974,15 +997,34 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
       box.addEventListener('change', () => onSelect(value, box.checked));
       item.append(box, label);
       picker.classList.add('dropdown-picker-checklist');
-      picker.appendChild(item);
+      container.appendChild(item);
       return;
     }
     const btn = document.createElement('button');
     btn.className = 'dropdown-picker-item';
+    btn.type = 'button';
+    btn.dataset.value = String(value);
     if (value === currentValue) btn.classList.add('active');
     btn.textContent = label;
+    if (grouped) {
+      btn.setAttribute('aria-pressed', String(value === currentValue));
+      const palette = document.createElement('span');
+      palette.className = 'theme-swatches';
+      palette.setAttribute('aria-hidden', 'true');
+      for (const color of swatches || []) {
+        const swatch = document.createElement('span');
+        swatch.className = 'theme-swatch';
+        swatch.style.backgroundColor = color;
+        palette.appendChild(swatch);
+      }
+      const mark = document.createElement('span');
+      mark.className = 'theme-check';
+      mark.textContent = value === currentValue ? '✓' : '';
+      mark.setAttribute('aria-hidden', 'true');
+      btn.append(palette, mark);
+    }
     btn.addEventListener('click', () => { onSelect(value); close(); });
-    picker.appendChild(btn);
+    container.appendChild(btn);
   });
 
   if (custom) {
@@ -1021,13 +1063,38 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   picker.style.top = (rect.bottom + 4) + 'px';
   picker.style.left = rect.left + 'px';
 
-  // Clamp to viewport right edge
+  // Grouped themes are taller than the other pickers: scroll within the screen
+  // and move up if there is insufficient space under the trigger.
   requestAnimationFrame(() => {
+    if (!picker.isConnected) return;
     const pr = picker.getBoundingClientRect();
     if (pr.right > window.innerWidth - 8) {
       picker.style.left = (window.innerWidth - pr.width - 8) + 'px';
     }
+    if (grouped) {
+      picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8)) + 'px';
+      picker.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - pr.height - 8)) + 'px';
+      const selected = picker.querySelector('.dropdown-picker-item.active') || picker.querySelector('button');
+      selected?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: 'nearest' });
+    }
   });
+
+  if (grouped) {
+    picker.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); close(); triggerEl.focus(); return; }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const buttons = [...picker.querySelectorAll('button.dropdown-picker-item')];
+      const index = buttons.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    });
+    picker.addEventListener('focusout', event => {
+      if (event.relatedTarget && !picker.contains(event.relatedTarget)) close();
+    });
+  }
 
   function onOutsideClick(e) {
     if (!picker.contains(e.target) && e.target !== triggerEl) close();
@@ -1038,6 +1105,7 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     picker.remove();
     document.removeEventListener('mousedown', onOutsideClick);
     if (_activeDropdown?.picker === picker) _activeDropdown = null;
+    if (grouped) triggerEl.setAttribute('aria-expanded', 'false');
   }
 
   _activeDropdown = { picker, close };
