@@ -842,11 +842,20 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         ticks: { ...CHART_TICK, callback: axisNumber },
         title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
         afterDataLimits: scale => {
-          // Change labels only; data and tooltips keep their original units.
+          // Choose round ticks in the display unit; data and tooltips keep theirs.
           // Re-evaluate when the range or visible series changes.
           const unit = displayUnit.trim();
           const base = unit === 'GiB' ? 1024 : unit === 'GB' ? 1000 : 0;
           const divisor = base && scale.max > 2 * base ? base : 1;
+          // Aim for six intervals, using the usual 1/2/5 steps. Chart.js can
+          // skip labels on short charts, and still positions ticks in GiB/GB.
+          let stepSize;
+          if (divisor !== 1) {
+            const target = ((scale.max - scale.min) || Math.abs(scale.max)) / divisor / 6;
+            const magnitude = 10 ** Math.floor(Math.log10(target));
+            stepSize = [1, 2, 5, 10].find(n => n * magnitude >= target) * magnitude * divisor;
+          }
+          scale.options.ticks.stepSize = stepSize;
           scale.options.title.text = divisor === 1 ? unit : unit === 'GiB' ? 'TiB' : 'TB';
           scale.options.ticks.callback = divisor === 1 ? axisNumber
             : (value, i, ticks) => axisNumber(value / divisor, i,

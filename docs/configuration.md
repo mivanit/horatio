@@ -723,8 +723,9 @@ The title and current values occupy the row beneath it. Source snapshot ages
 remain separate from refresh age. Info contains explanations.
 
 History axes switch from GiB to TiB when the visible maximum exceeds 2 TiB
-(GB to TB above 2 TB for decimal-unit series). This changes axis labels only;
-tooltips retain the original units, and stored history is unchanged.
+(GB to TB above 2 TB for decimal-unit series), using round tick spacing in the
+displayed unit. Only axis presentation changes; tooltips retain the original
+units, and stored history is unchanged.
 
 Physical-drive status badges open SMART test details. Capacity bars on that card
 show associated filesystems or shared pools, labeled accordingly; they are not

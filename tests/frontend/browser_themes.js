@@ -139,12 +139,14 @@ async function main() {
     const ticks = chart.scales.y.ticks;
     const formatted = ticks.every((tick, i) => tick.label === axisNumber(tick.value / 1024, i,
       ticks.map(t => ({ value: t.value / 1024 }))));
+    const round = ticks.length > 2 && ticks.every(tick => Number.isInteger(tick.value / 512))
+      && chart.scales.y.options.ticks.stepSize === 512;
     chart.setDatasetVisibility(large, false); chart.update('none');
-    const reduced = title() === 'GiB';
+    const reduced = title() === 'GiB' && chart.scales.y.options.ticks.stepSize === undefined;
     chart.setDatasetVisibility(large, true); chart.update('none');
-    const restored = title() === 'TiB';
+    const restored = title() === 'TiB' && chart.scales.y.options.ticks.stepSize === 512;
     chart.destroy(); canvas.remove();
-    return expanded && formatted && reduced && restored && JSON.stringify(records) === original;
+    return expanded && formatted && round && reduced && restored && JSON.stringify(records) === original;
   })()`), 'capacity axes change units without changing data');
 
   for (const theme of themes) {

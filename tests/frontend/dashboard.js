@@ -463,12 +463,20 @@ function testDiskAccountingHistory() {
     const y = chart.options.scales.y;
     const data = JSON.stringify(chart.data);
     for (const [max, expectedUnit] of [[2 * base, unit], [3 * base, largeUnit], [base, unit]]) {
-      y.afterDataLimits({ max, options: y });
+      y.afterDataLimits({ min: 0, max, options: y });
       assert.equal(y.title.text, expectedUnit, 'strict threshold; changing the range resets the unit');
       const divisor = expectedUnit === unit ? 1 : base;
+      assert.equal(y.ticks.stepSize, divisor === 1 ? undefined : base / 2,
+        'large capacities use round half-terabyte steps; smaller ranges restore automatic spacing');
       const ticks = [0, base / 2, base].map(value => ({ value }));
       assert.equal(y.ticks.callback(base / 2, 1, ticks), context.axisNumber(base / 2 / divisor, 1,
         ticks.map(t => ({ value: t.value / divisor }))), 'tick precision follows the displayed step');
+    }
+    if (unit !== 'MB/s') {
+      for (const [min, max, step] of [[0, 8, 2], [0, 60, 10], [0, 600, 100], [-3, 3, 1], [3, 3, 0.5]]) {
+        y.afterDataLimits({ min: min * base, max: max * base, options: y });
+        assert.equal(y.ticks.stepSize, step * base, 'round spacing also covers larger and signed ranges');
+      }
     }
     assert.equal(JSON.stringify(chart.data), data, 'axis labels never convert chart data');
     assert(chart.options.plugins.tooltip.callbacks.label({ dataset: chart.data.datasets[0], parsed: { y: 3 * base } }).endsWith(' ' + unit),

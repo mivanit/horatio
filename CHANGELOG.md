@@ -198,8 +198,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - Sizes use binary units (KiB, MiB, GiB, TiB) on the dashboard, in charts and in
   `/text`; the numbers were already binary.
 - History axes display TiB above 2 TiB (or TB above 2 TB for decimal GB
-  series). This only changes axis labels; recorded values and tooltip units
-  stay unchanged.
+  series), with round tick spacing such as 0, 0.5, 1, 1.5 TiB. Only axis
+  presentation changes; recorded values and tooltip units stay unchanged.
 - Plugin warning and critical row text is coloured. Plugin documentation says
   plugin output is public and which labels are stored permanently.
 - The demo's space history shows an upload, a deletion kept by snapshots, and
