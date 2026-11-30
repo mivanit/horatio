@@ -80,6 +80,7 @@ import hwmon
 import measurements
 import storage
 import zfs
+from measurements import number as _num
 
 _MEASUREMENT_SCOPE = secrets.token_hex(8)
 
@@ -1174,36 +1175,10 @@ def _parse_gpu_index(gpu: dict[str, Any]) -> int:
     return glances_id if isinstance(glances_id, int) else 0
 
 
-def _num(value: object) -> float | None:
-    """Coerce a metric to a finite number, or None if unavailable.
-
-    Glances and nvidia-smi report None (or "[N/A]") for metrics they can't read
-    (e.g. the Tesla P40's utilization/temperature via Glances). We preserve that
-    as None — a genuine gap — rather than crashing on round()/comparison/division
-    or faking a misleading 0. bool is rejected so True/False can't pose as 1/0,
-    and non-finite floats are dropped so json.dumps never emits invalid NaN/Inf.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)) and math.isfinite(value):
-        return float(value)
-    return None
-
-
 def _round(value: object, ndigits: int) -> float | None:
     """Round a metric, preserving None (unavailable) as None. Never raises."""
     value = _num(value)
     return round(value, ndigits) if value is not None else None
-
-
-def _filesystem_source(entry: dict[str, Any]) -> str:
-    """Resolve device paths, never dataset names or other non-path sources."""
-    source: str = entry.get("device_name", "")
-    return (
-        os.path.realpath(source)
-        if source.startswith("/") and entry.get("fs_type") != "zfs"
-        else source
-    )
 
 
 def _visible_mounts(mountinfo: str, sources: bool = False) -> dict[str, Any]:
@@ -1233,7 +1208,7 @@ def _visible_mounts(mountinfo: str, sources: bool = False) -> dict[str, Any]:
         mnt: str = re.sub(r"\\([0-7]{3})", lambda o: chr(int(o.group(1), 8)), fields[4])
         mounts[fields[0]] = (fields[1], mnt, rest[0])
         source = re.sub(r"\\([0-7]{3})", lambda o: chr(int(o.group(1), 8)), rest[1])
-        source_by_id[fields[0]] = _filesystem_source(
+        source_by_id[fields[0]] = storage.filesystem_source(
             {"device_name": source, "fs_type": rest[0]}
         )
 
@@ -1269,17 +1244,24 @@ def _visible_mounts(mountinfo: str, sources: bool = False) -> dict[str, Any]:
     return visible
 
 
-def _drop_hidden_mounts(fs_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop fs rows whose mount is covered by another mount (see _visible_mounts):
-    their size and usage would be the covering fs's, not the disk's."""
-    with open("/proc/self/mountinfo") as f:
-        visible = _visible_mounts(f.read(), sources=True)
-    return [
-        fs
-        for fs in fs_entries
-        if visible.get(fs.get("mnt_point", ""))
-        == (fs.get("fs_type"), _filesystem_source(fs))
-    ]
+def _drop_hidden_mounts(
+    fs_entries: list[dict[str, Any]], mountinfo: str
+) -> list[dict[str, Any]]:
+    """Reject covered mounts; kernel root aliases cannot identify a device path."""
+    visible = _visible_mounts(mountinfo, sources=True)
+    rows = []
+    for fs in fs_entries:
+        mount = fs.get("mnt_point", "")
+        kind, source = visible.get(mount, (None, None))
+        if kind == fs.get("fs_type") and (
+            source == storage.filesystem_source(fs)
+            # A kernel-mounted root can be named /dev/root without a symlink.
+            # Only the visible root gets this exception, never other mounts.
+            or mount == "/"
+            and source in ("/dev/root", "rootfs")
+        ):
+            rows.append(fs)
+    return rows
 
 
 def _add_inode_usage(fs_entries: list[dict[str, Any]]) -> None:
@@ -1324,7 +1306,8 @@ def _shape_fs(
         for row in fs_entries
     ):
         raise ValueError("Invalid filesystem row or identity/path field")
-    fs_entries = _drop_hidden_mounts(fs_entries)
+    mountinfo = storage.MOUNTINFO_PATH.read_text()
+    fs_entries = _drop_hidden_mounts(fs_entries, mountinfo)
     _add_inode_usage(fs_entries)
     cached = _zfs_cache.get("data")
     datasets = (
@@ -1332,7 +1315,7 @@ def _shape_fs(
         if cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC
         else []
     )
-    rows = storage.filesystem_rows(fs_entries, FILESYSTEM_CONFIG, datasets)
+    rows = storage.filesystem_rows(fs_entries, FILESYSTEM_CONFIG, datasets, mountinfo)
     observed_rates = rates.read(ZFS_KSTAT_ROOT, time.monotonic())
     for row in rows:
         if row.get("fs_type") == "zfs":
@@ -2894,55 +2877,6 @@ def _serve_history_window(
         window, cutoff, since
     )
     return records, window.skipped, truncated, cutoff
-
-
-def _read_history(
-    hours: float,
-    initial_read_size: int = HISTORY_INITIAL_TAIL_READ,
-    max_bytes: int = HISTORY_MAX_TAIL_READ,
-    since: float | None = None,
-) -> tuple[list[dict[str, Any]], int, bool, float] | str:
-    """Read history records from the tail of the JSONL file (sync, called from thread pool).
-
-    Records are appended chronologically, so instead of scanning the whole file
-    we read a window from the end and grow it (doubling) until the oldest record
-    in the window predates the cutoff — i.e. the window covers the requested range.
-    The window never exceeds ``max_bytes``: a range whose cutoff is older than the
-    oldest record in that window (e.g. "1 year" on a partial file) would otherwise
-    read the whole — potentially huge — file, so we stop at the cap and report it.
-
-    ``since`` (epoch seconds) is the incremental path: only records strictly newer
-    than it are returned, and the window is covered as soon as it reaches a record
-    at or before ``since`` — a client topping up a recent view parses one small
-    window instead of the whole range. ``truncated`` then means the byte cap was
-    hit before reaching ``since``: there is a gap between the client's newest
-    record and the oldest one returned, and the client should refetch in full.
-    The filter is by timestamp, so a client that wants records appended out of
-    timestamp order (a clock step, two recorders finishing in reverse) passes a
-    ``since`` somewhat before its newest record and drops the duplicates.
-
-    Returns (records, skipped_line_count, truncated, cutoff) on success, or an
-    error string on failure. ``cutoff`` is the window start as epoch seconds (the
-    client trims its cached records against it). ``truncated`` is True when the
-    byte cap was hit before the range was covered (the oldest returned data is
-    newer than the requested cutoff). Skipped lines are non-empty lines that
-    don't parse as a dict with a valid timestamp — corruption worth surfacing,
-    not silently dropping. Served rates are clamped (clamp_record_rates).
-    """
-    cutoff: float = datetime.now(timezone.utc).timestamp() - (hours * 3600)
-
-    if not HISTORY_FILE.exists():
-        return [], 0, False, cutoff
-
-    e: Exception
-    try:
-        window: _HistoryWindow = _read_history_window(
-            cutoff, since, initial_read_size, max_bytes
-        )
-    except Exception as e:
-        logger.error("Failed to read history file: %s", e)
-        return str(e)
-    return _serve_history_window(window, cutoff, since)
 
 
 def _recording_health() -> dict[str, Any]:
@@ -6223,14 +6157,8 @@ async def _retire_held_alarm(
             or not removed
             and entry.get("unchecked_since") != unchecked_since
         ):
-            return Response(
-                content=json.dumps(
-                    {
-                        "error": "Alarm changed or is no longer held; refresh and try again"
-                    }
-                ),
-                status_code=409,
-                media_type="application/json",
+            return _alarm_response(
+                409, error="Alarm changed or is no longer held; refresh and try again"
             )
         # Collectors can publish a recurring fault between tracker passes. The
         # memory lock cannot stop that external write, so also check what the API
@@ -6247,12 +6175,8 @@ async def _retire_held_alarm(
                 )
         except Exception:
             logger.exception("Cannot check current findings before retirement")
-            return Response(
-                content=json.dumps(
-                    {"error": "Could not check current alarms; refresh and try again"}
-                ),
-                status_code=503,
-                media_type="application/json",
+            return _alarm_response(
+                503, error="Could not check current alarms; refresh and try again"
             )
         hidden: Any = current.get("alarm_hidden")
         if removed and (
@@ -6267,14 +6191,9 @@ async def _retire_held_alarm(
             isinstance(item, dict) and item.get("key") == key
             for item in (current.get("alarm_items") or [])
         ):
-            return Response(
-                content=json.dumps(
-                    {
-                        "error": "The source currently reports this alarm as active; refresh and review it"
-                    }
-                ),
-                status_code=409,
-                media_type="application/json",
+            return _alarm_response(
+                409,
+                error="The source currently reports this alarm as active; refresh and review it",
             )
         memory: dict[str, Any] = json.loads(json.dumps(_alarm_memory))
         del memory[source]["alarms"][key]
@@ -6297,21 +6216,13 @@ async def _retire_held_alarm(
             await asyncio.to_thread(_persist_alarm_action, memory, event)
         except OSError:
             logger.exception("Alarm retirement could not be saved")
-            return Response(
-                content=json.dumps(
-                    {
-                        "error": "Could not save retirement; the alarm is still held. Retry after checking storage."
-                    }
-                ),
-                status_code=500,
-                media_type="application/json",
+            return _alarm_response(
+                500,
+                error="Could not save retirement; the alarm is still held. Retry after checking storage.",
             )
         _alarm_memory = memory
         _alarm_memory_saved = now
-        return Response(
-            content=json.dumps({"status": "retired", "source": source, "key": key}),
-            media_type="application/json",
-        )
+        return _alarm_response(status="retired", source=source, key=key)
 
 
 def _alarm_response(code: int = 200, **body: Any) -> Response:
@@ -8132,7 +8043,7 @@ def _history_from_cache(
 def _read_history_cached(
     hours: float, since: float | None = None
 ) -> tuple[list[dict[str, Any]], int, bool, float] | str:
-    """_read_history through the cached window: the file is parsed only when it
+    """Read the requested tail through the cached window: parse only when it
     has changed or the request reaches further back than the window (sync).
     Callers must not mutate the returned records. ``skipped`` counts the whole
     window's malformed lines, which may span more than this request's range."""

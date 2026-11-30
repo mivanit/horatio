@@ -21,6 +21,7 @@ PSU_INPUT = re.compile(r"^(?:ps|psu|pws)[ _]?\d+.*\binput[ _]+power\b", re.I)
 
 
 def number(value: Any) -> float | None:
+    """Finite metric value, or None for unavailable, bool, and nonnumeric input."""
     return (
         float(value)
         if isinstance(value, (int, float))

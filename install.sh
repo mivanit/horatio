@@ -246,8 +246,7 @@ echo "Downloading Chart.js..."
 # Pinned version + checksum: this file runs in the dashboard's own origin, so a
 # tampered or silently-upgraded download must never be served. Bump BOTH together
 # on a deliberate upgrade (get the new hash with `sha256sum chart.umd.min.js`).
-CHARTJS_VERSION="4.5.1"
-CHARTJS_SHA256="48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a"
+. "$SCRIPT_DIR/scripts/chartjs-pin.sh"
 CHARTJS="$SCRIPT_DIR/static/chart.umd.min.js"
 # Verify before replacing: the running service serves this file, so a captive
 # portal page or a cut-off download must never land on it.

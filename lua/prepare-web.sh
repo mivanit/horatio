@@ -3,10 +3,9 @@
 # setting DASHBOARD_DIR, WWW_DIR, CONFIG, WWW_CONFIG and the logging helpers.
 
 # --- Chart.js ---
-# Keep version/hash in sync with the Linux installer. Verify the existing asset
-# too: a failed older installer may have left an empty or partial download.
-CHARTJS_VERSION="4.5.1"
-CHARTJS_SHA256="48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a"
+# Use the shared asset pin. Verify the existing asset too: a failed older
+# installer may have left an empty or partial download.
+. "$DASHBOARD_DIR/scripts/chartjs-pin.sh"
 CHARTJS="$DASHBOARD_DIR/static/chart.umd.min.js"
 if printf '%s  %s\n' "$CHARTJS_SHA256" "$CHARTJS" | sha256sum -c - >/dev/null 2>&1; then
     info "Chart.js $CHARTJS_VERSION already present."

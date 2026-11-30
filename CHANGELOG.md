@@ -5,6 +5,14 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Reuse prepared chart values, line styles and range controls; share the disk and
+  network process-capture flow without changing chart or capture behavior.
+- Share filesystem source handling and one mount observation per shaping call.
+  Recognize kernel root aliases so `/dev/root` does not hide the root filesystem;
+  keep source checks for ordinary overmounts.
+- Remove the test-only history reader and reuse existing numeric/alarm-response
+  helpers. Keep the Chart.js pin in one place for installers and demo builds.
+
 - Make the history read budget configurable with `history.max_read_mb`, retaining
   defaults of 64 MiB on Python and 4 MiB on Lua. This never limits retention.
 - Store filesystem history once; derive the legacy drive-usage view for API and

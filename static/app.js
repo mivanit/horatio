@@ -77,6 +77,31 @@ function createCaptureState({ name, timestampId, headerSelector, durationFn }) {
   return state;
 }
 
+function pollCapture(state, cacheKey, url, timeout, tickAt) {
+  if (isCacheValid(cacheKey)) {
+    guard('processes', () => state.handleResponse(getCache(cacheKey), dataCache[cacheKey].lastUpdate));
+  } else if (cardStatus.processes && !state.requestPending) {
+    state.requestPending = true;
+    if (!state.capturing) state.start();
+    // Detached from the slow poll. Cache age starts before metadata waits;
+    // the UI capture timer starts when start() runs above.
+    safeFetch(url, [], timeout).then(result => {
+      if (result.ok) {
+        if (Array.isArray(result.data)) updateCache(cacheKey, result.data, tickAt);
+        state.handleResponse(result.data, tickAt);
+      } else {
+        console.error(cacheKey + ' processes fetch failed:', result);
+        state.stop();
+        state.setError();
+      }
+    }).catch(error => {
+      console.error(cacheKey + ' processes fetch error:', error);
+      state.stop();
+      state.setError();
+    }).finally(() => { state.requestPending = false; });
+  }
+}
+
 const networkCapture = createCaptureState({
   name: 'Network', timestampId: 'network-timestamp',
   headerSelector: '.network-header-group', durationFn: () => nethogsDuration
@@ -2341,71 +2366,8 @@ async function fetchSlowDataOnce() {
   applyStorageHealth(storageHealth);
   applyServices(services);
 
-  // === DISK CAPTURE - runs independently, doesn't block above ===
-  const useDiskCache = isCacheValid('diskProcesses');
-  if (useDiskCache) {
-    guard('processes', () => diskCapture.handleResponse(getCache('diskProcesses'), dataCache.diskProcesses.lastUpdate));
-  } else if (cardStatus.processes && !diskCapture.requestPending) {
-    // No process card (Lua): no capture, no error. A capture still out
-    // (longer than the poll, or a refresh click) is waited for, not asked again:
-    // the server would only answer that one is running.
-    diskCapture.requestPending = true;
-    if (!diskCapture.capturing) diskCapture.start();
-    // Stamped with the capture's start, not its end: the next slow tick is then
-    // a full interval away and finds the result expired however long the
-    // capture ran (see the capture TTLs in dataCache).
-    const diskStartedAt = tickAt;
-    safeFetch(`/api/disk-processes?duration=${diskDuration}`, [], getDiskTimeout())
-      .then(diskProcesses => {
-        if (diskProcesses.ok) {
-          // Cache only a real result array — never an error object, which would
-          // otherwise pin the card in its error state for the whole TTL.
-          if (Array.isArray(diskProcesses.data)) updateCache('diskProcesses', diskProcesses.data, diskStartedAt);
-          diskCapture.handleResponse(diskProcesses.data, diskStartedAt);
-        } else {
-          console.error('Disk processes fetch failed:', diskProcesses);
-          diskCapture.stop();
-          diskCapture.setError();
-        }
-      })
-      .catch(err => {
-        console.error('Disk processes fetch error:', err);
-        diskCapture.stop();
-        diskCapture.setError();
-      })
-      .finally(() => { diskCapture.requestPending = false; });
-  }
-
-  // === NETWORK CAPTURE - runs independently, doesn't block above ===
-  const useNetworkCache = isCacheValid('networkProcesses');
-  if (useNetworkCache) {
-    guard('processes', () => networkCapture.handleResponse(getCache('networkProcesses'), dataCache.networkProcesses.lastUpdate));
-  } else if (cardStatus.processes && !networkCapture.requestPending) {   // as the disk capture above
-    networkCapture.requestPending = true;
-    if (!networkCapture.capturing) networkCapture.start();
-    // Stamped with the capture's start, not its end: the next slow tick is then
-    // a full interval away and finds the result expired however long the
-    // capture ran (see the capture TTLs in dataCache).
-    const networkStartedAt = tickAt;
-    safeFetch(`/api/network-processes?duration=${nethogsDuration}`, [], getNethogsTimeout())
-      .then(networkProcesses => {
-        if (networkProcesses.ok) {
-          // Cache only a real result array (see diskProcesses above).
-          if (Array.isArray(networkProcesses.data)) updateCache('networkProcesses', networkProcesses.data, networkStartedAt);
-          networkCapture.handleResponse(networkProcesses.data, networkStartedAt);
-        } else {
-          console.error('Network processes fetch failed:', networkProcesses);
-          networkCapture.stop();
-          networkCapture.setError();
-        }
-      })
-      .catch(err => {
-        console.error('Network processes fetch error:', err);
-        networkCapture.stop();
-        networkCapture.setError();
-      })
-      .finally(() => { networkCapture.requestPending = false; });
-  }
+  pollCapture(diskCapture, 'diskProcesses', `/api/disk-processes?duration=${diskDuration}`, getDiskTimeout(), tickAt);
+  pollCapture(networkCapture, 'networkProcesses', `/api/network-processes?duration=${nethogsDuration}`, getNethogsTimeout(), tickAt);
   // Rendering the other cards happens above; retain ownership until the
   // independent IP request also finishes, so it cannot race the next refresh.
   await ipRender;
@@ -3705,7 +3667,7 @@ function historyErrorHTML(errorType) {
 
 // Extract metric value from a history record
 // rangeType: 'avg' | 'min' | 'max' - for metrics with hasMinMax
-function extractHistoryValue(record, metric, rangeType = 'avg') {
+function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = null) {
   switch (metric) {
     case 'cpu':
       return record.cpu?.[rangeType] ?? null;
@@ -3762,7 +3724,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
       return null;
     case 'temps': {
       if (!record.temps) return null;
-      const entries = sensorRecordEntries(record, metric);
+      const entries = sensorEntries || sensorRecordEntries(record, metric);
       const { cores, rest } = aggregateCoreTemps(entries);
       const out = cores ? { 'Cores min': cores.min, 'Cores max': cores.max, 'Cores median': cores.median, 'Cores mean': cores.mean } : {};
       rest.forEach(row => { out[row.key] = row.value; });
@@ -3773,7 +3735,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg') {
     case 'fans':
     case 'power':
       return record[metric] || (metric === 'fans' && record.gpu_fans)
-        ? Object.fromEntries(sensorRecordEntries(record, metric).map(row => [row.key, row.value])) : null;
+        ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).map(row => [row.key, row.value])) : null;
     case 'load':
       return record.load ? {
         min1: record.load.min1,
@@ -3843,6 +3805,15 @@ function powerTotalKeys(record) {
 function powerTotalKey(record) {
   return powerTotalKeys(record).find(k => Number.isFinite(record?.power?.[k])) ?? null;
 }
+function historyRangeDatasets(label, color, min, max, avg, showBand = false, centerLabel = label) {
+  const edge = { borderColor: color, pointRadius: 0, pointHoverRadius: 4, borderWidth: 1, hidden: !showBand };
+  return [
+    { ...edge, label: label + ' Min', data: min, backgroundColor: 'transparent', borderDash: [4, 4], rangeType: 'min' },
+    { ...edge, label: label + ' Max', data: max, backgroundColor: withAlpha(color, '15'), borderDash: [4, 4], fill: showBand ? '-1' : false, rangeType: 'max' },
+    { label: centerLabel, data: avg, borderColor: color, backgroundColor: 'transparent', rangeType: 'avg' }
+  ];
+}
+
 // History charts with more records than this draw no per-point markers (see createHistoryChart).
 const HISTORY_MARKER_MAX = 500;   // about 3.5 days of 10-minute records
 
@@ -3859,6 +3830,20 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     ? (metricInfo.fieldSelect.find(f => f.key === unitType) || metricInfo.fieldSelect[0]) : null;
   const displayUnit = selectedField ? selectedField.unit
     : metricInfo.hasUnitToggle ? (unitType === 'gb' ? metricInfo.altUnit : metricInfo.unit) : metricInfo.unit;
+
+  const descriptors = new Map(), pctSensors = new Set();
+  let hasIdentified = false;
+  const values = records.map(record => {
+    const entries = ['temps', 'fans', 'power'].includes(metric) ? sensorRecordEntries(record, metric) : null;
+    for (const row of entries || []) {
+      descriptors.set(row.key, row);
+      hasIdentified ||= !row.legacy;
+      if (metric === 'fans' && row.unit === '%') pctSensors.add(row.key);
+    }
+    return extractHistoryValue(record, metric, 'avg', entries);
+  });
+  const minValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'min')) : null;
+  const maxValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'max')) : null;
 
   // Extract data
   const labels = records.map(r => new Date(r.timestamp));
@@ -3885,8 +3870,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     const tripleLabels = metricInfo.labels || ['Line 1', 'Line 2', 'Line 3'];
     const tripleColors = metricInfo.colors || ['--color-warning', '--color-load-5m', '--color-load-15m'].map(getCssColor);
     datasets = tripleLabels.map((label, i) => {
-      const data = records.map(r => {
-        const v = extractHistoryValue(r, metric);
+      const data = values.map(v => {
         if (!v) return null;
         // For load: min1, min5, min15
         if (metric === 'load') {
@@ -3899,31 +3883,26 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         data: data,
         borderColor: tripleColors[i],
         backgroundColor: withAlpha(tripleColors[i], '20'),
-        fill: false,
-        tension: 0,
-        pointRadius: 2,
-        pointHoverRadius: 6,
-        borderWidth: 2,
-        spanGaps: false
       };
     });
   } else if (isPerDevice) {
     // Per-device charts (disk-drives, drive-usage)
     // Collect all device names across all records
-    const deviceNames = new Set();
-    const diskLabels = new Map();
-    if (['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
-      records.forEach(r => {
-        const v = extractHistoryValue(r, metric);
-        if (v && Array.isArray(v)) {
-          v.forEach(d => {
-            const name = metric === 'disk-drives' ? diskSeriesKey(r.disk_io, d) : d.id || d.mount;
-            diskLabels.set(name, metric === 'disk-drives' ? diskDisplayName(d) + (r.disk_io?.accounting_basis ? '' : ' (legacy)') : d.name || d.mount || name);
-            if (name) deviceNames.add(name);
-          });
+    const deviceNames = new Set(), diskLabels = new Map();
+    const indexed = ['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
+      const byId = new Map();
+      if (Array.isArray(rows)) for (const row of rows) {
+        const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row) : row.id || row.mount;
+        if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
+        if (['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+          diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)') : row.name || row.mount || id);
+          if (id) deviceNames.add(id);
         }
-      });
-    }
+      }
+      return byId;
+    }) : [];
+    const labelCounts = new Map();
+    for (const label of diskLabels.values()) labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
 
     const devices = Array.from(deviceNames);
     const colors = GPU_COLORS; // Reuse GPU colors for variety
@@ -3933,67 +3912,34 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       datasets = [];
       devices.forEach((device, i) => {
         let label = diskLabels.get(device);
-        if ([...diskLabels.values()].filter(v => v === label).length > 1) label += ` [${i + 1}]`;
-        const readData = records.map(r => {
-          const v = extractHistoryValue(r, metric);
-          if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => diskSeriesKey(r.disk_io, x) === device);
-          return d?.read_mbps?.avg ?? null;
-        });
-        const writeData = records.map(r => {
-          const v = extractHistoryValue(r, metric);
-          if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => diskSeriesKey(r.disk_io, x) === device);
-          return d?.write_mbps?.avg ?? null;
-        });
+        if (labelCounts.get(label) > 1) label += ` [${i + 1}]`;
+        const readData = indexed.map(rows => rows.get(device)?.read_mbps?.avg ?? null);
+        const writeData = indexed.map(rows => rows.get(device)?.write_mbps?.avg ?? null);
         datasets.push({
           label: `${label} Read`,
           data: readData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         });
         datasets.push({
           label: `${label} Write`,
           data: writeData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
           borderDash: [5, 5],
-          spanGaps: false
-        });
+                  });
       });
     } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
       // Drives with no value in range (btrfs/vfat have no inodes; older records
       // predate the field) are dropped so they don't leave empty legend entries.
       datasets = devices.map((device, i) => {
-        const data = records.map(r => {
-          const v = extractHistoryValue(r, metric);
-          if (!v || !Array.isArray(v)) return null;
-          const d = v.find(x => (x.id || x.mount) === device);
-          return d?.[selectedField?.key || unitType] ?? null;
-        });
+        const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
         return {
-          label: (diskLabels.get(device) || device) + ([...diskLabels.values()].filter(v => v === diskLabels.get(device)).length > 1 ? ` [${i + 1}]` : ''),
+          label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         };
       }).filter(ds => ds.data.some(v => v != null));
     } else if (metric === 'processes') {
@@ -4003,8 +3949,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // the logged top-N is a gap, not a zero. The field comes from the card's
       // dropdown (its key rides in unitType); rows are sparse, a missing key is a gap.
       const key = selectedField.key;
-      const perRecord = records.map(r => {
-        const v = extractHistoryValue(r, metric);
+      const perRecord = values.map(v => {
         if (!Array.isArray(v)) return null;
         const sums = {};
         v.forEach(p => { if (p?.name && p[key] != null) sums[p.name] = (sums[p.name] || 0) + p[key]; });
@@ -4018,26 +3963,18 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         data: perRecord.map(s => s ? (s[name] ?? null) : null),
         borderColor: colors[i % colors.length],
         backgroundColor: 'transparent',
-        fill: false,
-        tension: 0,
-        pointRadius: 2,
-        pointHoverRadius: 6,
-        borderWidth: 2,
-        spanGaps: false
       }));
     } else if (metric === 'gpu') {
       // One line per GPU (dict format like temps: { "GPU 0": value, ... })
       const gpuNames = new Set();
-      records.forEach(r => {
-        const v = extractHistoryValue(r, metric);
+      values.forEach(v => {
         if (v && typeof v === 'object' && !Array.isArray(v)) {
           Object.keys(v).forEach(k => gpuNames.add(k));
         }
       });
       const gpus = Array.from(gpuNames);
       datasets = gpus.map((gpuName, i) => {
-        const data = records.map(r => {
-          const v = extractHistoryValue(r, metric);
+        const data = values.map(v => {
           return v?.[gpuName] ?? null;
         });
         return {
@@ -4046,43 +3983,25 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         };
       });
     } else if (metric === 'gpu-mem') {
       // One line per GPU (array format like drive-usage: [{ name, percent, gb }])
       const gpuNames = new Set();
-      records.forEach(r => {
-        const v = extractHistoryValue(r, metric);
+      values.forEach(v => {
         if (v && Array.isArray(v)) {
           v.forEach(g => { if (g.id) gpuNames.add(g.id); });
         }
       });
       const gpus = Array.from(gpuNames);
       datasets = gpus.map((gpuName, i) => {
-        const data = records.map(r => {
-          const v = extractHistoryValue(r, metric);
-          if (!v || !Array.isArray(v)) return null;
-          const g = v.find(x => x.id === gpuName);
-          return g?.[unitType] ?? null;
-        });
+        const data = indexed.map(rows => rows.get(gpuName)?.[unitType] ?? null);
         return {
           label: gpuLabels.get(gpuName)?.label || gpuName + ' (legacy)',
           sensorKey: gpuName,
           data: data,
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         };
       });
     } else if (metric === 'temps' || metric === 'fans' || metric === 'power') {
@@ -4093,15 +4012,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // Extract each record once (temps sorts ~40 core readings per call) and
       // index the result per dataset, instead of sensors x records extractions.
       // Power meters remain independent even if a caller supplies an obsolete mode.
-      let values = records.map(r => extractHistoryValue(r, metric));
-      const entries = records.flatMap(r => sensorRecordEntries(r, metric));
-      const descriptors = new Map(entries.map(row => [row.key, row]));
-      // GPU fans are percent, not RPM: never in the RPM band, always on the y1 axis.
-      const pctSensors = new Set(metric === 'fans'
-        ? entries.filter(row => row.unit === '%').map(row => row.key) : []);
+      let sensorValues = values;
       const band = metric === 'temps' ? 'Cores' : metric === 'fans' && mode === 'range' ? 'Fans' : null;
       if (band === 'Fans') {
-        values = values.map(v => {
+        sensorValues = values.map(v => {
           if (!v) return null;
           const rpm = Object.entries(v).filter(([k]) => !pctSensors.has(k)).map(([, x]) => x);
           const pct = Object.fromEntries(Object.entries(v).filter(([k]) => pctSensors.has(k)));
@@ -4110,7 +4024,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         });
       }
       const sensorNames = new Set();
-      values.forEach(v => {
+      sensorValues.forEach(v => {
         if (v && typeof v === 'object' && !Array.isArray(v)) {
           Object.keys(v).forEach(k => sensorNames.add(k));
         }
@@ -4126,14 +4040,13 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       } : {};
       const metadata = metric === 'fans' ? Object.fromEntries(records.flatMap(r => Object.entries(r.fan_labels || {}))) : {};
       const legacyLabels = historySensorLabels(sensors, metadata);
-      const hasIdentified = entries.some(row => !row.legacy);
       const displayLabels = sensors.map((key, i) => {
         const row = descriptors.get(key);
         return row && !row.legacy ? measurementDisplayLabel(row)
           : legacyLabels[i] + (row?.legacy && hasIdentified ? ' (legacy)' : '');
       });
       datasets = sensors.map((sensor, i) => {
-        const data = values.map(v => v?.[sensor] ?? null);
+        const data = sensorValues.map(v => v?.[sensor] ?? null);
         const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
         return {
           label: displayLabels[i],
@@ -4142,12 +4055,6 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           data: data,
           borderColor: color,
           backgroundColor: sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false,
           ...(BAND_STYLE[sensor] || {}),
           // A GPU fan: percent against the right-hand axis, dashed so it does not
           // read as one more RPM line.
@@ -4162,124 +4069,31 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     const key1 = metric === 'network' ? 'in' : 'read';
     const key2 = metric === 'network' ? 'out' : 'write';
 
-    const data1 = records.map(r => {
-      const v = extractHistoryValue(r, metric);
+    const data1 = values.map(v => {
       return v ? v[key1] : null;
     });
-    const data2 = records.map(r => {
-      const v = extractHistoryValue(r, metric);
+    const data2 = values.map(v => {
       return v ? v[key2] : null;
     });
 
     if (metricInfo.hasMinMax) {
       // Extract min/max for both lines
-      const min1 = records.map(r => {
-        const v = extractHistoryValue(r, metric, 'min');
+      const min1 = minValues.map(v => {
         return v ? v[key1] : null;
       });
-      const max1 = records.map(r => {
-        const v = extractHistoryValue(r, metric, 'max');
+      const max1 = maxValues.map(v => {
         return v ? v[key1] : null;
       });
-      const min2 = records.map(r => {
-        const v = extractHistoryValue(r, metric, 'min');
+      const min2 = minValues.map(v => {
         return v ? v[key2] : null;
       });
-      const max2 = records.map(r => {
-        const v = extractHistoryValue(r, metric, 'max');
+      const max2 = maxValues.map(v => {
         return v ? v[key2] : null;
       });
 
-      // Dataset order: line1 min, line1 max (fill to min), line1 avg, line2 min, line2 max (fill to min), line2 avg
       datasets = [
-        // Line 1 (In/Read) min/max/avg
-        {
-          label: label1 + ' Min',
-          data: min1,
-          borderColor: metricInfo.colors[0],
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: true,
-          rangeType: 'min'
-        },
-        {
-          label: label1 + ' Max',
-          data: max1,
-          borderColor: metricInfo.colors[0],
-          backgroundColor: withAlpha(metricInfo.colors[0], '15'),
-          fill: false, // Filled between min/max when both enabled
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: true,
-          rangeType: 'max'
-        },
-        {
-          label: label1,
-          data: data1,
-          borderColor: metricInfo.colors[0],
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false,
-          rangeType: 'avg'
-        },
-        // Line 2 (Out/Write) min/max/avg
-        {
-          label: label2 + ' Min',
-          data: min2,
-          borderColor: metricInfo.colors[1],
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: true,
-          rangeType: 'min'
-        },
-        {
-          label: label2 + ' Max',
-          data: max2,
-          borderColor: metricInfo.colors[1],
-          backgroundColor: withAlpha(metricInfo.colors[1], '15'),
-          fill: false, // Filled between min/max when both enabled
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: true,
-          rangeType: 'max'
-        },
-        {
-          label: label2,
-          data: data2,
-          borderColor: metricInfo.colors[1],
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false,
-          rangeType: 'avg'
-        }
+        ...historyRangeDatasets(label1, metricInfo.colors[0], min1, max1, data1),
+        ...historyRangeDatasets(label2, metricInfo.colors[1], min2, max2, data2)
       ];
     } else {
       datasets = [
@@ -4289,11 +4103,6 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           borderColor: metricInfo.colors[0],
           backgroundColor: withAlpha(metricInfo.colors[0], '20'),
           fill: true,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         },
         {
           label: label2,
@@ -4301,11 +4110,6 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           borderColor: metricInfo.colors[1],
           backgroundColor: withAlpha(metricInfo.colors[1], '20'),
           fill: true,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false
         }
       ];
     }
@@ -4317,19 +4121,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     if (metricInfo.hasMinMax) {
       datasets = [];
       pt.forEach((t, i) => {
-        const avg = records.map(r => { const v = extractHistoryValue(r, metric); return v ? v[t.address] : null; });
-        const min = records.map(r => { const v = extractHistoryValue(r, metric, 'min'); return v ? v[t.address] : null; });
-        const max = records.map(r => { const v = extractHistoryValue(r, metric, 'max'); return v ? v[t.address] : null; });
-        datasets.push(
-          { label: t.address + ' Min', data: min, borderColor: colors[i], backgroundColor: 'transparent', fill: false, tension: 0, pointRadius: 0, pointHoverRadius: 4, borderWidth: 1, borderDash: [4, 4], spanGaps: false, hidden: true, rangeType: 'min' },
-          { label: t.address + ' Max', data: max, borderColor: colors[i], backgroundColor: withAlpha(colors[i], '15'), fill: false, tension: 0, pointRadius: 0, pointHoverRadius: 4, borderWidth: 1, borderDash: [4, 4], spanGaps: false, hidden: true, rangeType: 'max' },
-          { label: t.address, data: avg, borderColor: colors[i], backgroundColor: 'transparent', fill: false, tension: 0, pointRadius: 2, pointHoverRadius: 6, borderWidth: 2, spanGaps: false, rangeType: 'avg' }
-        );
+        const avg = values.map(v => { return v ? v[t.address] : null; });
+        const min = minValues.map(v => { return v ? v[t.address] : null; });
+        const max = maxValues.map(v => { return v ? v[t.address] : null; });
+        datasets.push(...historyRangeDatasets(t.address, colors[i], min, max, avg));
       });
     } else {
       datasets = pt.map((t, i) => {
-        const data = records.map(r => { const v = extractHistoryValue(r, metric); return v ? v[t.address] : null; });
-        return { label: t.address, data, borderColor: colors[i], backgroundColor: withAlpha(colors[i], '20'), fill: true, tension: 0, pointRadius: 2, pointHoverRadius: 6, borderWidth: 2, spanGaps: false };
+        const data = values.map(v => { return v ? v[t.address] : null; });
+        return { label: t.address, data, borderColor: colors[i], backgroundColor: withAlpha(colors[i], '20'), fill: true, };
       });
     }
     // Ping loss band: faint fill (partial) + colored stripes (full outage), one
@@ -4350,8 +4150,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     }
   } else {
     // For metrics with unit toggle, extract the selected unit (percent or gb)
-    const data = records.map(r => {
-      const v = extractHistoryValue(r, metric);
+    const data = values.map(v => {
       if (metricInfo.hasUnitToggle && v && typeof v === 'object') {
         return v[unitType] ?? null;
       }
@@ -4360,59 +4159,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
 
     if (metricInfo.hasMinMax) {
       // For metrics with min/max, create three datasets: min, max (with fill to min), avg
-      const minData = records.map(r => extractHistoryValue(r, metric, 'min'));
-      const maxData = records.map(r => extractHistoryValue(r, metric, 'max'));
+      const minData = minValues;
+      const maxData = maxValues;
       // Some metrics (e.g. cpu_cores) name their centre line (median) and show
       // the min/max band by default rather than hiding it behind the toggles.
       const showBand = !!metricInfo.showMinMaxByDefault;
       const centerLabel = metricInfo.centerLabel
         ? metricInfo.name + ' ' + metricInfo.centerLabel
         : metricInfo.name;
-      datasets = [
-        {
-          label: metricInfo.name + ' Min',
-          data: minData,
-          borderColor: metricInfo.color,
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: !showBand,
-          rangeType: 'min'
-        },
-        {
-          label: metricInfo.name + ' Max',
-          data: maxData,
-          borderColor: metricInfo.color,
-          backgroundColor: withAlpha(metricInfo.color, '15'),
-          fill: showBand ? '-1' : false, // Filled between min/max when both enabled
-          tension: 0,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 1,
-          borderDash: [4, 4],
-          spanGaps: false,
-          hidden: !showBand,
-          rangeType: 'max'
-        },
-        {
-          label: centerLabel,
-          data: data,
-          borderColor: metricInfo.color,
-          backgroundColor: 'transparent',
-          fill: false,
-          tension: 0,
-          pointRadius: 2,
-          pointHoverRadius: 6,
-          borderWidth: 2,
-          spanGaps: false,
-          rangeType: 'avg'
-        }
-      ];
+      datasets = historyRangeDatasets(metricInfo.name, metricInfo.color, minData, maxData, data, showBand, centerLabel);
       showLegend = true;
     } else {
       datasets = [{
@@ -4421,14 +4176,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         borderColor: metricInfo.color,
         backgroundColor: withAlpha(metricInfo.color, '20'),
         fill: true,
-        tension: 0,
-        pointRadius: 2,
-        pointHoverRadius: 6,
-        borderWidth: 2,
-        spanGaps: false
       }];
     }
   }
+
+  datasets = datasets.map(ds => ds.type === 'bar' ? ds : ({
+    fill: false, tension: 0, pointRadius: 2, pointHoverRadius: 6,
+    borderWidth: 2, spanGaps: false, ...ds
+  }));
 
   // On a long range the point markers merge into the line and cost more to draw
   // than the line does. Past HISTORY_MARKER_MAX records only a point with no
@@ -4705,29 +4460,9 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
   // Set up min/max toggle handlers if applicable
   if (metricInfo.hasMinMax) {
     const toggles = card.querySelectorAll('.range-toggle input');
-    const minToggle = card.querySelector('.range-toggle input[data-range="min"]');
-    const maxToggle = card.querySelector('.range-toggle input[data-range="max"]');
-
-    const updateRangeVisibility = () => {
-      if (!entry.chart) return;
-      const showMin = minToggle.checked;
-      const showMax = maxToggle.checked;
-
-      // Update visibility and fill for all datasets
-      entry.chart.data.datasets.forEach((ds, i) => {
-        if (ds.rangeType === 'min') {
-          entry.chart.setDatasetVisibility(i, showMin);
-        } else if (ds.rangeType === 'max') {
-          entry.chart.setDatasetVisibility(i, showMax);
-          // Only fill between min and max when both are enabled
-          ds.fill = (showMin && showMax) ? '-1' : false;
-        }
-      });
-      entry.chart.update();
-    };
 
     toggles.forEach(toggle => {
-      toggle.addEventListener('change', updateRangeVisibility);
+      toggle.addEventListener('change', () => applyHistoryRangeVisibility(entry));
     });
   }
 
@@ -4769,13 +4504,9 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
     if (!entry.chart) return;
     const show = btn.dataset.traces === 'all';
     entry.chart.data.datasets.forEach((_, i) => entry.chart.setDatasetVisibility(i, show));
-    // Tick the min/max boxes and fire `change`, so updateRangeVisibility reasserts
-    // the band's `fill` (setting .checked alone does not, leaving an unshaded band).
-    card.querySelectorAll('.range-toggle input').forEach(cb => {
-      cb.checked = show;
-      cb.dispatchEvent(new Event('change'));
-    });
-    entry.chart.update();
+    card.querySelectorAll('.range-toggle input').forEach(cb => { cb.checked = show; });
+    applyHistoryRangeVisibility(entry);
+
   }));
 
   // Initial load. Marking the button active here (not inside loadHistoryData)
@@ -4790,6 +4521,20 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
 // Load/refresh history data for an existing card. This is the ONLY place a
 // history chart is created or destroyed, so the staleness gate below covers
 // every path (initial load, hours input, unit toggle, refresh).
+function applyHistoryRangeVisibility(entry) {
+  if (!entry.chart) return;
+  const min = entry.card.querySelector('.range-toggle input[data-range="min"]');
+  const max = entry.card.querySelector('.range-toggle input[data-range="max"]');
+  if (min || max) entry.chart.data.datasets.forEach((ds, i) => {
+    if (ds.rangeType === 'min') entry.chart.setDatasetVisibility(i, !!min?.checked);
+    else if (ds.rangeType === 'max') {
+      entry.chart.setDatasetVisibility(i, !!max?.checked);
+      ds.fill = min?.checked && max?.checked ? '-1' : false;
+    }
+  });
+  entry.chart.update();
+}
+
 async function loadHistoryData(metric, hours, data) {
   const entry = historyCards.get(metric);
   if (!entry) return;
@@ -4903,19 +4648,8 @@ async function loadHistoryData(metric, hours, data) {
   // config default (metrics with showMinMaxByDefault start VISIBLE), so this
   // must run unconditionally — gating it on "a box is checked" let an
   // unchecked-by-the-user band reappear on every refresh.
-  const metricInfo = HISTORY_METRICS[metric];
-  if (metricInfo.hasMinMax) {
-    const minToggle = entry.card.querySelector('.range-toggle input[data-range="min"]');
-    const maxToggle = entry.card.querySelector('.range-toggle input[data-range="max"]');
-    entry.chart.data.datasets.forEach((ds, i) => {
-      if (ds.rangeType === 'min') entry.chart.setDatasetVisibility(i, !!minToggle?.checked);
-      else if (ds.rangeType === 'max') {
-        entry.chart.setDatasetVisibility(i, !!maxToggle?.checked);
-        ds.fill = (minToggle?.checked && maxToggle?.checked) ? '-1' : false;
-      }
-    });
-    entry.chart.update();
-  }
+  applyHistoryRangeVisibility(entry);
+
 }
 
 // Remove a history card

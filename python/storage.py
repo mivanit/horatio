@@ -8,6 +8,7 @@ never falls back to adding every Glances row.
 from __future__ import annotations
 
 import fnmatch
+import os
 import secrets
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -248,10 +249,21 @@ def aggregate(
     return result
 
 
+def filesystem_source(entry: dict[str, Any]) -> str:
+    """Resolve device paths, never dataset names or other non-path sources."""
+    source = entry.get("device_name") or ""
+    return (
+        os.path.realpath(source)
+        if source.startswith("/") and entry.get("fs_type") != "zfs"
+        else source
+    )
+
+
 def filesystem_rows(
     rows: list[dict[str, Any]],
     config: dict[str, Any],
     datasets: list[dict[str, Any]],
+    mountinfo: str,
     uuid_root: Path | None = None,
     boot_path: Path | None = None,
 ) -> list[dict[str, Any]]:
@@ -268,7 +280,7 @@ def filesystem_rows(
     boot_path = BOOT_PATH if boot_path is None else boot_path
     roots = {}
     try:
-        for line in MOUNTINFO_PATH.read_text().splitlines():
+        for line in mountinfo.splitlines():
             fields, rest = (p.split() for p in line.split(" - ", 1))
             if rest[0] == "btrfs":
 
@@ -293,11 +305,7 @@ def filesystem_rows(
         kind = str(row.get("fs_type") or "unknown")
         mount = str(row.get("mnt_point") or "")
         ds = by_dataset.get(source) if kind == "zfs" else None
-        canonical = (
-            str(Path(source).resolve())
-            if source.startswith("/") and kind != "zfs"
-            else source
-        )
+        canonical = filesystem_source(row)
         uuid = aliases.get(canonical)
         identity = (
             ds["id"]

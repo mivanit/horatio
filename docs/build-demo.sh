@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Assemble the static demo: the real index.html + static/ from this checkout,
-# Chart.js at the version install.sh pins, and docs/demo/fake-api.js, which
+# Chart.js at the shared scripts/chartjs-pin.sh version, and docs/demo/fake-api.js, which
 # answers the frontend's API calls in the browser. Usage:
 #   docs/build-demo.sh [outdir]      (default: _site)
 # Only outdir's index.html, static/, themes/ and demo/ are replaced, so outdir can be
@@ -45,10 +45,9 @@ if [ "$OUT" != "$ROOT/docs" ]; then
 fi
 
 if [ "${HORATIO_DEMO_SKIP_CHARTJS:-}" != 1 ]; then
-  # The version and checksum live in install.sh only, so the two cannot drift.
-  version="$(sed -n 's/^CHARTJS_VERSION="\(.*\)"$/\1/p' "$ROOT/install.sh")"
-  sha256="$(sed -n 's/^CHARTJS_SHA256="\(.*\)"$/\1/p' "$ROOT/install.sh")"
-  [ -n "$version" ] && [ -n "$sha256" ] || { echo "error: Chart.js pin not found in install.sh" >&2; exit 1; }
+  . "$ROOT/scripts/chartjs-pin.sh"
+  version="$CHARTJS_VERSION"
+  sha256="$CHARTJS_SHA256"
   chartjs="$OUT/static/chart.umd.min.js"
   # A checkout that ran install.sh already has the pinned file; else download it.
   if [ -f "$ROOT/static/chart.umd.min.js" ] \
