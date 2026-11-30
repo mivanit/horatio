@@ -5,6 +5,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Remember duplicate SMART serials across collector runs so a sleeping or removed
+  disk cannot lend its saved test result to another disk. Scope their alarms by
+  boot and device so a healthy duplicate cannot clear another disk's failure.
 - Keep valid capacity and alarms from healthy ZFS pools when another pool is unreadable.
   Preserve stale SMART verdicts and retain observed successful long tests across log
   rollover; never start tests or invent completion dates.

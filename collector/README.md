@@ -180,6 +180,15 @@ cannot inherit retained evidence. Sleeping or unreadable drives leave the map
 unchanged. Later readable power-on hours can establish age after a successful test
 has rolled out of the drive's log. Counter resets/wraps keep age unknown. The test's
 `observed_at` is when Horatio first saw that result, never a completion date.
+`smart_ambiguous_serials` remembers serials reported by multiple devices, even if
+neither had a successful test yet. A later sleeping, unreadable or removed disk
+does not make that serial trustworthy again. Saved test evidence is preserved but
+not reused for these serials; directly read results still appear normally.
+Their alarms use boot-and-device keys, so one disk cannot clear another's fault.
+If the boot ID is unavailable, keys are scoped to the observation instead.
+Older serial-keyed occurrences remain unchecked under the existing alarm policy.
+This detects observed collisions; it cannot distinguish identical identities
+that are never reported together. No measurement or event history is rewritten.
 Other checks report the current observation. Since when each alarm has
 been there, and when it went, is tracked by the dashboard server from `alarm_items` and
 `checked`, for these two snapshots and for its own alarms alike, and written to its

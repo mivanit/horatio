@@ -310,6 +310,10 @@ except (OSError, ValueError):
 # drives. This is evidence, not a scheduler or an inferred completion date.
 retained_tests = previous_state.get("smart_long_tests", {})
 state["smart_long_tests"] = retained_tests = retained_tests if isinstance(retained_tests, dict) else {}
+# Once a serial has collided, one answering disk does not prove uniqueness.
+ambiguous_serials = previous_state.get("smart_ambiguous_serials", [])
+ambiguous_serials = {s for s in ambiguous_serials if isinstance(s, str) and s.strip()} if isinstance(ambiguous_serials, list) else set()
+state["smart_ambiguous_serials"] = sorted(ambiguous_serials)
 crashed = []
 
 def part(section):
@@ -656,6 +660,9 @@ def smart():
         if isinstance(serial, str) and serial.strip():
             serial_counts[serial] = serial_counts.get(serial, 0) + 1
 
+    ambiguous_serials.update(serial for serial, count in serial_counts.items() if count > 1)
+    state["smart_ambiguous_serials"] = sorted(ambiguous_serials)
+
     def drive(name):
         rc = int(read(f"smart_{name}.rc"))
         if rc == 3:                              # standby: left asleep, nothing read
@@ -677,9 +684,13 @@ def smart():
             return
 
         serial = s.get("serial_number")
-        # Alarm keys go by serial: device letters move between boots. A drive that
-        # gave no serial, or no report at all (above), can only go by its letter.
-        did = f"smart/{serial}" if serial else f"smart/dev:{name}"
+        # Unique serials survive renames. Known duplicates must not clear each
+        # other's faults; use the same boot/device scope as physical inventory.
+        # Without a boot ID, scope to this observation rather than imply continuity.
+        ambiguous = serial in ambiguous_serials
+        did = f"smart/boot:{state['boot_id'] or state['ts']}/dev:{name}" if ambiguous else f"smart/{serial}" if serial else f"smart/dev:{name}"
+        if ambiguous:
+            info.append(f"{name}: duplicate SMART serial; retained test age unavailable")
         entry = {
             "device": name,
             "model": s.get("model_name"),
@@ -714,7 +725,7 @@ def smart():
                 alarm(f"{did}/media_errors", f"{name}: media_errors={nvme['media_errors']}", nvme["media_errors"])
             if number(nvme.get("percentage_used")) and nvme["percentage_used"] >= 100:
                 alarm(f"{did}/percentage_used", f"{name}: percentage_used={nvme['percentage_used']} (endurance spent)")
-        identity = json.dumps([serial, s.get("model_name"), (s.get("device") or {}).get("protocol")]) if serial_counts.get(serial) == 1 else None
+        identity = json.dumps([serial, s.get("model_name"), (s.get("device") or {}).get("protocol")]) if serial_counts.get(serial) == 1 and not ambiguous else None
         entry["self_tests"] = self_tests(s, rc, name, did, identity)
 
         # Drives that report a trip point (SAS drives, typically 68 C) get a 5 C margin.

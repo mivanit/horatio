@@ -902,3 +902,98 @@ def test_api_alarms_carries_the_servers_own_notes(
     monkeypatch.setattr(server, "_read_events", lambda: [])
     body: dict[str, Any] = json.loads(bytes(asyncio.run(server.alarms()).body))
     assert body["notes"] == ["reboot required"] and body["active"] == []
+
+
+@pytest.mark.parametrize("missing", ["standby", "error", "removed"])
+@pytest.mark.parametrize("prior_success", [False, True])
+def test_duplicate_smart_identity_stays_ambiguous_across_polls(
+    tmp_path: Path, missing: str, prior_success: bool
+) -> None:
+    import server
+    from tests.collector.test_collect import collect, smart
+
+    def report(passed: bool, success: int | None = None) -> dict[str, Any]:
+        return {
+            "serial_number": "DUP",
+            "model_name": "drive",
+            "device": {"protocol": "ATA"},
+            "smart_status": {"passed": passed},
+            "power_on_time": {"hours": 500},
+            "ata_smart_self_test_log": {
+                "standard": {
+                    "count": int(success is not None),
+                    "table": []
+                    if success is None
+                    else [
+                        {
+                            "type": {"value": 2},
+                            "status": {"value": 0},
+                            "lifetime_hours": success,
+                        }
+                    ],
+                }
+            },
+        }
+
+    previous: dict[str, Any] = {}
+    memory: dict[str, Any] = {}
+    tick = 0
+
+    def poll(
+        drives: dict[str, tuple[int, dict[str, Any]]], boot: str = "boot-1"
+    ) -> list[dict[str, Any]]:
+        nonlocal previous, tick
+        # Fresh capture directory each time: a removed disk leaves no old inputs.
+        stage = tmp_path / f"capture-{tick}"
+        files: dict[str, str | None] = {
+            "out/state.json": json.dumps(previous),
+            "boot_id": boot,
+        }
+        for name, (rc, data) in drives.items():
+            files.update(smart(stage, name, rc, data))
+        previous, rc, stderr = collect(stage, files)
+        assert rc == 0, stderr
+        events = server.observe_alarms(
+            memory,
+            "state",
+            previous["alarm_items"],
+            previous["checked"],
+            1000 + tick * 900,
+            boot,
+        )
+        tick += 1
+        return events
+
+    if prior_success:
+        poll({"sda": (0, report(False, 100))})
+    retained = previous.get("smart_long_tests", {})
+    poll({"sda": (0, report(False)), "sdb": (0, report(True))})
+    assert previous["smart_ambiguous_serials"] == ["DUP"]
+    failed_key = "smart/boot:boot-1/dev:sda/health"
+    assert failed_key in memory["state"]["alarms"]
+    # Even a newly observed success cannot re-enable shared retention once the
+    # duplicate sleeps. Direct test results remain available for this disk.
+    poll({"sda": (0, report(False, 490)), "sdb": (3, {})})
+    assert previous["drives"][0]["self_tests"]["age_powered_hours"] == 10
+    assert previous["smart_long_tests"] == retained
+    drives: dict[str, tuple[int, dict[str, Any]]] = {"sdb": (0, report(True))}
+    if missing != "removed":
+        drives["sda"] = (3 if missing == "standby" else 2, {})
+    events = poll(drives)
+    assert not any(e["event"] == "cleared" for e in events)
+    assert memory["state"]["alarms"][failed_key]["unchecked_since"]
+    tests = next(d for d in previous["drives"] if d["device"] == "sdb")["self_tests"]
+    assert tests["last_successful_long"] is None
+    assert tests["age_powered_hours"] is None and tests["overdue"] is None
+    assert previous["smart_ambiguous_serials"] == ["DUP"]
+    # The actual disk returning healthy can clear its own scoped occurrence.
+    events = poll({"sda": (0, report(True)), "sdb": (3, {})})
+    assert any(e["event"] == "cleared" and e["key"] == failed_key for e in events)
+    if prior_success:
+        assert "unchecked_since" in memory["state"]["alarms"]["smart/DUP/health"]
+    # Reboot and device-letter reuse must not claim recovery of the old disk.
+    poll({"sda": (0, report(False))})
+    events = poll({"sda": (0, report(True))}, boot="boot-2")
+    assert not any(e["event"] == "cleared" for e in events)
+    assert "unchecked_since" in memory["state"]["alarms"][failed_key]
+    assert previous["smart_ambiguous_serials"] == ["DUP"]
