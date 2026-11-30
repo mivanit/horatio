@@ -16,6 +16,7 @@ in it, including in target URLs.** The root collector has its own configuration 
 |---|---|
 | `title`, `title_emoji` | Page title and heading. |
 | `ping_targets` | `[{"address": "host"}]`, pinged every poll and recorded to history. |
+| `hidden_cards` | Card ids hidden by default, e.g. `["swap", "gpu-mem"]`; see [choosing cards](#choosing-cards). |
 
 ## Service checks
 
@@ -484,7 +485,24 @@ to new records only.
 
 ## Browser settings and themes
 
-Poll interval, chart length, grid columns, card order, and theme live in the browser.
+Poll interval, chart length, grid columns, card order, card visibility, and theme
+live in the browser.
+
+### Choosing cards
+
+Every card has an **×** in its header, beside the history button, that hides it.
+**Cards** in the toolbar lists the cards with a checkbox each, to show or hide any
+of them; cards this host cannot provide are not listed.
+
+`hidden_cards` in `config.json` sets the default for every browser: a list of card
+ids, empty by default. An id is the card's `data-card-id` in `index.html`, such as
+`cpu-cores`, `network-interfaces`, `swap`, `gpu-mem` or `ip-info`; unknown ids are
+ignored. The browser remembers only the cards changed there, so a card you have
+not touched keeps following the config. **Reset Layout** forgets the browser's
+choices and returns to the config's defaults.
+
+Hiding is display only. A hidden card's data is still collected and recorded, its
+history is unaffected, and it is left out of the connection status.
 
 The toolbar's Theme picker lists the CSS files in `themes/`. Horatio ships `light`,
 `classic`, `high-contrast`, `print` (also for e-ink), and `phosphor`. Any other

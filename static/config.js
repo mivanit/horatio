@@ -235,7 +235,7 @@ function updateConnectionStatus() {
   const spinner = statusEl.querySelector('.spinner');
   const tooltip = document.getElementById('status-tooltip');
 
-  const cards = Object.entries(cardStatus);
+  const cards = Object.entries(cardStatus).filter(([cardId]) => !userHiddenCards.has(cardId));
   const working = cards.filter(([, s]) => s.ok).length;
   const total = cards.length;
 
@@ -263,6 +263,10 @@ function updateConnectionStatus() {
     }
   }
 }
+
+// Cards the user has hidden (applyCardVisibility): off the page and out of the
+// status above, though still polled and recorded.
+const userHiddenCards = new Set();
 
 // Something is actually bad (failed drive, degraded array, an alarm): red box.
 // Independent of no-data (fetch failure) and warning (threshold); red wins on screen.
@@ -629,6 +633,7 @@ async function fetchEndpointList() {
 }
 
 function hideUnavailableCards() {
+  applyCardVisibility();   // config.json is loaded by now: its hidden_cards apply
   // Starts hidden in index.html (no targets is the default), shown here.
   const services = document.querySelector('[data-card-id="services"]');
   if (services) services.style.display = servicesConfigured() ? '' : 'none';
@@ -650,6 +655,49 @@ function hideUnavailableCards() {
     button.style.display = historyMetricAvailable(button.dataset.historyMetric) ? '' : 'none';
   });
 
+  updateConnectionStatus();
+}
+
+// Which cards are shown. config.json hidden_cards is the host's default; this
+// browser remembers only the cards changed here (localStorage cardVisibility,
+// {id: shown}), so a card never touched keeps following the config. Hiding uses
+// a class, never style.display, which belongs to the availability checks above.
+let cardChoices = null;   // loaded on first use
+function cardVisibilityChoices() {
+  if (cardChoices === null) {
+    try {
+      const saved = JSON.parse(lsGet('cardVisibility'));
+      cardChoices = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch (e) {
+      cardChoices = {};
+    }
+  }
+  return cardChoices;
+}
+function cardShown(cardId) {
+  const choice = cardVisibilityChoices()[cardId];
+  if (typeof choice === 'boolean') return choice;
+  return !(Array.isArray(dashboardConfig.hidden_cards) && dashboardConfig.hidden_cards.includes(cardId));
+}
+function applyCardVisibility() {
+  userHiddenCards.clear();
+  document.querySelectorAll('.grid .card[data-card-id]').forEach(card => {
+    const shown = cardShown(card.dataset.cardId);
+    card.classList.toggle('card-user-hidden', !shown);
+    if (!shown) userHiddenCards.add(card.dataset.cardId);
+  });
+}
+function setCardShown(cardId, shown) {
+  cardVisibilityChoices()[cardId] = shown;
+  lsSet('cardVisibility', JSON.stringify(cardChoices));
+  applyCardVisibility();
+  updateConnectionStatus();
+}
+// Back to the config's defaults (Reset Layout).
+function resetCardVisibility() {
+  cardChoices = {};
+  lsRemove('cardVisibility');
+  applyCardVisibility();
   updateConnectionStatus();
 }
 
@@ -860,7 +908,20 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
 
   const isPreset = options.some(o => o.value === currentValue);
 
-  options.forEach(({ value, label }) => {
+  options.forEach(({ value, label, checked }) => {
+    if (typeof checked === 'boolean') {
+      // A checklist entry toggles in place; the picker stays open for the next.
+      const item = document.createElement('label');
+      item.className = 'dropdown-picker-item dropdown-picker-check';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = checked;
+      box.addEventListener('change', () => onSelect(value, box.checked));
+      item.append(box, label);
+      picker.classList.add('dropdown-picker-checklist');
+      picker.appendChild(item);
+      return;
+    }
     const btn = document.createElement('button');
     btn.className = 'dropdown-picker-item';
     if (value === currentValue) btn.classList.add('active');

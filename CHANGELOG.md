@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Choose which cards are shown: an × on every card hides it, and Cards in the
+  toolbar lists them with checkboxes. `hidden_cards` in `config.json` sets the
+  default; the browser remembers its own changes, and Reset Layout returns to the
+  default. Hidden cards are still recorded and are left out of the connection status.
+
 - Use physical drive identities for SMART temperature history, keeping duplicate
   serials separate. Preserve AMD/Intel GPU identities in history and temperature
   readings, including machines that also have NVIDIA GPUs. Existing history is

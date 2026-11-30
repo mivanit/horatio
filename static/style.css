@@ -1481,6 +1481,54 @@ a.svc-label:hover { text-decoration: underline; }
   border-color: var(--color-accent);
 }
 
+/* Card visibility: the X beside a card's history button, and hidden cards.
+   A class, not style.display, which the availability checks own. */
+.card.card-user-hidden {
+  display: none !important;
+}
+
+.card-hide-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-faint);
+  font-size: 14px;
+  font-family: inherit;
+  line-height: 1;
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  padding: 0;
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+.card-hide-btn--push {
+  margin-left: auto;
+}
+
+.card-hide-btn:hover {
+  color: var(--text-secondary);
+  background: var(--border-color);
+  border-color: var(--border-subtle);
+}
+
+.dropdown-picker-checklist {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.dropdown-picker-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* History controls group in top bar */
 .history-controls-group {
   display: flex;

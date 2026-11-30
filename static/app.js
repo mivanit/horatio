@@ -3402,10 +3402,47 @@ historyLengthBtn.addEventListener('click', () => {
 
     const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.netInterfaces, charts.disk, charts.diskDrives, charts.ping];
     timeCharts.forEach(chart => chart.update());
+
+    // Shown cards go back to config.json's hidden_cards as well.
+    resetCardVisibility();
   }
 
   // Reset layout button handler
   document.getElementById('reset-layout-btn').addEventListener('click', resetCardOrder);
+
+  // Card visibility: an X on every card, beside its history button, and the top
+  // bar's Cards checklist to bring cards back.
+  document.querySelectorAll('.grid .card[data-card-id]').forEach(card => {
+    const header = card.querySelector(':scope > .card-header');
+    if (!header) return;
+    const button = document.createElement('button');
+    button.className = 'card-hide-btn';
+    button.textContent = '\u00d7';
+    button.title = 'Hide this card (Cards in the top bar shows it again)';
+    button.setAttribute('aria-label', 'Hide this card');
+    button.addEventListener('click', () => setCardShown(card.dataset.cardId, false));
+    const historyButtons = header.querySelectorAll(':scope > .history-btn');
+    if (historyButtons.length) historyButtons[historyButtons.length - 1].after(button);
+    else if (header.querySelector(':scope > .cache-info')) header.appendChild(button);
+    else {
+      // Nothing else pushes right here: sit where a history button would.
+      button.classList.add('card-hide-btn--push');
+      header.querySelector(':scope > h2').after(button);
+    }
+  });
+  document.getElementById('cards-select').addEventListener('click', e => {
+    createDropdownPicker(e.currentTarget, {
+      // Not the cards this host cannot provide (hidden by style.display).
+      options: Array.from(document.querySelectorAll('.grid .card[data-card-id]'))
+        .filter(card => card.style.display !== 'none')
+        .map(card => ({
+          value: card.dataset.cardId,
+          label: card.querySelector('h2')?.textContent || card.dataset.cardId,
+          checked: cardShown(card.dataset.cardId),
+        })),
+      onSelect: setCardShown,
+    });
+  });
 
   // Swap two cards in the DOM
   function swapCards(a, b) {
@@ -3485,6 +3522,7 @@ historyLengthBtn.addEventListener('click', () => {
   });
 
   restoreCardOrder();
+  applyCardVisibility();   // this browser's choices now; config.json's defaults once it loads
   initMaxColumns();
 
   // Set card-specific tooltips on history and refresh buttons
