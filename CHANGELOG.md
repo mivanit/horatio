@@ -61,6 +61,10 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Themes
 
+- The theme picker groups readable names into Everyday, Retro, Cinematic and
+  Accessibility, with palette swatches and a checkmark for the current theme.
+  Custom files remain discoverable. The list scrolls on short screens and supports
+  arrow keys, Home, End and Escape; saved theme choices keep their existing IDs.
 - Three more original retro/futuristic themes: Wiretap (violet and acid-green
   workstation), Vector (luminous geometric frames) and Afterglow (quiet charcoal
   with cyan seams). All use static CSS effects and keep plots and text sharp.
@@ -193,6 +197,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 - Sizes use binary units (KiB, MiB, GiB, TiB) on the dashboard, in charts and in
   `/text`; the numbers were already binary.
+- History axes display TiB above 2 TiB (or TB above 2 TB for decimal GB
+  series). This only changes axis labels; recorded values and tooltip units
+  stay unchanged.
 - Plugin warning and critical row text is coloured. Plugin documentation says
   plugin output is public and which labels are stored permanently.
 - The demo's space history shows an upload, a deletion kept by snapshots, and

@@ -2,7 +2,13 @@
 
 A theme is one CSS file in this folder, `themes/<name>.css`. The **Theme** picker
 in the toolbar lists every theme here; each browser remembers its own choice
-(localStorage key `horatioTheme`). "default" means no theme file.
+(localStorage key `horatioTheme`). **Default** means no theme file.
+
+Built-in themes have readable names and four palette swatches, grouped into
+Everyday, Retro, Cinematic and Accessibility. Additional theme files appear under
+Custom. The picker scrolls on short screens; arrow keys, Home and End move between
+options, Enter selects, and Escape closes it and returns focus to the trigger.
+Display names do not change filenames or saved theme IDs.
 
 - **Name**: letters, digits, `_` and `-` only, and not `default`. Other files
   are ignored.
@@ -21,7 +27,7 @@ in the toolbar lists every theme here; each browser remembers its own choice
 
 All themes use local styling and installed fonts; none downloads artwork or fonts.
 
-| Picker name | Appearance |
+| Theme ID | Appearance |
 | --- | --- |
 | `default` | Dark monochrome surfaces, colorful data |
 | `light` | The default layout on white |
@@ -58,7 +64,7 @@ their status colors, even when the decorative palette uses several accents.
 ## Checking themes
 
 The normal test suite checks variables, small-text/value-scale contrast, theme
-discovery, and JavaScript behavior. The real-browser check uses Node
+discovery, palette previews against their CSS, and JavaScript behavior. The real-browser check uses Node
 18+ and an installed Chromium-family browser, with no browser automation package.
 It runs the synthetic demo on a temporary loopback port, never the live backend.
 The Checks workflow enables it in the Python 3.13 job using the runner's Chrome
@@ -83,6 +89,8 @@ downloads dependencies or accesses real metrics.
 Every discovered theme is checked at 360, 420, 768, 1024 and 1480px widths,
 including live, history and plugin charts, actual stylesheet loading, picker
 entries, keyboard focus, overflow, warning/error states, and motion preferences.
+It also checks picker groups, swatches, arrow/Home/End navigation, Escape focus
+restoration, and scrolling to the final option on a 568×320 landscape screen.
 The grid uses one column through 900px and at most two through 1200px, preserving
 a saved one-column choice and restoring the requested count on larger screens.
 Classic frame geometry, its status field and focus ring, and Ripple's low-cost/reduced-transparency

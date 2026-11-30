@@ -123,6 +123,30 @@ async function main() {
   await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
 
+  // Real Chart.js must recalculate display units when a large series is hidden.
+  assert(await evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.id = 'capacity-axis-test'; document.body.append(canvas);
+    const records = [{ timestamp: '2026-11-30T12:00:00Z', zfs: { pools: [
+      { id: 'small', name: 'small', used_bytes: 1024 ** 4 },
+      { id: 'large', name: 'large', used_bytes: 3 * 1024 ** 4 }
+    ] } }];
+    const original = JSON.stringify(records);
+    const chart = createHistoryChart(canvas.id, 'zfs', records, 'used_gb');
+    const large = chart.data.datasets.findIndex(ds => ds.label === 'large');
+    const title = () => chart.scales.y.options.title.text;
+    const expanded = title() === 'TiB' && chart.data.datasets[large].data[0] === 3072;
+    const ticks = chart.scales.y.ticks;
+    const formatted = ticks.every((tick, i) => tick.label === axisNumber(tick.value / 1024, i,
+      ticks.map(t => ({ value: t.value / 1024 }))));
+    chart.setDatasetVisibility(large, false); chart.update('none');
+    const reduced = title() === 'GiB';
+    chart.setDatasetVisibility(large, true); chart.update('none');
+    const restored = title() === 'TiB';
+    chart.destroy(); canvas.remove();
+    return expanded && formatted && reduced && restored && JSON.stringify(records) === original;
+  })()`), 'capacity axes change units without changing data');
+
   for (const theme of themes) {
     activeTheme = theme;
     await viewport(1480, 1100);

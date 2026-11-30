@@ -453,6 +453,28 @@ function testDiskAccountingHistory() {
   assert.equal(context.formatBytes(1024**2), '1.0 MiB');
   assert.equal(context.formatBytes(4e12), '3.6 TiB', 'a 4 TB drive reads in TiB, not 3725.3 GiB');
 
+  evaluate(context, between(charts, 'function axisNumber', '// Every history card'));
+  for (const [unit, base, largeUnit] of [['GiB', 1024, 'TiB'], ['GB', 1000, 'TB'], ['MB/s', 1000, 'MB/s']]) {
+    context.HISTORY_METRICS.zfs = { perDevice: true, fieldSelect: [{ key: 'used_gb', unit: ' ' + unit }] };
+    const chart = context.createHistoryChart('canvas', 'zfs', [{
+      timestamp: '2026-11-27T12:00:00Z',
+      zfs: { pools: [{ id: 'tank', name: 'tank', used_bytes: 3 * base * 1024**3 }] },
+    }], 'used_gb');
+    const y = chart.options.scales.y;
+    const data = JSON.stringify(chart.data);
+    for (const [max, expectedUnit] of [[2 * base, unit], [3 * base, largeUnit], [base, unit]]) {
+      y.afterDataLimits({ max, options: y });
+      assert.equal(y.title.text, expectedUnit, 'strict threshold; changing the range resets the unit');
+      const divisor = expectedUnit === unit ? 1 : base;
+      const ticks = [0, base / 2, base].map(value => ({ value }));
+      assert.equal(y.ticks.callback(base / 2, 1, ticks), context.axisNumber(base / 2 / divisor, 1,
+        ticks.map(t => ({ value: t.value / divisor }))), 'tick precision follows the displayed step');
+    }
+    assert.equal(JSON.stringify(chart.data), data, 'axis labels never convert chart data');
+    assert(chart.options.plugins.tooltip.callbacks.label({ dataset: chart.data.datasets[0], parsed: { y: 3 * base } }).endsWith(' ' + unit),
+      'tooltips still label their original units explicitly');
+  }
+
 }
 
 function testNetworkAccounting() {

@@ -841,6 +841,17 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         min: metricInfo.seriesDict ? undefined : 0, stacked: false,
         ticks: { ...CHART_TICK, callback: axisNumber },
         title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
+        afterDataLimits: scale => {
+          // Change labels only; data and tooltips keep their original units.
+          // Re-evaluate when the range or visible series changes.
+          const unit = displayUnit.trim();
+          const base = unit === 'GiB' ? 1024 : unit === 'GB' ? 1000 : 0;
+          const divisor = base && scale.max > 2 * base ? base : 1;
+          scale.options.title.text = divisor === 1 ? unit : unit === 'GiB' ? 'TiB' : 'TB';
+          scale.options.ticks.callback = divisor === 1 ? axisNumber
+            : (value, i, ticks) => axisNumber(value / divisor, i,
+              ticks.map(tick => ({ value: tick.value / divisor })));
+        },
         afterFit: scale => { scale.width = HISTORY_AXIS_WIDTH; },
         grid: CHART_GRID
       }
