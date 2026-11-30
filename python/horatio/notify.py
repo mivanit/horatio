@@ -214,7 +214,8 @@ def _event_line(
     reason: Any = event.get("reason")
     if kind == "reopened" and reason == "evidence_unavailable":
         return None
-    if (kind == "raised" and not event.get("initial")) or kind == "reopened":
+    check_failed = event.get("source") == "dashboard" and event.get("key") == "filesystem/checks"
+    if (kind == "raised" and (not event.get("initial") or check_failed)) or kind == "reopened":
         returned: bool = kind == "reopened" and reason == "fault_returned"
         if not returned and repeats is not None and repeats.quiet(event, now):
             return f"{'Warning' if warning else 'Alarm'} again: {text}", 2

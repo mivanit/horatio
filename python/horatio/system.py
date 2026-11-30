@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from collections.abc import Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any, BinaryIO, Final
 
@@ -400,7 +401,6 @@ def _shape_fs(
         raise ValueError("Invalid filesystem row or identity/path field")
     mountinfo = storage.MOUNTINFO_PATH.read_text()
     fs_entries = _drop_hidden_mounts(fs_entries, mountinfo)
-    _add_inode_usage(fs_entries)
     cached = _zfs_cache.get("data")
     fresh = bool(cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC)
     current_datasets = cached[1].get("datasets", []) if cached else []
@@ -410,6 +410,7 @@ def _shape_fs(
     rows = storage.filesystem_rows(
         fs_entries, core.FILESYSTEM_CONFIG, datasets, mountinfo
     )
+    _add_inode_usage(rows)
     observed_rates = rates.read(ZFS_KSTAT_ROOT)
     for row in rows:
         if row.get("fs_type") == "zfs":
@@ -425,6 +426,51 @@ def _shape_fs(
                 )
             )
     return rows
+
+
+FILESYSTEM_READ_TIMEOUT: Final[float] = 10.0
+_filesystem_read_lock = asyncio.Lock()
+_filesystem_work: Future[list[dict[str, Any]]] | None = None
+
+
+async def filesystem_rows(
+    entries: list[dict[str, Any]], rates: storage.DatasetRates
+) -> list[dict[str, Any]]:
+    """Bound filesystem work for live reads, recording and alarms alike.
+
+    A kernel filesystem call cannot be cancelled. Keep at most one worker, outside
+    asyncio's shared executor, so a stuck mount cannot exhaust the threads used by
+    alarm persistence. Late results are discarded; a later request retries once
+    the worker returns. A daemon worker cannot prevent process shutdown.
+    """
+
+    async def collect() -> list[dict[str, Any]]:
+        global _filesystem_work
+        async with _filesystem_read_lock:
+            if _filesystem_work is not None and not _filesystem_work.done():
+                raise TimeoutError
+            work: Future[list[dict[str, Any]]] = Future()
+            _filesystem_work = work
+
+            def read() -> None:
+                try:
+                    work.set_result(_shape_fs(entries, rates))
+                except BaseException as error:
+                    work.set_exception(error)
+
+            threading.Thread(target=read, name="filesystem-read", daemon=True).start()
+            pending = asyncio.wrap_future(work)
+            # Retrieve a late exception even if this request has timed out.
+            pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            return await asyncio.shield(pending)
+
+    try:
+        return await asyncio.wait_for(collect(), FILESYSTEM_READ_TIMEOUT)
+    except TimeoutError:
+        raise TimeoutError(
+            f"Filesystem collection exceeded {FILESYSTEM_READ_TIMEOUT:g}s; "
+            "a filesystem may be stuck. Capacity and inode checks are unavailable."
+        ) from None
 
 
 def _gpu_mem_fields(st: dict[str, Any]) -> dict[str, float | None]:
@@ -1133,9 +1179,7 @@ async def refresh_filesystem_capacity(raised: dict[str, str] | None = None) -> N
                 f"{core.state.glances_url}/api/4/fs", timeout=10.0
             )
             response.raise_for_status()
-            rows = await asyncio.to_thread(
-                _shape_fs, response.json(), _alarm_dataset_rates
-            )
+            rows = await filesystem_rows(response.json(), _alarm_dataset_rates)
         found = hostcheck.filesystem_capacity(rows, core.FILESYSTEM_ALARMS, raised)
         found.checked.append(FILESYSTEM_CHECK_KEY)
         _filesystem_check_failures = 0
@@ -1181,8 +1225,8 @@ async def proxy_fs(request: Request) -> Response:
                 f"{glances_url}/api/4/fs", timeout=10.0
             )
             if resp.status_code == 200:
-                body: str = await asyncio.to_thread(
-                    lambda: json.dumps(_shape_fs(resp.json(), _live_dataset_rates))
+                body: str = json.dumps(
+                    await filesystem_rows(resp.json(), _live_dataset_rates)
                 )
                 return Response(content=body, media_type="application/json")
             return Response(

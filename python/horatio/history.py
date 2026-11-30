@@ -293,8 +293,7 @@ async def collect_history_sample(
         )
         fs_data: list[dict[str, Any]] = []
         try:
-            fs_data = await asyncio.to_thread(
-                system._shape_fs,
+            fs_data = await system.filesystem_rows(
                 await fetch_metric("fs", []),
                 system._live_dataset_rates if live else system._recorded_dataset_rates,
             )

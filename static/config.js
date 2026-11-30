@@ -200,6 +200,7 @@ Chart.defaults.color = getCssColor('--text-muted');
 Chart.defaults.borderColor = getCssColor('--border-color');
 Object.assign(Chart.defaults.plugins.tooltip, {
   animation: { duration: motionEnabled() ? 100 : 0 },
+  animations: { opacity: { duration: motionEnabled() ? 100 : 0 } },
   backgroundColor: getCssColor('--bg-card'),
   borderColor: getCssColor('--border-color'),
   borderWidth: 1,
@@ -564,7 +565,7 @@ const HISTORY_METRICS = {
   },
   'drive-usage': {
     name: 'Filesystems / Datasets',
-    help: 'Used space includes children and snapshots for ZFS datasets when recorded; parent and child usage overlaps, so do not sum it. Reported used / referenced keeps the original filesystem reading. Legacy traces keep their original reported usage and cannot reconstruct dataset-inclusive totals. Unmounted datasets are included. Available space may be shared; missing measurements remain gaps.',
+    help: 'Used space includes children and snapshots for ZFS datasets when recorded; parent and child usage overlaps, so do not sum it. Older records may lack this measurement, leaving gaps even alongside newer points. Choose Reported used / referenced to see their original filesystem readings; inclusive totals cannot be reconstructed from them. Unmounted datasets are included. Available space may be shared; missing measurements remain gaps.',
     color: getCssColor('--color-download'),
     unit: ' GiB',
     perDevice: true,
