@@ -45,8 +45,8 @@ download, settings changes, and alarm closure/review (stored hashed in `.passwor
 | Network Processes | `nethogs`, plus `--grant-capabilities` (see [Process permissions](#process-permissions)) |
 | Disk I/O Processes | `sysstat` (`pidstat`); with `--grant-capabilities` it shows every process, not just the service user's |
 | System Mail | a local MTA delivering root's mail to the service user's spool: `postfix` ("Local only") plus `bsd-mailx`, with `root: <user>` in `/etc/aliases` and `newaliases` |
-| Temperatures, Fan Speeds, Power | nothing extra on most boxes: the dashboard reads Linux hwmon itself (`hwmon.py`; no root, no collector): every chip's temperatures, fans and power, e.g. an AMD CPU's power estimate or an ACPI power meter. A desktop board's fan chip often needs its Super I/O driver loaded first (`sudo sensors-detect`, then the module it names in `/etc/modules-load.d/`); the Hardware card says so when a desktop has no fan readings. The root collector adds what needs root (below) |
-| Hardware health, Drive Health, BMC fans/temps/watts, CPU/DRAM watts | the root collector (`--collector`): `smartmontools` (required: without it the Hardware card alarms); optionally `ipmitool` + a BMC for fans/temps/system watts, Intel RAPL for CPU/DRAM watts and `nvidia-smi` for GPU memory temperatures and thermal alarms, skipped when absent. See [`collector/README.md`](../collector/README.md) |
+| Temperatures, Fan Speeds, Power | nothing extra on most boxes: the dashboard reads Linux hwmon itself (`hwmon.py`; no root, no collector): every chip's temperatures, fans and power, e.g. an AMD CPU's power estimate or an ACPI power meter. A desktop board's fan chip often needs its Super I/O driver loaded first (`sudo sensors-detect`, then the module it names in `/etc/modules-load.d/`); the Alarms card says so when a desktop has no fan readings. The root collector adds what needs root (below) |
+| Hardware alarms (Alarms card), Drive Health, BMC fans/temps/watts, CPU/DRAM watts | the root collector (`--collector`): `smartmontools` (required: without it the Alarms card alarms); optionally `ipmitool` + a BMC for fans/temps/system watts, Intel RAPL for CPU/DRAM watts and `nvidia-smi` for GPU memory temperatures and thermal alarms, skipped when absent. See [`collector/README.md`](../collector/README.md) |
 
 ## Process permissions
 
@@ -80,8 +80,9 @@ On a checkout that follows main (or one from before `--update` existed, once), t
 and re-installs the collector when it is installed on this box (its first run is synchronous,
 a minute or three on a box with many drives). The optional-tool offers repeat until the tool
 is installed, or pass `--no-optional`. Pass `--grant-capabilities` on updates only if you want to
-(re)apply the process permissions; a package upgrade of nethogs or sysstat drops them. `config.json`, `/etc/horatio/config.json`, `.password`
-and `logs/` are never touched.
+(re)apply the process permissions; a package upgrade of nethogs or sysstat drops them. `config.json`, `/etc/horatio/config.json`, `.password`,
+`logs/` and your own files in `plugins/` are never touched (only `plugins/README.md`
+and `plugins/examples/` are shipped).
 
 After pulling a source update, run the installer before restarting the service.
 The Python entrypoint is `python/server.py`, a launcher for the `horatio` package
@@ -121,7 +122,7 @@ For release creation, see [Development](development.md#releases).
 
 Removes the service, the collector's units, scripts and snapshots, and the file
 capabilities on `nethogs` and `pidstat` (see [Process permissions](#process-permissions)). The checkout, its
-`config.json`, `logs/` and `/etc/horatio/config.json` stay; delete them by hand.
+`config.json`, `logs/`, `plugins/` and `/etc/horatio/config.json` stay; delete them by hand.
 
 ## Access and security
 
@@ -149,6 +150,13 @@ The password does not protect the dashboard or ordinary JSON endpoints. Set it
 with `uv run python python/server.py --set-password`; it is stored hashed in
 `.password`. See [API authentication](api.md#authentication) for scripts.
 `config.json` is served to visitors: do not put passwords or tokens in it.
+
+[Plugin cards](../plugins/README.md) run scripts from `plugins/` as the service user,
+with all of its access: they can read the checkout, reach the network, and write
+under `logs/`, including `logs/alarm-actions/`, which closes alarms. Install only
+scripts you trust. Horatio checks what a script prints, but a script's stdout and
+stderr appear in `/api/plugin-cards` when it fails, unauthenticated: a plugin must
+never print a secret.
 
 ## Terminal
 
@@ -255,7 +263,7 @@ each gives in `alarm_items`) and the server's own fan rules and host checks. Eac
 
 An alarm that is absent only because it could not be looked at (a failing drive that is
 asleep, a BMC that timed out, a fan that stopped answering) is kept, not cleared; the
-Hardware card shows it as "not re-checked". The 60 s snapshot's alarms and the fan rules
+Alarms card shows it as "not re-checked". The 60 s snapshot's alarms and the fan rules
 must be checked and absent under the current rules three times in a row to clear.
 The 15-minute snapshot's alarms clear after one checked observation without the
 alarm; they do not use the three-observation rule.
@@ -278,7 +286,7 @@ stopped while the server was running. Service outages are not repeated here;
 `services.jsonl` has every check.
 
 After deliberately removing, replacing or repairing hardware, use **Close unchecked alarm** beside its
-held alarm on the Hardware card. It requires the dashboard password set with
+held alarm on the Alarms card. It requires the dashboard password set with
 `uv run python python/server.py --set-password`. Retirement removes that occurrence
 from current concerns and preserves its event history; a new observation of the
 fault raises a new alarm. Ordinary active faults cannot be retired. If the alarm changes
@@ -327,7 +335,7 @@ If previously reviewed evidence cannot be re-checked, its held row shows
 "Previously reviewed" and the saved note alongside the unchecked warning.
 This remembers the investigation without implying a fresh successful check.
 
-The **H** or **Alarm history** button on Hardware health opens the full-width
+The **H** or **Alarm history** button on the Alarms card opens the full-width
 history card. It shares time-range controls with the other history cards.
 Select an alarm lane to read its dated events and notes. Expand an event for its
 original reading, first-observed time and observed duration. Notes stay visible;
@@ -340,7 +348,7 @@ the symbol key does not. Focus on an alarm lane follows that lane when rows
 reorder. Losing focus inside the expanded details is an accepted limitation.
 
 The history card is a fetched snapshot, not a live view: its concerns show an
-**As of** time and update when you refresh the card. The small Hardware card
+**As of** time and update when you refresh the card. The small Alarms card
 continues to follow live polling. Markers show recorded events, not continuous
 healthy/unhealthy intervals. Concerns are shown separately from the timeline,
 including those first observed before the selected range. Clearing, operator

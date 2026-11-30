@@ -1109,7 +1109,7 @@ function testHardwareSince() {
   assert(html().includes('Alarm history') && html().includes('previously fetched'));
   context.historyMetricAvailable = metric => metric === 'alarms';
   context.renderHardwareError();
-  assert(html().includes('Error loading hardware health') && html().includes(' cleared: x'));
+  assert(html().includes('Error loading alarms') && html().includes(' cleared: x'));
   assert(html().includes('class="history-settings-btn" data-history-metric="alarms"'));
   assert.equal(header(), '--', 'cached history does not imply current health');
   assert.equal(context.statuses.hardware, false, 'failed current health retains the error state');

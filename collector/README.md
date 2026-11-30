@@ -1,4 +1,4 @@
-# collector — the root side of Horatio's hardware cards
+# collector — the root side of Horatio's hardware alarms and Drive Health
 
 The web process runs as an ordinary user and never touches `smartctl`, `ipmitool` or root-only
 sysfs. Two small root scripts do, on systemd timers, and write JSON snapshots the dashboard (and,
@@ -12,7 +12,7 @@ if you want one, a login MOTD script) only read:
 The collectors read only what needs root. Everything world-readable is read by the dashboard
 itself: Linux hwmon temperatures, fans and power (`hwmon.py`, served as `/api/4/sensors`), and
 the fan alarms from config.json `fans`, served in `/api/alarms` and shown on the
-Hardware card next to the collectors' alarms.
+Alarms card next to the collectors' alarms.
 
 ```bash
 sudo bash install.sh   # scripts -> /usr/local/bin, units -> /etc/systemd/system, config once
@@ -98,7 +98,7 @@ non-command processing can still hit the service limit. Snapshot `ts` is the
 capture start, so earlier observations do not acquire a fresh completion time.
 
 `alarms` in the two snapshots is the single rule set: the scripts decide what is a problem and
-emit one string per finding; the dashboard's Hardware card (and any MOTD script) prints both
+emit one string per finding; the dashboard's Alarms card (and any MOTD script) prints both
 lists and adds no rules of its own. The card counts the 60 s file's alarms only while that file
 is fresh; a stale or missing one shows as "sensors stale" (alarms unknown), never as clear.
 `info` carries non-problems worth knowing (a drive in standby, a scrub in progress,

@@ -5,6 +5,21 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Plugin cards: put a script in `plugins/`, add it to `plugin_cards` in
+  `config.json`, and its JSON output becomes cards with values, meters, charts of
+  several traces, text rows and a warning or critical level. Cards at warning or
+  critical are listed in `/api/alarms` (source `plugin_cards`), and entries with
+  `history: true` record a `plugin_cards` history field. A failing script shows its
+  error on the card, and `/api/plugin-cards` reports what broke, with an excerpt of
+  its output. `plugins/README.md` is the contract; `plugins/examples/` has a load
+  average script and a JSON-over-HTTP fetcher. Python backend only.
+- The "Hardware health" card is now "Alarms": it also lists service-check and
+  plugin-card alarms, tagged with where they come from. Its id stays `hardware`,
+  so saved layouts and `hidden_cards` are unaffected.
+- On the Alarms card, alarms with warning severity are orange instead of red, and
+  a card with only warnings is orange. Existing ZFS capacity and snapshot warnings,
+  already orange on the ZFS card, change colour here too.
+
 - HTTP service alarms remain enabled by default. Set `"alarm": false` on an
   `http_targets` entry to opt out while retaining checks and outage history.
   This corrects the opt-in default described in commit `dee9e77`.

@@ -175,11 +175,23 @@ tokens. Both capability objects contain `supported` and `password_configured`
 booleans. Availability does not guarantee an individual row is actionable.
 
 The sources are `state` (the 15-minute snapshot), `sensors` (the 60-second
-snapshot), `dashboard` (fan rules and host checks), and
-`services` (a down target, counted while the checks are fresh).
+snapshot), `dashboard` (fan rules and host checks), `services` (a down target
+unless it has `"alarm": false`, counted while the checks are fresh), and
+`plugin_cards` (a [plugin card](#get-apiplugin-cards) at warning or critical).
+`sources.services.alarms` counts the targets that can raise one.
+Rows can carry `severity` (`warning` or `critical`); a row without it is critical.
 Fresh sources supply `active`/`held`/`reviewed`; unavailable sources supply
 `last_known` from retained evidence. Source loss does not mutate alarm occurrences
-or emit recovery events. The Hardware card and alarm history use this same response.
+or emit recovery events. The Alarms card and alarm history use this same response.
+
+Service and plugin-card rows have no event log, retirement or review. A plugin
+card's row has `key: "card/<entry>.<card>"`, `since` when its level last changed,
+and `initial: true` when it was already alarming at the entry's first good run
+since the server started. When the script then fails, the card's last alarming
+state moves to `last_known` with `last_observed`. `sources.plugin_cards` has
+`status` (`ok` while any entry has a good run, `pending` before any has, else
+`error`), `ts` (the oldest latest good run), `cards`, and `partial: true` when
+some entry is failing or pending.
 
 `since` is epoch seconds from the server's alarm history; for a service outage it
 is the first failed check. `initial: true` means an alarm was already present when
@@ -305,6 +317,7 @@ the card and `/text` show the old results as stale. Each target has:
 | Field | Meaning |
 |---|---|
 | `ok` | Whether the check passed; `null` before its first check. |
+| `alarm` | Whether a failed check is listed in `/api/alarms` (the target's `"alarm"`, default `true`). |
 | `status`, `ms`, `error`, `checked` | HTTP status, request duration, error, and check time. |
 | `down_since` | Epoch of the first failed check in the current outage, at most a week back; `null` when up. |
 | `uptime` | `{up, checks}` counts over the last `1`, `24`, and `168` hours. `checks: 0` means nothing was checked in that window. |
@@ -315,6 +328,49 @@ The outage grid, taking `hours` (default 24). For each target, `count` pairs of
 `[passed, failed]` checks, one per `bucket_sec` seconds from `start`, with at most
 300 buckets. `[0, 0]` means no checks in that bucket. `truncated: true` means the
 log could not be read back as far as `start`.
+
+## Plugin cards
+
+Python backend only. Configure entries with [`plugin_cards`](configuration.md#plugin-cards);
+the script contract is [plugins/README.md](../plugins/README.md).
+
+### `GET /api/plugin-cards`
+
+Always 200 and read-only: it answers from memory and never starts a run.
+
+| Field | Meaning |
+|---|---|
+| `now` | Server time, epoch seconds. |
+| `entries` | Per entry id: `{status, detail, ts, duration_ms, failure}` for its latest run. |
+| `cards` | Every card, in config order and then the script's order. |
+
+An entry's `status` is `pending` (no run has finished since the server started),
+`ok`, or `error` with `detail`. A loop that misses its own deadline reads as
+`error` with `detail: "runner stalled"`. `failure` is `null` after a good run;
+after a failed one it is a report meant for debugging:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `not_found`, `not_executable`, `spawn_failed`, `timeout`, `exit_status`, `output_too_large`, `invalid_json`, `invalid_output`, `script_error`, or `runner_stalled`. |
+| `where`, `problem`, `got` | For `invalid_output`: the path into the output (`cards[0].series.depth.value`), the rule broken, and the value found, as JSON. For `invalid_json`: the parser's line and column and its message. |
+| `argv`, `exit_code` | The configured plugin and arguments; the exit status, `null` when the run was killed. |
+| `stdout`, `stdout_bytes`, `stdout_truncated` | The first 4 KiB the script printed, its full size, and whether it was cut. |
+| `stderr`, `stderr_truncated` | The first 2 KiB of its error output. |
+| `contract` | A link to the output rules. |
+
+Both excerpts are visible to anyone who can open the dashboard; a plugin must
+not print secrets to either.
+
+Each card has `id` (`<entry>.<card>`; a placeholder for an entry with no good run
+yet has the bare entry id), `entry`, `title`, `plugin`, `interval`, `history`,
+`wide`, `status`, `detail` and `ts` (when the entry's latest run started). A card
+whose `status` is `ok` also has `level` (`ok`, `warning` or `critical`),
+`level_since`, `summary`, `series` (`{<key>: {value, label, unit}}`), `widgets`
+(the layout, with defaults filled in), and `points`: its live chart window, up to
+240 runs, as aligned columns `{t: [...], <key>: [...]}` for the charted series,
+with one all-null row at the start of each outage. A failing entry's cards keep
+their title but have `level: null` and no values: a failed run is never shown
+with old values.
 
 ## History and recording settings
 
@@ -372,8 +428,15 @@ and rate caps, and [operations](operations.md) for stored files and merging hist
 
 One heavy field over the range, with `records` shaped as
 `[{timestamp, <name>}]`: `temps` for every sensor, or `processes` for per-process
-rows when process logging is enabled. The corresponding history cards request
-these fields separately. Takes `hours` and `since` like `/api/history`.
+rows when process logging is enabled, or `plugin_cards` for plugin entries with
+`history: true`. The corresponding history cards request these fields separately.
+
+A record's `plugin_cards` is `{schema: 1, cards: {<entry>.<card>: ...}}`. A card
+there is a reading (`{title, plugin, observed_at, level, series}`, written once per
+good run, with every series' value, label and unit), or a failure (`{title, plugin,
+status: "error", detail}`, while its entry is failing). A card absent from a record
+had no new reading; that says nothing about its health. Floats are rounded to six
+significant digits. Takes `hours` and `since` like `/api/history`.
 For schema-1 temperatures each row also includes `sensor_schema` and
 `sensor_meta.temps`, so it can be rendered without a live sensor inventory.
 
@@ -421,7 +484,8 @@ for installation, configuration paths, and service behavior.
 - `/api/4/*` reads Linux directly, without Glances. Supported names are `cpu`,
   `percpu`, `mem`, `memswap`, `network`, `fs`, `sensors`, `load`, `uptime`, and
   `system`; sensors provide temperatures. GPU, fan, power, host-alarm,
-  root-collector, service-check, and process endpoints described above are absent.
+  root-collector, service-check, plugin-card, and process endpoints described
+  above are absent.
 - `/api/network-io` has the Python shape with `accounting_basis: "default_route_v1"`:
   the counted interface is the one holding the default route, or those named by
   `network_io.include`. An unavailable total omits `in_mbps` and `out_mbps`.

@@ -1025,7 +1025,7 @@ function hardwareAlarmHistoryHTML() {
 
 function renderHardwareError() {
   const content = document.getElementById('hardware-content');
-  content.innerHTML = '<div class="info-item text-error">Error loading hardware health</div>' + hardwareAlarmHistoryHTML();
+  content.innerHTML = '<div class="info-item text-error">Error loading alarms</div>' + hardwareAlarmHistoryHTML();
   content.onclick = null;
   resetHardwareHeader();
   updateCardNoData('hardware', false);

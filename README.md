@@ -21,7 +21,7 @@ Choose a backend and installer for your platform:
 | OpenWrt / Lua | OpenWrt with UCI and uhttpd; installer adds Lua modules using apk or opkg, no build toolchain needed | `sh lua/install-openwrt.sh` |
 
 Both Lua versions provide CPU, memory, network, filesystems, temperatures, and
-history. GPU, fan/power, process, service-check, and hardware-alarm features need
+history. GPU, fan/power, process, service-check, plugin-card, and hardware-alarm features need
 the Python backend. See [Lua requirements](lua/README.md) for platform packages.
 
 On Python, most temperatures, fan speeds, and power readings come directly from
@@ -155,8 +155,9 @@ address filled in.
 ## Configuration
 
 Set the title, targets, history recording, thresholds, and supported sensor rules
-in `config.json` (Python) or `www/config.json` (Lua). HTTP service checks are
-Python-only. Restart the Python service after editing its config. Poll interval, chart
+in `config.json` (Python) or `www/config.json` (Lua). HTTP service checks and
+[plugin cards](plugins/README.md) (your own scripts in `plugins/`, shown as cards)
+are Python-only. Restart the Python service after editing its config. Poll interval, chart
 length, grid layout, card order, and theme live in the browser. Password-protected
 recording settings changed through the page revert to config on restart.
 

@@ -45,6 +45,40 @@ nothing, so its own downtime shows as “no checks”, not as an outage. Have tw
 watch each other. See the [API reference](api.md) for current results and outage
 history responses.
 
+## Plugin cards
+
+Python backend only. `plugin_cards` adds cards from your own scripts: each entry
+names a script in `plugins/`, which Horatio runs on a schedule and whose JSON
+output becomes one or more cards, with values, meters, charts, text rows, a
+warning or critical level, optional history, and rows on the Alarms card.
+Absent or `[]` adds none, which is the default. These have nothing to do with
+Glances plugins.
+
+```json
+"plugin_cards": [
+  {"id": "nas", "plugin": "examples/http-json.py", "title": "NAS", "interval": 30,
+   "history": true, "options": {"url": "http://nas.lan:8080/api/status"}}
+]
+```
+
+| Key | Meaning | Default | Range |
+|---|---|---|---|
+| `id` | Entry name: `[a-z0-9][a-z0-9_-]{0,31}`, unique. | required | |
+| `plugin` | File name in `plugins/`, or `examples/<name>`. | required | |
+| `title` | Title of a card that sets none. | the `id` | |
+| `interval` | Seconds between runs. | 60 | 10–86400 |
+| `timeout` | Seconds a run may take. | 10 | 1–60 |
+| `history` | Store the cards' values in the history file. | `false` | |
+| `args` | Command-line arguments (a list of strings; no shell). | `[]` | |
+| `options` | Any JSON object, passed to the script on stdin. | `{}` | |
+
+A wrong entry stops the server at start with a message naming it. A missing or
+failing script does not: its card shows the error, and `/api/plugin-cards` has a
+failure report with the script's output. Like the rest of `config.json`, an entry is
+served to every visitor: keep tokens in a file in `plugins/` that the script reads.
+[plugins/README.md](../plugins/README.md) is the full contract: what a script
+receives and prints, the widgets, debugging, and what a plugin may do.
+
 ## History
 
 | Key | Meaning | Default |
@@ -509,6 +543,9 @@ choices and returns to the config's defaults.
 
 Hiding is display only. A hidden card's data is still collected and recorded, its
 history is unaffected, and it is left out of the connection status.
+
+A plugin card's id is `plugin-<entry>.<card>` (for example `plugin-nas.queue`), and
+a plugin entry that has not run yet shows as `plugin-<entry>`.
 
 The toolbar's Theme picker lists the CSS files in `themes/`. Horatio ships `light`,
 `classic`, `high-contrast`, `print` (also for e-ink), and `phosphor`. Any other

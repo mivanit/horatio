@@ -520,9 +520,10 @@
 
   // ---- service checks (http_targets) ---------------------------------------
   const SERVICES = [
-    { name: 'photos', url: 'https://photos.demo.invalid/api/server/ping', alarm: true },
+    { name: 'photos', url: 'https://photos.demo.invalid/api/server/ping' },
     { name: 'files', url: 'https://files.demo.invalid/' },
-    { name: 'docs site', url: 'http://docs.demo.invalid:8000/' },
+    // Checked and charted, but its outages raise no alarm.
+    { name: 'docs site', url: 'http://docs.demo.invalid:8000/', alarm: false },
   ];
   const SERVICES_INTERVAL = 60;
   // Whether service i passed the check at epoch second t: photos is down for 40
@@ -546,7 +547,7 @@
       // The first failed check of the current outage, looking back at most a week like the server.
       let downSince = null;
       for (let at = last; !ok && at > t - 168 * 3600 && !serviceUp(i, at); at -= SERVICES_INTERVAL) downSince = at;
-      return { ...s, alarm: s.alarm === true, ok, status: ok ? 200 : null, ms: ok ? 20 + 15 * i + Math.round(8 * noise('svc' + i, t, 60)) : null,
+      return { ...s, alarm: s.alarm !== false, ok, status: ok ? 200 : null, ms: ok ? 20 + 15 * i + Math.round(8 * noise('svc' + i, t, 60)) : null,
                error: ok ? null : 'ConnectError', checked: new Date(last * 1000).toISOString(), down_since: downSince, uptime };
     }) };
   }
@@ -627,7 +628,7 @@
       sources: { state: { status: 'ok', expected: true, age_sec: Math.round(t % 900) }, sensors: { status: 'ok', expected: true, age_sec: Math.round(t % 60) },
                  dashboard: { status: 'ok' }, services: { status: 'ok', targets: services.length, alarms: services.filter(s => s.alarm).length },
                  plugin_cards: { status: 'ok', ts: Math.floor(t / 30) * 30, cards: plugins.cards.length } },
-      // A down service is an alarm only when its target says "alarm": true.
+      // A down service is an alarm unless its target says "alarm": false.
       active: [...alarms.active, ...services.filter(s => s.alarm && s.ok === false).map(s => ({
         source: 'services', key: 'service/' + s.name, text: `${s.name}: down (${s.error})`, value: null, since: s.down_since, initial: null })),
         ...plugins.cards.filter(c => c.level === 'warning' || c.level === 'critical').map(c => ({
