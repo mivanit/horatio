@@ -2929,10 +2929,12 @@ async function testHistoryCapabilities() {
   assert(calls.includes('disk-drives') && calls.includes('zfs-snapshots'));
   // Never-released split views are gone; a stale saved key for one is not showable.
   assert(!context.historyMetricAvailable('physical-drive-fill') && !context.historyMetricAvailable('zfs-datasets'));
-  // Without ZFS on the box, its history (and the Filesystems snapshot field, which
-  // requires 'zfs') is not offered; the other storage history still is.
+  // Live absence affects automatic selection, not access to historical data.
   evaluate(context, "dataCache.storageHealth.data = { zfs: { status: 'absent' } };");
-  assert(!context.historyMetricAvailable('zfs') && !context.historyMetricAvailable('zfs-snapshots'));
+  assert(context.historyMetricAvailable('zfs') && context.historyMetricAvailable('zfs-snapshots'));
+  calls.length = 0;
+  context.showAllHistory();
+  assert(!calls.includes('zfs') && !calls.includes('zfs-snapshots'));
   assert(context.historyMetricAvailable('drive-usage') && context.historyMetricAvailable('physical-drives'));
   evaluate(context, "dataCache.storageHealth.data = { zfs: { status: 'ok' } };");
   assert(context.historyMetricAvailable('zfs'));
@@ -3010,13 +3012,13 @@ async function testAlarmHistory() {
   // A latched alarm whose fault comes back is not "new evidence".
   const returned = context.hwEventText(event('reopened', 1600, { reason: 'fault_returned' }));
   assert(returned.includes('fault returned: CPU fan') && !returned.includes('new evidence'), returned);
-  // The expiry wording follows config.json alarm_held_expire_days (default 30, null disables).
-  assert(context.hwEventText(event('expired', 1600)).includes('dropped, unchecked for 30 days'));
-  context.dashboardConfig.alarm_held_expire_days = 7;
-  assert(context.hwEventText(event('expired', 1600)).includes('dropped, unchecked for 7 days'));
-  context.dashboardConfig.alarm_held_expire_days = null;
-  const neutral = context.hwEventText(event('expired', 1600));
-  assert(neutral.includes('dropped, unchecked too long') && !neutral.includes('days'), neutral);
+  // Current settings cannot change what an old expiry event means.
+  const expired = context.hwEventText(event('expired', 1600));
+  assert(expired.includes('expired without re-check'));
+  for (const days of [7, 30, null]) {
+    context.dashboardConfig.alarm_held_expire_days = days;
+    assert.equal(context.hwEventText(event('expired', 1600)), expired);
+  }
   delete context.dashboardConfig.alarm_held_expire_days;
   assert(html.includes('</span> Reopened</span>') && !html.includes('Review reopened'), 'the reopened symbol covers reopened latches too');
   assert(!html.includes('<stopped>') && !html.includes('<script>'));

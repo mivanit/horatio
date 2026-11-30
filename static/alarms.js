@@ -408,11 +408,7 @@ function hwEventText(e, when = sinceText(Date.parse(e?.timestamp) / 1000)) {
     case 'retired': return `${when} retired by operator: ${e.text}`;
     case 'reviewed': return `${when} reviewed by operator: ${e.text}`;
     case 'reopened': return `${when} ${alarmEventLabel(e).toLowerCase()}: ${e.text}`;
-    case 'expired': {
-      // config.json's alarm_held_expire_days: absent means 30, null disables expiry.
-      const days = dashboardConfig.alarm_held_expire_days === undefined ? 30 : dashboardConfig.alarm_held_expire_days;
-      return `${when} dropped, unchecked${Number.isFinite(days) ? ` for ${days} days` : ' too long'}: ${e.text}`;
-    }
+    case 'expired': return `${when} expired without re-check: ${e.text}`;
     case 'boot': return `${when} booted${e.kernel ? ` ${e.kernel}` : ''}` +
       (e.previous?.clean === false ? `; the boot before ended without a shutdown${e.previous.ended ? ` at ${e.previous.ended}` : ''}` : '');
     default: return null;

@@ -318,6 +318,10 @@ def test_a_raised_filesystem_alarm_holds_until_below_the_margin() -> None:
     row = {"id": "fs:uuid:r", "mnt_point": "/", "percent": 83, "fs_type": "ext4"}
     text = h.filesystem_capacity([row], limits, {key: "warning"}).alarms[0]["text"]
     assert text == "/: capacity 83.0% (warning, clears below 80%)"
+    text = h.filesystem_capacity(
+        [{**row, "percent": 93}], limits, {key: "critical"}
+    ).alarms[0]["text"]
+    assert text == "/: capacity 93.0% (critical, drops to warning below 90%)"
     off = h.filesystem_alarm_settings(
         {
             "capacity": {

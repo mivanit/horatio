@@ -138,8 +138,9 @@ def filesystem_capacity(
             severity = _filesystem_severity(value, limits[metric], raised.get(key))
             if severity != "ok":
                 threshold = limits[metric][f"{severity}_percent"]
+                action = "drops to warning" if severity == "critical" else "clears"
                 held = (
-                    f", clears below {threshold - limits[metric].get('clear_margin_percent', 0.0):g}%"
+                    f", {action} below {threshold - limits[metric].get('clear_margin_percent', 0.0):g}%"
                     if value < threshold
                     else ""
                 )

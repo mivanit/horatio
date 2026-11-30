@@ -1283,7 +1283,9 @@ function removeHistoryCard(metric) {
 
 // Show history for all metrics
 function showAllHistory() {
-  const metrics = Object.keys(HISTORY_METRICS).filter(historyMetricAvailable);
+  // Current inventory guides automatic selection, never access to old history.
+  const metrics = Object.keys(HISTORY_METRICS).filter(historyMetricAvailable)
+    .filter(metric => !['zfs', 'zfs-snapshots'].includes(metric) || getCache('storageHealth')?.zfs?.status !== 'absent');
   metrics.forEach(metric => {
     if (!historyCards.has(metric)) {
       createHistoryCard(metric);

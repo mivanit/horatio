@@ -70,6 +70,10 @@ class Message(NamedTuple):
     priority: int  # ntfy's 1 (min) to 5 (max); 3 is the default
 
 
+class AlarmBatch(NamedTuple):
+    events: tuple[dict[str, Any], ...]
+
+
 def _http_url(value: Any) -> bool:
     """An http(s) URL with a host that httpx can use: a typo such as a port with
     a letter in it must stop setup and startup, not every later send."""
@@ -152,17 +156,34 @@ class Repeats:
 
     def __init__(self, window_hours: float) -> None:
         self.window: float = window_hours * 3600
-        self.loud: dict[str, float] = {}
+        self.loud: dict[tuple[str, str], tuple[float, int]] = {}
+
+    @staticmethod
+    def identity(event: dict[str, Any]) -> tuple[str, str] | None:
+        key = event.get("key")
+        return (str(event.get("source", "")), key) if isinstance(key, str) and key else None
 
     def quiet(self, event: dict[str, Any], now: float) -> bool:
-        """Whether this new or returning alarm was sent loud within the window;
-        if not, it is sent loud now and remembered."""
-        key: str = f"{event.get('source', '')}/{event.get('key', '')}"
-        last: float | None = self.loud.get(key)
-        if last is not None and 0 <= now - last < self.window:
-            return True
-        self.loud[key] = now
-        return False
+        """Quiet only after successful publication at this severity or higher."""
+        key = self.identity(event)
+        last = self.loud.get(key) if key is not None else None
+        priority = 3 if event.get("severity") == "warning" else 4
+        return last is not None and 0 <= now - last[0] < self.window and priority <= last[1]
+
+    def sent(self, events: Sequence[dict[str, Any]], at: float) -> None:
+        """Remember normal-priority events only after the sender succeeds.
+
+        Use the same decision time as message construction. If the batch was
+        truncated, leave every event eligible rather than silence omitted alarms.
+        """
+        lines = [(event, _event_line(event, self, at)) for event in events]
+        body = "\n".join(line[0] for _, line in lines if line is not None)
+        if len(body.encode()) > BODY_LIMIT:
+            return
+        for event, line in lines:
+            key = self.identity(event)
+            if key is not None and line is not None and line[1] >= 3:
+                self.loud[key] = (at, line[1])
 
 
 def _event_line(
@@ -306,7 +327,7 @@ def _publish_request(settings: Settings, message: Message) -> dict[str, Any]:
     }
 
 
-_queue: asyncio.Queue[Message] | None = None
+_queue: asyncio.Queue[Message | AlarmBatch] | None = None
 _repeats: Repeats | None = None
 
 
@@ -314,40 +335,51 @@ def alarm_events(events: Sequence[dict[str, Any]]) -> None:
     """Hand one tracker pass's written events to the sender. Never blocks."""
     if _queue is None:
         return
-    message: Message | None = alarm_message(HOST, events, _repeats, time.time())
-    if message is not None:
-        _put(message)
+    batch = tuple(dict(event) for event in events if _event_line(event) is not None)
+    if batch:
+        _put(AlarmBatch(batch))
 
 
-def _put(message: Message) -> None:
+def _put(message: Message | AlarmBatch) -> None:
     if _queue is None:
         return
     try:
         _queue.put_nowait(message)
     except asyncio.QueueFull:
-        core.logger.warning("ntfy: queue full, dropped %r", message.body)
+        core.logger.warning("ntfy: queue full, dropped %r", message)
 
 
 async def _send(
     client: httpx.AsyncClient, settings: Settings, message: Message
-) -> None:
+) -> bool:
     error: Exception
     try:
         response: httpx.Response = await client.post(
             **_publish_request(settings, message)
         )
         response.raise_for_status()
+        return True
     except httpx.HTTPError as error:
         core.logger.warning("ntfy: could not send %r: %s", message.body, error)
     except Exception:
         # Anything else (a URL or header httpx refuses) costs this message only.
         core.logger.exception("ntfy: could not send %r", message.body)
+    return False
 
 
 async def _sender(client: httpx.AsyncClient, settings: Settings) -> None:
     assert _queue is not None
     while True:
-        await _send(client, settings, await _queue.get())
+        pending = await _queue.get()
+        if isinstance(pending, Message):
+            await _send(client, settings, pending)
+            continue
+        # Decide at sending time: an earlier queued attempt may have failed.
+        at = time.time()
+        message = alarm_message(HOST, pending.events, _repeats, at)
+        if message is not None and await _send(client, settings, message):
+            if _repeats is not None:
+                _repeats.sent(pending.events, at)
 
 
 async def _answers(client: httpx.AsyncClient, url: str) -> bool:
@@ -481,8 +513,14 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     else:
         sys.exit("No change: choose 1, 2 or 3.")
     topic: str = ask(f"Topic [{default}]: ").strip() or default
-    # A saved token is kept on an empty answer, like the other answers.
-    saved_token: str = old.token or "" if old else ""
+    # Credentials follow their server origin, not a newly selected server.
+    saved_token = ""
+    if old and _http_url(server):
+        previous, chosen = httpx.URL(old.url), httpx.URL(server)
+        if (previous.scheme, previous.host, previous.port) == (
+            chosen.scheme, chosen.host, chosen.port
+        ):
+            saved_token = old.token or ""
     token: str = ask(
         "Access token, if the server requires one"
         f"{' [keep the saved one; none to clear]' if saved_token else ' (empty for none)'}: "
