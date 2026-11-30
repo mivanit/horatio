@@ -1113,3 +1113,27 @@ def test_http_json_example_never_prints_the_token(tmp_path: Path) -> None:
     )
     assert token not in done.stdout + done.stderr
     assert json.loads(done.stdout)["error"].startswith("cannot reach 127.0.0.1")
+
+
+def test_internal_error_is_recorded_even_when_recording_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loop's own failure path must not raise: the card says what happened
+    instead of the loop dying and reading as "runner stalled"."""
+    from horatio import plugincards
+
+    st = state()
+    plugincards._record_internal_error(st, time.monotonic())
+    first: Any = st.failure
+    assert (st.status, first["kind"]) == ("error", "internal_error")
+
+    def broken(*args: Any) -> None:
+        raise RuntimeError("apply_outcome is broken")
+
+    monkeypatch.setattr(plugincards, "apply_outcome", broken)
+    again = state()
+    plugincards._record_internal_error(again, time.monotonic())
+    assert again.status == "error"
+    assert again.detail == "plugin processing failed (see server log)"
+    report: Any = plugincards.current(again)[2]
+    assert report["kind"] == "internal_error"

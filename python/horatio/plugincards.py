@@ -822,6 +822,35 @@ async def run_entry(st: EntryState, plugins_dir: Path = PLUGINS_DIR) -> None:
     _log_outcome(st, outcome)
 
 
+def _record_internal_error(st: EntryState, started: float) -> None:
+    """A run the server itself failed to handle counts as a failed run. If
+    recording that fails too (the first error may have come from apply_outcome),
+    the state is set directly: the loop must survive, and the card must say
+    what happened rather than "runner stalled" a minute later."""
+    entry: PluginEntry = st.entry
+    outcome: Outcome = judge(
+        entry,
+        RawRun(
+            "internal_error",
+            "plugin processing failed (see server log)",
+            None,
+            b"",
+            0,
+            b"",
+            0,
+        ),
+        [entry.plugin, *entry.args],
+    )
+    try:
+        apply_outcome(
+            st, outcome, time.time(), round((time.monotonic() - started) * 1000)
+        )
+        _log_outcome(st, outcome)
+    except Exception:
+        core.logger.exception("plugin card %s: cannot record the failure", entry.id)
+        st.status, st.detail, st.failure = "error", outcome.detail, outcome.failure
+
+
 async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
     """Run, then sleep the rest of the interval, so an entry never overlaps itself."""
     entry: PluginEntry = st.entry
@@ -832,23 +861,7 @@ async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
             await run_entry(st, plugins_dir)
         except Exception:
             core.logger.exception("plugin card %s: run failed", entry.id)
-            outcome = judge(
-                entry,
-                RawRun(
-                    "internal_error",
-                    "plugin processing failed (see server log)",
-                    None,
-                    b"",
-                    0,
-                    b"",
-                    0,
-                ),
-                [entry.plugin, *entry.args],
-            )
-            apply_outcome(
-                st, outcome, time.time(), round((time.monotonic() - started) * 1000)
-            )
-            _log_outcome(st, outcome)
+            _record_internal_error(st, started)
         pause: float = max(1.0, entry.interval - (time.monotonic() - started))
         st.deadline = time.monotonic() + pause + entry.timeout + STALL_GRACE
         await asyncio.sleep(pause)

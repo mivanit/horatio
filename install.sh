@@ -12,7 +12,7 @@
 #                                Process permissions); off by default
 #   ./install.sh --uninstall     remove the service, the collector, their snapshots and the
 #                                nethogs/pidstat capabilities
-#                                (the checkout, its config and history stay)
+#                                (the checkout, its config, history and plugins/ stay)
 #   ./install.sh -h | --help     print this and exit
 set -euo pipefail
 
@@ -122,7 +122,7 @@ if [ "$UNINSTALL" = 1 ]; then
         path=$(command -v "$tool") || continue
         [ -z "$(getcap "$path" 2> /dev/null)" ] || sudo setcap -r "$path"
     done
-    echo "Done. The checkout, .venv, logs/ and config.json are untouched."
+    echo "Done. The checkout, .venv, logs/, plugins/ and config.json are untouched."
     exit 0
 fi
 
