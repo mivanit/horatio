@@ -122,6 +122,26 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   assert(hist.count >= 140 && hist.count <= 145, `24 h at 600 s is ~144 records, got ${hist.count}`);
   assert.equal(hist.records[0].temps, undefined, 'side fields stay out of /api/history');
   assert(hist.records.at(-1).gpus.length === 2 && hist.records.at(-1).ping['1.1.1.1']);
+  // The demo shows plugin cards: configured, listed, drawn with live charts,
+  // with history and a row on the Alarms card while one is at warning.
+  const config = route('GET', '/config.json', new URLSearchParams())[1];
+  assert(config.plugin_cards.length >= 2, 'the demo config has plugin entries');
+  const endpoints = route('GET', '/api/list-endpoints', new URLSearchParams())[1].endpoints;
+  assert(endpoints.includes('/plugin-cards'), 'so the page fetches them');
+  const plugins = route('GET', '/api/plugin-cards', new URLSearchParams())[1];
+  assert.deepEqual(plugins.cards.map(c => c.entry), config.plugin_cards.map(e => e.id));
+  assert(plugins.cards.every(c => c.status === 'ok' && c.id.startsWith(c.entry + '.') && c.points.t.length > 10));
+  assert(plugins.cards.some(c => c.widgets.some(w => w.type === 'chart' && w.series.length > 1)), 'a chart with several traces');
+  for (const card of plugins.cards) {
+    for (const w of card.widgets.filter(w => w.type === 'chart')) {
+      assert(w.series.every(k => card.points[k]?.length === card.points.t.length), `${card.id}: aligned chart columns`);
+    }
+  }
+  const pluginHistory = route('GET', '/api/history/field/plugin_cards', new URLSearchParams('hours=24'))[1];
+  assert(pluginHistory.records.every(r => Object.keys(r.plugin_cards.cards).length === plugins.cards.length));
+  assert.equal(hist.records[0].plugin_cards, undefined, 'plugin_cards is a side field');
+  const level = route('GET', '/api/alarms', new URLSearchParams())[1].active.filter(r => r.source === 'plugin_cards');
+  assert.deepEqual(level.map(r => r.key), plugins.cards.filter(c => c.level !== 'ok').map(c => 'card/' + c.id));
   // The demo exercises both fan axes, in live readings and historical records.
   const info = route('GET', '/api/gpu-info', new URLSearchParams())[1];
   assert.equal(info.length, 2);

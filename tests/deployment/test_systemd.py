@@ -117,6 +117,57 @@ def configure(app: Path) -> None:
     (app / "config.json").write_text(json.dumps(config) + "\n")
 
 
+# A plugin of the machine's own (untracked, at the top of plugins/), next to two
+# shipped examples: a shell script and a .py run under the venv's Python.
+USER_PLUGIN = """#!/bin/sh
+set -eu
+# /tmp is the service's only writable scratch space (PrivateTmp).
+echo probe > /tmp/horatio-plugin-probe
+read -r one _ < /tmp/horatio-plugin-probe
+printf '{"schema": 1, "cards": [{"id": "probe", "summary": "%s", "series": {"n": {"value": 1}}}]}\\n' "$one"
+"""
+
+
+def add_plugins(app: Path) -> None:
+    """A user plugin and two examples in plugin_cards, before the install."""
+    (app / "plugins").mkdir(exist_ok=True)
+    script = app / "plugins/ci-probe.sh"
+    script.write_text(USER_PLUGIN)
+    script.chmod(0o755)
+    config = json.loads((app / "config.json").read_text())
+    config["plugin_cards"] = [
+        {"id": "mine", "plugin": "ci-probe.sh", "interval": 10},
+        {"id": "load", "plugin": "examples/load.sh", "interval": 10},
+        {
+            "id": "self",
+            "plugin": "examples/http-json.py",
+            "interval": 10,
+            "options": {
+                "url": "http://127.0.0.1:8080/api/version",
+                "values": [{"path": "version", "label": "Version"}],
+            },
+        },
+    ]
+    (app / "config.json").write_text(json.dumps(config) + "\n")
+
+
+def plugins_ready() -> None:
+    """Every plugin entry runs under the real service sandbox."""
+
+    def all_ok() -> bool:
+        body = api("/api/plugin-cards")
+        states = {eid: e["status"] for eid, e in body["entries"].items()}
+        assert states == {"mine": "ok", "load": "ok", "self": "ok"}, body["entries"]
+        return True
+
+    eventually(all_ok)
+    cards = {c["id"]: c for c in api("/api/plugin-cards")["cards"]}
+    assert cards["mine.probe"]["summary"] == "probe"
+    assert set(cards["load.load"]["series"]) == {"1m", "5m", "15m"}
+    rows = [w for w in cards["self.main"]["widgets"] if w["type"] == "rows"]
+    assert rows and rows[0]["rows"][0]["label"] == "Version"
+
+
 @pytest.fixture
 def installed_host() -> Iterator[Path]:
     assert os.geteuid() != 0, "run as an ordinary user with passwordless sudo"
@@ -201,8 +252,10 @@ def test_python_fresh_install(installed_host: Path) -> None:
     app = installed_host
     checkout(app, "HEAD")
     configure(app)
+    add_plugins(app)
     run("bash", "install.sh", "--no-optional", cwd=app)
     python_ready(app)
+    plugins_ready()
     before = records(app)
     run("sudo", "systemctl", "restart", "horatio.service")
     after_restart = records(app)
@@ -247,12 +300,18 @@ def test_python_upgrade_from_published_release(installed_host: Path) -> None:
             Path("/etc/horatio/config.json"),
         )
     }
+    # The machine's own plugin, added on the old release: the upgrade must keep it.
+    add_plugins(app)
+    user_plugin = (app / "plugins/ci-probe.sh").read_bytes()
+    saved[app / "config.json"] = (app / "config.json").read_bytes()
     before = records(app)
     run("git", "checkout", "--quiet", "--detach", candidate, cwd=app)
     checkout(app, "HEAD")
     # No --collector here: reinstall must detect and refresh the existing setup.
     run("bash", "install.sh", "--no-optional", cwd=app)
     python_ready(app)
+    assert (app / "plugins/ci-probe.sh").read_bytes() == user_plugin
+    plugins_ready()
     assert "python/server.py" in run(
         "systemctl", "show", "horatio.service", "-p", "ExecStart", "--value"
     )

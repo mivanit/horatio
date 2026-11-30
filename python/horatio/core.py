@@ -174,8 +174,8 @@ try:
 except ValueError as error:
     sys.exit(f"{CONFIG_FILE}: {error}")
 
-# History recording settings (defaults, runtime values stored on APP.state).
-# Bounds mirror the validation in the settings API so both paths agree.
+# History recording settings: HISTORY_SETTINGS below is the one list of their
+# names, defaults and ranges, for config.json and the settings API alike.
 _history_cfg: dict[str, Any] = _CONFIG.get("history", {})
 if not isinstance(_history_cfg, dict):
     # `"history": null` or a scalar would otherwise raise in _cfg_int at import.
@@ -188,35 +188,65 @@ if not isinstance(_history_cfg, dict):
 HISTORY_MAX_TAIL_READ: Final[int] = int(
     float(_history_cfg.get("max_read_mb", 64)) * 1024 * 1024
 )
-DEFAULT_HISTORY_RECORD_INTERVAL: Final[int] = _cfg_int(
-    _history_cfg, "record_interval", 600, 10, 86400
+
+
+class HistorySetting(NamedTuple):
+    """One recording setting: its key in config.json's "history" section and in
+    /api/history/settings, the core.state attribute holding the running value,
+    and its built-in default. Whole-number settings also have an inclusive range
+    and a unit for the range error; True/False settings have neither."""
+
+    key: str
+    attr: str
+    default: int | bool
+    lo: int = 0
+    hi: int = 0
+    unit: str = ""
+
+
+# In the order /api/history/settings lists them.
+HISTORY_SETTINGS: Final[tuple[HistorySetting, ...]] = (
+    HistorySetting("record_interval", "history_record_interval", 600, 10, 86400, " seconds"),
+    HistorySetting("sample_duration", "history_sample_duration", 10, 1, 300, " seconds"),
+    HistorySetting("sample_count", "history_sample_count", 5, 1, 100),
+    # Minimum gap between manual "record now" requests; 0 disables the limit.
+    HistorySetting("min_record_interval", "manual_record_min_interval", 60, 0, 3600, " seconds"),
+    HistorySetting("ping_enabled", "ping_enabled", True),
+    # Per-process history: each record then carries the top `process_count`
+    # processes by CPU and by RSS plus every process holding GPU memory (see
+    # build_process_records).
+    HistorySetting("processes_enabled", "history_processes_enabled", False),
+    HistorySetting("process_count", "history_process_count", 10, 1, 50),
 )
-DEFAULT_HISTORY_SAMPLE_DURATION: Final[int] = _cfg_int(
-    _history_cfg, "sample_duration", 10, 1, 300
-)
-DEFAULT_HISTORY_SAMPLE_COUNT: Final[int] = _cfg_int(
-    _history_cfg, "sample_count", 5, 1, 100
-)
-# Per-process history: off unless config.json (or the settings popup) turns it
-# on; each record then carries the top `process_count` processes by CPU and by
-# RSS plus every process holding GPU memory (see build_process_records).
-DEFAULT_HISTORY_PROCESS_COUNT: Final[int] = _cfg_int(
-    _history_cfg, "process_count", 10, 1, 50
-)
+
+
+def _cfg_history(setting: HistorySetting) -> int | bool:
+    """A setting's startup value from config.json, or its default if invalid."""
+    if isinstance(setting.default, bool):
+        value: Any = _history_cfg.get(setting.key, setting.default)
+        if not isinstance(value, bool):
+            logging.getLogger("dashboard").warning(
+                "config.json history.%s=%r is not a boolean; using %s",
+                setting.key,
+                value,
+                str(setting.default).lower(),
+            )
+            return setting.default
+        return value
+    return _cfg_int(_history_cfg, setting.key, setting.default, setting.lo, setting.hi)
+
+
+# Startup values; the settings API changes the running ones on core.state, and
+# a restart returns to these.
+HISTORY_DEFAULTS: Final[dict[str, int | bool]] = {
+    setting.key: _cfg_history(setting) for setting in HISTORY_SETTINGS
+}
 # Upper bound on the window any history read accepts. A long window parses up to
 # HISTORY_MAX_TAIL_READ of JSON into memory (hundreds of MB of Python objects),
 # and /text keeps that result in _history_cache; a small box can lower it.
 HISTORY_MAX_HOURS: Final[float] = _cfg_num(
     _history_cfg, "max_hours", 8760, 0.1, 8760, "history"
 )
-_processes_enabled: Any = _history_cfg.get("processes_enabled", False)
-if not isinstance(_processes_enabled, bool):
-    logging.getLogger("dashboard").warning(
-        "config.json history.processes_enabled=%r is not a boolean; using false",
-        _processes_enabled,
-    )
-    _processes_enabled = False
-DEFAULT_HISTORY_PROCESSES_ENABLED: Final[bool] = _processes_enabled
 
 
 def _read_limits(cfg: dict[str, Any]) -> tuple[float, float]:
@@ -323,14 +353,6 @@ async def _cached(key: str, ttl: float, compute: Callable[[], Awaitable[_T]]) ->
         value: _T = await compute()
         _cache_values[key] = (time.monotonic(), value)
         return value
-
-
-# Rate limiting for manual history recording
-# Minimum gap between manual "record now" requests; 0 disables the limit. Read
-# from config.json like the other history settings so it survives restarts.
-DEFAULT_MANUAL_RECORD_MIN_INTERVAL: Final[int] = _cfg_int(
-    _history_cfg, "min_record_interval", 60, 0, 3600
-)
 
 
 def _hash_password(password: str) -> str:

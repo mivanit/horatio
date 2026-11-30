@@ -210,19 +210,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.glances_started_at = time.time()
             app.state.started_at = datetime.now(timezone.utc).isoformat()
 
-            # Initialize mutable history recording settings
-            app.state.history_record_interval = core.DEFAULT_HISTORY_RECORD_INTERVAL
-            app.state.history_sample_duration = core.DEFAULT_HISTORY_SAMPLE_DURATION
-            app.state.history_sample_count = core.DEFAULT_HISTORY_SAMPLE_COUNT
-            app.state.manual_record_min_interval = (
-                core.DEFAULT_MANUAL_RECORD_MIN_INTERVAL
-            )
+            # History recording settings start from config.json on every start.
+            for setting in core.HISTORY_SETTINGS:
+                setattr(app.state, setting.attr, core.HISTORY_DEFAULTS[setting.key])
             # Recorder health, surfaced via /api/history so a stalled recorder is visible.
             app.state.history_last_success = None
             app.state.history_last_error = None
-            app.state.ping_enabled = True
-            app.state.history_processes_enabled = core.DEFAULT_HISTORY_PROCESSES_ENABLED
-            app.state.history_process_count = core.DEFAULT_HISTORY_PROCESS_COUNT
 
             # Start background task for client disconnect detection
             disconnect_task: asyncio.Task[None] = asyncio.create_task(
@@ -236,7 +229,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             tasks.append(app.state.history_task)
             core.logger.info(
                 "History recording enabled (every %d seconds)",
-                core.DEFAULT_HISTORY_RECORD_INTERVAL,
+                core.HISTORY_DEFAULTS["record_interval"],
             )
 
             # Always on: the server's own fan rules need no collector to be installed.

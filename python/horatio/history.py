@@ -667,10 +667,10 @@ def _recording_health() -> dict[str, Any]:
     """
     last_success: str | None = getattr(core.state, "history_last_success", None)
     interval: float = getattr(
-        core.state, "history_record_interval", core.DEFAULT_HISTORY_RECORD_INTERVAL
+        core.state, "history_record_interval", core.HISTORY_DEFAULTS["record_interval"]
     )
     duration: float = getattr(
-        core.state, "history_sample_duration", core.DEFAULT_HISTORY_SAMPLE_DURATION
+        core.state, "history_sample_duration", core.HISTORY_DEFAULTS["sample_duration"]
     )
     stale: bool = False
     # No success since start: age from the start time, so a recorder that has
@@ -967,27 +967,18 @@ async def trigger_history_record() -> Response:
         )
 
 
+def _history_settings() -> dict[str, int | bool]:
+    """The running recording settings, keyed and ordered as the API lists them."""
+    return {s.key: getattr(core.state, s.attr) for s in core.HISTORY_SETTINGS}
+
+
 @router.get("/api/history/settings")
 async def get_history_settings() -> Response:
     """Return current history recording settings."""
     return core.json_response(
         {
-            "record_interval": core.state.history_record_interval,
-            "sample_duration": core.state.history_sample_duration,
-            "sample_count": core.state.history_sample_count,
-            "min_record_interval": core.state.manual_record_min_interval,
-            "ping_enabled": core.state.ping_enabled,
-            "processes_enabled": core.state.history_processes_enabled,
-            "process_count": core.state.history_process_count,
-            "defaults": {
-                "record_interval": core.DEFAULT_HISTORY_RECORD_INTERVAL,
-                "sample_duration": core.DEFAULT_HISTORY_SAMPLE_DURATION,
-                "sample_count": core.DEFAULT_HISTORY_SAMPLE_COUNT,
-                "min_record_interval": core.DEFAULT_MANUAL_RECORD_MIN_INTERVAL,
-                "ping_enabled": True,
-                "processes_enabled": core.DEFAULT_HISTORY_PROCESSES_ENABLED,
-                "process_count": core.DEFAULT_HISTORY_PROCESS_COUNT,
-            },
+            **_history_settings(),
+            "defaults": dict(core.HISTORY_DEFAULTS),
             "password_configured": core.PASSWORD_FILE.exists(),
             "storage": await asyncio.to_thread(_history_storage),
         }
@@ -1019,6 +1010,40 @@ def _history_storage() -> dict[str, Any]:
 
 
 _history_settings_lock: asyncio.Lock = asyncio.Lock()
+_SETTING_ATTRS: Final[dict[str, str]] = {s.key: s.attr for s in core.HISTORY_SETTINGS}
+
+
+def _validate_history_settings(
+    body: dict[str, Any],
+) -> tuple[dict[str, int | bool], list[str]]:
+    """The settings a POST body sets, and what is wrong with it. Absent or null
+    keys are left alone. Whole numbers must be JSON integers (not true, 10.5 or
+    "600"), as config.json requires; errors list the whole-number settings
+    first, then the true/false ones."""
+    updates: dict[str, int | bool] = {}
+    errors: list[str] = []
+    numbers = [s for s in core.HISTORY_SETTINGS if not isinstance(s.default, bool)]
+    flags = [s for s in core.HISTORY_SETTINGS if isinstance(s.default, bool)]
+    for s in numbers:
+        value: Any = body.get(s.key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int):
+            errors.append(f"{s.key} must be an integer")
+        elif not s.lo <= value <= s.hi:
+            errors.append(f"{s.key} must be between {s.lo} and {s.hi}{s.unit}")
+        else:
+            updates[s.key] = value
+    for s in flags:
+        value = body.get(s.key)
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            updates[s.key] = value
+        else:
+            # Anything but a JSON boolean used to read as "off".
+            errors.append(f"{s.key} must be true or false")
+    return updates, errors
 
 
 @router.post("/api/history/settings")
@@ -1049,111 +1074,21 @@ async def update_history_settings(request: Request) -> Response:
     if denied is not None:
         return denied
 
-    # Validate new values
-    record_interval: Any = body.get("record_interval")
-    sample_duration: Any = body.get("sample_duration")
-    sample_count: Any = body.get("sample_count")
-    min_record_interval: Any = body.get("min_record_interval")
-    process_count: Any = body.get("process_count")
-    errors: list[str] = []
-
-    if record_interval is not None:
-        try:
-            record_interval = int(record_interval)
-            if not (10 <= record_interval <= 86400):
-                errors.append("record_interval must be between 10 and 86400 seconds")
-        except (ValueError, TypeError, OverflowError):
-            errors.append("record_interval must be an integer")
-
-    if sample_duration is not None:
-        try:
-            sample_duration = int(sample_duration)
-            if not (1 <= sample_duration <= 300):
-                errors.append("sample_duration must be between 1 and 300 seconds")
-        except (ValueError, TypeError, OverflowError):
-            errors.append("sample_duration must be an integer")
-
-    if sample_count is not None:
-        try:
-            sample_count = int(sample_count)
-            if not (1 <= sample_count <= 100):
-                errors.append("sample_count must be between 1 and 100")
-        except (ValueError, TypeError, OverflowError):
-            errors.append("sample_count must be an integer")
-
-    if min_record_interval is not None:
-        try:
-            min_record_interval = int(min_record_interval)
-            if not (0 <= min_record_interval <= 3600):
-                errors.append("min_record_interval must be between 0 and 3600 seconds")
-        except (ValueError, TypeError, OverflowError):
-            errors.append("min_record_interval must be an integer")
-
-    if process_count is not None:
-        try:
-            process_count = int(process_count)
-            if not (1 <= process_count <= 50):
-                errors.append("process_count must be between 1 and 50")
-        except (ValueError, TypeError, OverflowError):
-            errors.append("process_count must be an integer")
-
-    flag: str
-    for flag in ("ping_enabled", "processes_enabled"):
-        # Anything but a JSON boolean used to read as "off".
-        if body.get(flag) is not None and not isinstance(body[flag], bool):
-            errors.append(f"{flag} must be true or false")
-
+    updates, errors = _validate_history_settings(body)
     if errors:
         return core.json_response(
             {"error": "Validation failed", "details": errors}, status_code=422
         )
 
     async with _history_settings_lock:
-        # Apply changes
-        changed: bool = False
-        interval_changed: bool = (
-            record_interval is not None
-            and record_interval != core.state.history_record_interval
-        )
-        if interval_changed:
-            core.state.history_record_interval = record_interval
-            changed = True
-        if (
-            sample_duration is not None
-            and sample_duration != core.state.history_sample_duration
-        ):
-            core.state.history_sample_duration = sample_duration
-            changed = True
-        if sample_count is not None and sample_count != core.state.history_sample_count:
-            core.state.history_sample_count = sample_count
-            changed = True
-        if (
-            min_record_interval is not None
-            and min_record_interval != core.state.manual_record_min_interval
-        ):
-            core.state.manual_record_min_interval = min_record_interval
-            changed = True
-
-        if (
-            process_count is not None
-            and process_count != core.state.history_process_count
-        ):
-            core.state.history_process_count = process_count
-            changed = True
-
-        ping_enabled: Any = body.get("ping_enabled")
-        if ping_enabled is not None and core.state.ping_enabled != (
-            ping_enabled is True
-        ):
-            core.state.ping_enabled = ping_enabled is True
-            changed = True
-
-        processes_enabled: Any = body.get("processes_enabled")
-        if processes_enabled is not None and core.state.history_processes_enabled != (
-            processes_enabled is True
-        ):
-            core.state.history_processes_enabled = processes_enabled is True
-            changed = True
+        changed: dict[str, int | bool] = {
+            key: value
+            for key, value in updates.items()
+            if value != getattr(core.state, _SETTING_ATTRS[key])
+        }
+        for key, value in changed.items():
+            setattr(core.state, _SETTING_ATTRS[key], value)
+        interval_changed: bool = "record_interval" in changed
 
         # Only interval changes reset the timer; other options apply to the next sample.
         if interval_changed and core.state.history_task is not None:
@@ -1175,18 +1110,7 @@ async def update_history_settings(request: Request) -> Response:
                 core.state.history_process_count,
             )
 
-        return core.json_response(
-            {
-                "status": "ok",
-                "record_interval": core.state.history_record_interval,
-                "sample_duration": core.state.history_sample_duration,
-                "sample_count": core.state.history_sample_count,
-                "min_record_interval": core.state.manual_record_min_interval,
-                "ping_enabled": core.state.ping_enabled,
-                "processes_enabled": core.state.history_processes_enabled,
-                "process_count": core.state.history_process_count,
-            }
-        )
+        return core.json_response({"status": "ok", **_history_settings()})
 
 
 # Short-lived caches so several terminals polling /text every second cost one

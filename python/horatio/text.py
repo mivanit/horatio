@@ -949,7 +949,7 @@ def _render_history(
     ]
     # Hold a value across empty columns for up to 1.5 record intervals.
     interval: float = getattr(
-        core.state, "history_record_interval", core.DEFAULT_HISTORY_RECORD_INTERVAL
+        core.state, "history_record_interval", core.HISTORY_DEFAULTS["record_interval"]
     )
     hold: float = 1.5 * max(float(interval), (end - start) / spark_w)
     chars: str = _SPARK_CHARS if unicode else _SPARK_ASCII
@@ -1349,7 +1349,7 @@ async def text_view(
             getattr(
                 core.state,
                 "history_record_interval",
-                core.DEFAULT_HISTORY_RECORD_INTERVAL,
+                core.HISTORY_DEFAULTS["record_interval"],
             ),
         )
     hours = core._clamp_hours(hours)
