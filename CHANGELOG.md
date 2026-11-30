@@ -42,6 +42,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   `notify.json` nothing changes. Setup refuses to run as root (the dashboard could
   not read the file), URLs and tokens are checked when the file is saved and when
   the dashboard starts, and a message over 3,500 bytes is cut with a count of the rest.
+  An alarm that comes back within `repeat_quiet_hours` (default 24) of being sent
+  arrives silently as an "again" line; a returning latched fault is always loud, and
+  a review that lapses only because its evidence is unreadable is not sent.
 - Alarms card rows show their severity colour again (red, orange) instead of grey.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is now
   recorded as a severity change, not a value change, so the alarm history says so.
@@ -62,8 +65,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - New `alarm_latch` patterns (default `[]`) keep matching resolved collector,
   host and plugin alarms visible as "cleared, not closed" until manual closure.
 - New `filesystem_alarms.capacity` and `.inodes` warning/critical percentage
-  settings default to 85/95. Non-ZFS filesystems enter the existing alarm lifecycle;
-  ZFS pools retain their own rules.
+  settings default to 85/95. A raised alarm holds until the reading drops
+  `clear_margin_percent` (default 5) below its threshold, so a filesystem hovering
+  at a threshold is one alarm. Non-ZFS filesystems enter the existing alarm
+  lifecycle; ZFS pools retain their own rules.
 - Dataset history plots used, referenced and snapshot-used GiB.
   Dataset GUID identity survives stale/failed metadata caches. Live dataset rows
   distinguish used, referenced, shared available space and snapshot usage.

@@ -43,6 +43,7 @@ window. Watched-dashboard outages and recoveries send separate notifications.
 |---|---|---|
 | `Alarm: <text>` | An alarm is raised or comes back. Down [service checks](configuration.md#service-checks) are alarms too. | high |
 | `Warning: <text>` | A warning-level alarm is raised, such as ZFS capacity or a plugin card at warning. | default |
+| `Alarm again: <text>` / `Warning again: <text>` | The same alarm comes back within `repeat_quiet_hours` (default 24) of the last time it was sent at its normal priority. | low |
 | `Now an alarm: <text>` / `Now a warning: <text>` | An alarm's severity changes. | high / low |
 | `Cleared (after 2 h 5 min): <text>` | The source stops reporting the alarm. | low |
 | `nas not responding since 14:02 (http://nas:8080)` | A watched dashboard missed 3 checks in a row, one a minute. | high |
@@ -56,6 +57,19 @@ Some changes are never sent:
 - Alarms that were already open when Horatio first started tracking them. A new
   install does not page you about everything that is already wrong.
 - Value changes, boots, gaps, and closing or reviewing an alarm.
+- A reviewed alarm whose review lapses only because its evidence cannot be read
+  right now. New log entries on a reviewed alarm are sent, as a repeat of it.
+
+**Repeats.** An alarm that keeps coming back, such as a service that fails every
+few hours or a plugin card flipping between ok and warning, makes a sound once per
+`repeat_quiet_hours`. Its returns in between arrive silently as "again" lines, and
+"Cleared" lines are always silent. A latched alarm whose fault returns is always
+sent at its normal priority. The dashboard and the alarm history still record
+every return. Which alarms were sent recently is kept in memory, so after a
+restart the first return of each one is sent at its normal priority again.
+Filesystem alarms also hold until the reading drops a margin below the threshold
+(`clear_margin_percent` in [filesystem alarms](configuration.md#filesystem-alarms)),
+so a disk hovering at 85% stays one alarm.
 
 ## notify.json
 
@@ -63,6 +77,7 @@ Some changes are never sent:
 {
   "url": "https://ntfy.sh/horatio-Zp3kq8Xr2mWd5vTb",
   "token": null,
+  "repeat_quiet_hours": 24,
   "watch": [
     { "name": "nas", "url": "http://nas:8080" },
     { "name": "router", "url": "http://router.internal:8080" }
@@ -74,6 +89,7 @@ Some changes are never sent:
 |---|---|
 | `url` | The topic's full URL: the server address followed by `/<topic>`. |
 | `token` | Optional. An ntfy access token sent as `Authorization: Bearer`, for a server or topic that requires one. |
+| `repeat_quiet_hours` | Optional, default 24. An alarm that comes back within this many hours of being sent at its normal priority is sent silently. `0` sends every return at normal priority. Setup keeps the saved value; change it by editing the file. |
 | `watch` | Optional. Other dashboards to check once a minute. `name` is what the message calls each one. |
 
 The settings are in this file and not in `config.json` because `config.json` is
