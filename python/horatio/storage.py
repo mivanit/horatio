@@ -57,10 +57,10 @@ def settings(value: Any, section: str = "disk_io") -> dict[str, Any]:
     return result
 
 
-def _read(path: Path) -> str:
+def _read(path: Path, limit: int = 4096) -> str:
     try:
         with path.open() as stream:
-            return stream.read(4096).strip()
+            return stream.read(limit).strip()
     except (OSError, UnicodeError):
         return ""
 
@@ -69,9 +69,10 @@ def _udev_serial(record: Path) -> str:
     """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
     or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks.
     Not for USB: there it is the enclosure's bridge, which a swapped disk keeps."""
+    # Whole (records are ~2 KB): a cut record could keep ID_SERIAL but lose ID_BUS.
     fields = dict(
         line[2:].split("=", 1)
-        for line in _read(record).splitlines()
+        for line in _read(record, 1 << 20).splitlines()
         if line.startswith("E:") and "=" in line
     )
     if fields.get("ID_BUS") == "usb":
