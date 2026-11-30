@@ -256,7 +256,10 @@ do
     } end
     m.fs = function() return {{mnt_point = "/", used = 1024^3, size = 4 * 1024^3, free = 2 * 1024^3, percent = 25}} end
     local result = h.record_now()
-    check(result.record.drives[1].free_gb == 2, "available space is recorded independently of total minus used")
+    local fs = result.record.filesystems[1]
+    check(fs.id == "fs:mount:/" and fs.mnt_point == "/" and fs.free == 2 * 1024^3 and fs.used == 1024^3
+        and fs.size == 4 * 1024^3 and result.record.drives == nil,
+        "filesystems are recorded in the Python shape, keyed by mount, free space independent of total minus used")
     local temps = result.record and result.record.temps or {}
     check(result.status == "ok" and temps["Composite [device-a/temp1]"] == 41
         and temps["Composite [device-b/temp1]"] == 42 and temps.legacy == 44

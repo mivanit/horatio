@@ -20,6 +20,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   and resolved alarms have separate counts. Remaining binary chart labels use GiB.
 - `/text` labels memory, swap, GPU memory and filesystem sizes GiB, like the
   dashboard; the numbers were already binary.
+- Lua history records filesystems in the Python record shape, keyed by mount point,
+  so router Filesystems charts no longer label every line "(legacy)". Lines from
+  earlier records stay as separate "(legacy)" series.
 - Demo space history shows an upload, deletion retained by snapshots, and cleanup,
   including unmounted datasets with consistent pool and filesystem measurements.
 

@@ -315,13 +315,14 @@ function testDiskAccountingHistory() {
   const uncertainFill = { ...fillRecord, physical_drives: [{ ...fillRecord.physical_drives[0], health_status: 'stale' }] };
   for (const [metric, field] of [['physical-drives', 'resource_used_gb'], ['physical-drive-fill', 'used_gb']]) {
     context.HISTORY_METRICS[metric] = { perDevice: true, fieldSelect: [{ key: field, unit: ' GiB' }] };
-    const observations = [fillRecord, uncertainFill, { ...uncertainFill, zfs: { ...fillRecord.zfs, status: 'stale' } }, fillRecord, fillRecord];
+    const observations = [fillRecord, uncertainFill, { ...uncertainFill, zfs: { ...fillRecord.zfs, status: 'stale' } }, fillRecord, fillRecord,
+      { ...fillRecord, zfs: { status: 'error', pools: [] } }];
     const historyRecords = observations.map((r, i) => ({ ...r, timestamp: `2026-11-27T12:0${i}:00Z` }));
     const before = JSON.stringify(historyRecords);
     const chart = context.createHistoryChart('canvas', metric, historyRecords, field);
     assert.equal(chart.data.datasets.length, 1);
     const series = chart.data.datasets[0];
-    assert.deepEqual(plain(series.data), [1, 1, 1, 1, 1], 'uncertainty does not drop capacity history');
+    assert.deepEqual(plain(series.data), [1, 1, 1, 1, 1, null], 'uncertainty keeps capacity; an absent reading remains a gap');
     assert.equal(series.sensorKey, fills[0].id, 'freshness does not change the series identity');
     const notes = index => chart.options.plugins.tooltip.callbacks.afterLabel({ dataset: series, dataIndex: index });
     assert.equal(notes(0), '');

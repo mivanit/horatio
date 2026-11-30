@@ -146,22 +146,25 @@ local function build_record()
     if #interfaces > 0 then record.network.interfaces = interfaces end
     if #net.issues > 0 then record.network.issues = net.issues end
 
-    -- Drives
+    -- Filesystems, in the Python record's shape (bytes). The mount point is
+    -- the identity: routers' overlay and flash filesystems mostly have no UUID.
     local fs = metrics.fs()
     if #fs > 0 then
-        local drives = {}
+        local filesystems = {}
         for _, d in ipairs(fs) do
-            drives[#drives + 1] = {
-                mount = d.mnt_point,
-                used_gb = round(d.used / (1024^3), 2),
-                total_gb = round(d.size / (1024^3), 2),
-                free_gb = d.free and round(d.free / (1024^3), 2) or nil,
+            filesystems[#filesystems + 1] = {
+                id = "fs:mount:" .. d.mnt_point,
+                mnt_point = d.mnt_point,
+                device_name = d.device_name,
+                used = d.used,
+                free = d.free,
+                size = d.size,
                 percent = d.percent,
                 inodes_percent = d.inodes_percent,
                 inodes_used = d.inodes_used
             }
         end
-        record.drives = drives
+        record.filesystems = filesystems
     end
 
     -- Temperature
