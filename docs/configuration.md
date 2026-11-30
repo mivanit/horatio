@@ -168,6 +168,9 @@ filesystem selection. Unknown readings or a failed collection do not clear a
 previous fault. ZFS datasets are excluded; pools retain their existing ZFS rules.
 These alarms use source `dashboard`, keys `filesystem/<filesystem id>/capacity`
 and `filesystem/<filesystem id>/inodes`, and the existing alarm history/lifecycle.
+A filesystem without a `/dev/disk/by-uuid` alias has an ID that changes on every
+boot; its keys use `mount:<mount point>` in place of the ID, so its alarm
+survives a reboot.
 
 ### Alarm lifecycle
 
@@ -177,7 +180,7 @@ shell-style globs against alarm keys. Supported sources are `state`, `sensors`,
 `dashboard`, and `plugin_cards`. For example:
 
 ```json
-"alarm_latch": ["plugin_cards:card/bodel.*", "state:smart/*"]
+"alarm_latch": ["plugin_cards:card/nas.*", "state:smart/*"]
 ```
 
 A matching fault that passes its normal clearing checks is recorded as cleared
@@ -424,8 +427,6 @@ separately selectable. Dataset fields use dataset names and GUIDs; filesystem
 fields keep mount labels. Shared available space is not a quota. Parent and child
 usage overlaps and must not be summed. **ZFS Pools** remains a separate view.
 
-Old saved **Physical Drive Fill** and **ZFS Datasets** cards still reopen with their
-fields and ranges. New card buttons and Show All use the consolidated views.
 Existing reported/reference fields and IDs retain their meaning; legacy records
 keep their labelled reported-usage curves. Unknown newer quantities remain gaps.
 The identity cache retains the last successful dataset listing during failures,
@@ -559,7 +560,7 @@ Missing datasets/snapshots, overdue snapshots, future/invalid timestamps and com
 failures are distinct. Unreadable evidence does not clear a previous freshness
 alarm. A snapshot's existence does not establish successful backup or restoreability.
 Choose a pattern after checking the snapshot names your scheduler actually uses;
-no bodel/serverus paths or Sanoid naming rules are hardcoded.
+no host-specific paths or Sanoid naming rules are hardcoded.
 
 The root collector **only reads SMART evidence**; Horatio never starts a test.
 It reports the latest test, latest long-test attempt and latest successful long test
@@ -679,8 +680,10 @@ remain separate from refresh age. Info contains explanations.
 
 Physical-drive status badges open SMART test details. Capacity bars on that card
 show associated filesystems or shared pools, labeled accordingly; they are not
-physical allocation totals. Bars require a current association and a known
-capacity reading. Unknown filesystem I/O is omitted from the Filesystems card.
+physical allocation totals. Bars need a known capacity reading. When the drive's
+association is not current (stale or failed drive health, or collector-only
+data), the bar uses the last known membership and is marked "(unverified)"; a
+stale capacity reading is noted too. Unknown filesystem I/O is omitted from the Filesystems card.
 
 **CPU Cores** switches between **Highest usage** (the default) and **Core order**. The browser
 remembers the choice; labels and tooltips always identify the original core.

@@ -32,7 +32,7 @@ def row(name: str, read: Any = 0, write: Any = 0) -> dict[str, Any]:
     }
 
 
-def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
+def test_whole_device_inventory_and_accounting(tmp_path: Path) -> None:
     from horatio import core, storage, system
 
     root = tmp_path / "block"

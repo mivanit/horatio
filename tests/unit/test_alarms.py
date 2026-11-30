@@ -86,6 +86,27 @@ def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -
     )[0].keys() == {"ok"}
 
 
+def test_a_severity_carried_as_the_value_changes_as_a_severity() -> None:
+    """Filesystem and ZFS capacity alarms give their severity as their value too:
+    warning to critical must be a severity change, the one a phone hears about."""
+    from horatio import alarm_state
+
+    fs = {"key": "filesystem/fs:uuid:a/capacity", "text": "/: 86% full"}
+    known, _ = alarm_state.track_alarms(
+        {}, [{**fs, "severity": "warning", "value": "warning"}], [], 100, 1
+    )
+    _, events = alarm_state.track_alarms(
+        known,
+        [{**fs, "text": "/: 96% full", "severity": "critical", "value": "critical"}],
+        [],
+        200,
+        1,
+    )
+    assert [(e["event"], e.get("reason"), e.get("was")) for e in events] == [
+        ("changed", "severity", "warning")
+    ]
+
+
 def test_gone_is_cleared_only_when_checked() -> None:
     from horatio import alarm_state
 

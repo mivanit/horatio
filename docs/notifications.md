@@ -20,12 +20,12 @@ offer). The command asks:
 1. **Where to send.** Choose one:
    - **ntfy.sh**: the free public server. Anyone who knows a topic name can read
      it, so the setup makes a long random name.
-   - **Your own ntfy server**: you give its address, such as `http://bodel:2586`.
+   - **Your own ntfy server**: you give its address, such as `http://nas:2586`.
    - **Nowhere**: deletes `notify.json` and turns notifications off.
 2. **The topic.** To get every box's notifications in one place, give each box the
    same topic: paste the topic the first box was given.
 3. **An access token**, if your server requires one.
-4. **Other dashboards to watch**, such as `http://bodel:8080`.
+4. **Other dashboards to watch**, such as `http://nas:8080`.
 
 It then saves `notify.json` beside `config.json` and sends a test notification.
 It also prints what to enter in the ntfy phone app: tap **+**, enter the topic,
@@ -43,8 +43,8 @@ the same check arrive as one message, one line each.
 | `Warning: <text>` | A warning-level alarm is raised, such as ZFS capacity or a plugin card at warning. | default |
 | `Now an alarm: <text>` / `Now a warning: <text>` | An alarm's severity changes. | high / low |
 | `Cleared (after 2 h 5 min): <text>` | The source stops reporting the alarm. | low |
-| `bodel not responding since 14:02` | A watched dashboard missed 3 checks in a row, one a minute. | high |
-| `bodel is back after 37 min` | It answers again. | low |
+| `nas not responding since 14:02 (http://nas:8080)` | A watched dashboard missed 3 checks in a row, one a minute. | high |
+| `nas is back after 37 min` | It answers again. | low |
 
 A watched dashboard counts as answering when its `/api/version` returns 200.
 The Lua backend on a router answers that too, so a router can be watched.
@@ -62,7 +62,7 @@ Some changes are never sent:
   "url": "https://ntfy.sh/horatio-Zp3kq8Xr2mWd5vTb",
   "token": null,
   "watch": [
-    { "name": "bodel", "url": "http://bodel:8080" },
+    { "name": "nas", "url": "http://nas:8080" },
     { "name": "router", "url": "http://router.internal:8080" }
   ]
 }
@@ -99,7 +99,7 @@ An ntfy server is one program with a short config file; see the
 A minimal `/etc/ntfy/server.yml`:
 
 ```yaml
-base-url: "http://bodel:2586"
+base-url: "http://nas:2586"
 listen-http: ":2586"
 cache-file: "/var/cache/ntfy/cache.db"
 ```
@@ -115,8 +115,13 @@ On Android the app keeps a connection open to your server, so messages arrive at
 once. Messages wait on the server for 12 hours by default (`cache-duration`) while
 the phone is offline.
 
-**Two boxes watching each other.** If ntfy runs only on serverus and serverus
-goes down, bodel has nowhere to send "serverus not responding". Run ntfy on both
+**Two boxes watching each other.** If ntfy runs on only one box and that box
+goes down, the other has nowhere to send "not responding". Run ntfy on both
 boxes and point each box's `notify.json` at its own server. Then subscribe the
 phone to the same topic on both servers. (On ntfy.sh this does not come up: both
 boxes send to the same public server.)
+
+**Sending to the box's own server.** Give `--setup-notify` the address
+`http://localhost:2586` on the box that runs ntfy. Sending then needs no name
+lookup, so a router or DNS outage cannot stop the "router not responding"
+message. The phone still subscribes using the box's own address; setup reminds you.

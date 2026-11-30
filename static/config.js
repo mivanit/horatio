@@ -598,24 +598,6 @@ const HISTORY_METRICS = {
     name: 'ZFS Snapshot Freshness', color: getCssColor('--color-warning'), unit: ' h', perDevice: true,
     fieldSelect: [{ key: 'age_hours', label: 'Newest qualifying snapshot age', unit: ' h' }],
   },
-  'physical-drive-fill': {
-    legacyView: true,
-    name: 'Physical Drive Fill', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
-    fieldSelect: [
-      { key: 'used_gb', label: 'Used (GiB)', unit: ' GiB' },
-      { key: 'percent', label: 'Filesystem / pool fill %', unit: '%' },
-      { key: 'size_gb', label: 'Filesystem / pool size (GiB)', unit: ' GiB' },
-    ],
-  },
-  'zfs-datasets': {
-    legacyView: true,
-    name: 'ZFS Datasets', color: getCssColor('--color-download'), unit: ' GiB', perDevice: true,
-    fieldSelect: [
-      { key: 'used_gb', label: 'Used, including children and snapshots (GiB)', unit: ' GiB' },
-      { key: 'referenced_gb', label: 'Referenced (GiB)', unit: ' GiB' },
-      { key: 'snapshots_gb', label: 'Used by snapshots (GiB)', unit: ' GiB' },
-    ],
-  },
   ping: { name: 'Ping', color: getCssColor('--color-ping-0'), unit: ' ms', multiLine: true, hasMinMax: true },
   // grid: not a chart. The card draws passed / failed checks per time bucket from this
   // endpoint (alarms.js servicesGridHTML); the data is not in the history records.

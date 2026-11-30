@@ -69,7 +69,8 @@ function hardwareAlarms(data) {
       ? current.sources.plugin_cards.partial ? 'partial' : current.sources.plugin_cards.status : null,
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
     unchecked: fresh ? [...hardware(current.held), ...hardware(current.latched)] : [], reviewed: fresh ? hardware(current.reviewed) : [],
-    lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed, ...(current.latched || [])].map(row =>
+    // Latched rows were reported cleared: never "last known" faults when the refresh fails.
+    lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
       ({ ...row, last_observed: current.sources[row.source]?.ts ?? current.now })) : [])]),
     info: current.notes || [], persistence: Object.values(current.persistence || {}) };
 }
@@ -162,7 +163,7 @@ function renderHardware(data) {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
     const title = [from ? `Alarm since ${from}` : '', last ? `Not re-checked since ${last}` : ''].filter(Boolean).join('; ');
-    issues.push(`<div class="hw-row text-warning" title="${escapeHtml(h.cleared_at ? `Cleared ${sinceText(h.cleared_at)}` : title)}">${escapeHtml(h.text)}<br>${h.cleared_at ? 'Cleared, not closed' : `Not re-checked${age ? ` for ${age}` : ''}`}</div>`);
+    issues.push(`<div class="hw-row text-warning" title="${escapeHtml(h.cleared_at ? `Cleared ${sinceText(h.cleared_at)}` : title)}">${escapeHtml(h.text + alarmOriginTag(h.source))}<br>${h.cleared_at ? 'Cleared, not closed' : `Not re-checked${age ? ` for ${age}` : ''}`}</div>`);
     if (h.reviewed) {
       issues.push(hwRow('hw-note', 'Previously reviewed'));
       if (h.reviewed.note) issues.push(hwRow('hw-note', h.reviewed.note));
@@ -406,8 +407,12 @@ function hwEventText(e, when = sinceText(Date.parse(e?.timestamp) / 1000)) {
     case 'cleared': return `${when} cleared${span(e.active_for_s)}${e.after_boot ? ' (reboot)' : ''}: ${e.text}`;
     case 'retired': return `${when} retired by operator: ${e.text}`;
     case 'reviewed': return `${when} reviewed by operator: ${e.text}`;
-    case 'reopened': return `${when} ${e.reason === 'evidence_unavailable' ? 'evidence unavailable; review no longer applies' : 'new evidence'}: ${e.text}`;
-    case 'expired': return `${when} dropped, unchecked for 30 days: ${e.text}`;
+    case 'reopened': return `${when} ${alarmEventLabel(e).toLowerCase()}: ${e.text}`;
+    case 'expired': {
+      // config.json's alarm_held_expire_days: absent means 30, null disables expiry.
+      const days = dashboardConfig.alarm_held_expire_days === undefined ? 30 : dashboardConfig.alarm_held_expire_days;
+      return `${when} dropped, unchecked${Number.isFinite(days) ? ` for ${days} days` : ' too long'}: ${e.text}`;
+    }
     case 'boot': return `${when} booted${e.kernel ? ` ${e.kernel}` : ''}` +
       (e.previous?.clean === false ? `; the boot before ended without a shutdown${e.previous.ended ? ` at ${e.previous.ended}` : ''}` : '');
     default: return null;
@@ -733,7 +738,7 @@ function alarmHistoryHTML(entry, width) {
       ${currentRows || `<p class="hw-note">${entry.alarmCurrentStale ? 'Current concerns unavailable.' : 'No concerns reported in this snapshot.'}</p>`}</div>
     ${reviewed ? `<details class="alarm-reviewed" data-alarm-reviewed ${entry.alarmReviewedOpen ? 'open' : ''}><summary>Reviewed (${groups.filter(group => group.current?.kind === 'reviewed').length})</summary>${reviewed}</details>` : ''}
     <div class="alarm-timeline-heading"><h3>Timeline</h3><details data-alarm-legend><summary>Symbols</summary>
-      <div class="alarm-legend">${[['raised', 'Raised'], ['cleared', 'Cleared'], ['retired', 'Closed'], ['expired', 'Expired'], ['reviewed', 'Reviewed'], ['reopened', 'Review reopened'], ['changed', 'Updated']].map(([event, label]) =>
+      <div class="alarm-legend">${[['raised', 'Raised'], ['cleared', 'Cleared'], ['retired', 'Closed'], ['expired', 'Expired'], ['reviewed', 'Reviewed'], ['reopened', 'Reopened'], ['changed', 'Updated']].map(([event, label]) =>
         `<span><span class="alarm-marker-${event}" aria-hidden="true">${ALARM_EVENT_LABELS[event][0]}</span> ${label}</span>`).join('')}</div></details></div>
     ${hasEvents ? `<div class="alarm-lanes">${lanes}</div>
       <div class="alarm-axis" style="margin-left:${HISTORY_AXIS_WIDTH}px;margin-right:${HISTORY_PLOT_INSET}px">${ticks}</div>` : '<p class="hw-note">No alarm events recorded in this range.</p>'}
@@ -958,7 +963,7 @@ function renderPowerReadings(rows) {
     : parts.length ? `≥ ${Math.floor(componentWatts)} W` : 'Total unavailable';
   const warningWatts = powerWarningWatts(rows, total);
   const over = psu && warningWatts >= psu * warning;
-  value.title = !total && psu ? `PSU warning uses selected components: at least ${Math.floor(warningWatts)} W` : '';
+  value.title = !total && psu && parts.length ? `PSU warning uses selected components: at least ${Math.floor(warningWatts)} W` : '';
   value.className = 'value' + (over ? ' text-warning' : '');
   updateCardWarning('power', over ? 1 : 0, 0);
   updateCardNoData('power', rows.some(row => Number.isFinite(row.value)));

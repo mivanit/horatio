@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 import socket
 import sys
@@ -34,7 +35,8 @@ from horatio import core
 NOTIFY_FILE: Final[Path] = core.ROOT_DIR / "notify.json"
 PUBLIC_SERVER: Final[str] = "https://ntfy.sh"
 # Watched dashboards are asked for /api/version this often; this many misses in
-# a row (three minutes) is "not responding", so one slow answer pages nobody.
+# a row (the third comes about two minutes after the first) is "not responding",
+# so one slow answer pages nobody.
 WATCH_INTERVAL: Final[float] = 60.0
 WATCH_MISSES: Final[int] = 3
 WATCH_TIMEOUT: Final[float] = 10.0
@@ -42,6 +44,9 @@ SEND_TIMEOUT: Final[float] = 15.0
 # Messages waiting to be sent. Each tracker pass adds at most one, so this is
 # only reached when ntfy has been unreachable for a long time.
 QUEUE_LIMIT: Final[int] = 100
+# ntfy turns a message over 4096 bytes into an attachment, which a server without
+# an attachment cache refuses; longer bodies are cut to this many bytes.
+BODY_LIMIT: Final[int] = 3500
 HOST: Final[str] = socket.gethostname()
 
 
@@ -63,7 +68,15 @@ class Message(NamedTuple):
 
 
 def _http_url(value: Any) -> bool:
-    return isinstance(value, str) and urlsplit(value).scheme in ("http", "https")
+    """An http(s) URL with a host that httpx can use: a typo such as a port with
+    a letter in it must stop setup and startup, not every later send."""
+    if not isinstance(value, str):
+        return False
+    try:
+        url: httpx.URL = httpx.URL(value)
+    except httpx.InvalidURL:
+        return False
+    return url.scheme in ("http", "https") and bool(url.host)
 
 
 def parse_settings(raw: Any) -> Settings:
@@ -74,8 +87,11 @@ def parse_settings(raw: Any) -> Settings:
     if not _http_url(url) or not urlsplit(url).path.strip("/"):
         raise ValueError('"url" must be the topic URL, e.g. https://ntfy.sh/<topic>')
     token: Any = raw.get("token")
-    if token is not None and not isinstance(token, str):
-        raise ValueError('"token" must be a string or null')
+    # It goes into an HTTP header, which takes printable ASCII only.
+    if token is not None and not (
+        isinstance(token, str) and token.isascii() and token.isprintable()
+    ):
+        raise ValueError('"token" must be a string of printable ASCII, or null')
     watch: Any = raw.get("watch", [])
     if not isinstance(watch, list) or not all(
         isinstance(w, dict) and _http_url(w.get("url")) for w in watch
@@ -153,9 +169,30 @@ def alarm_message(host: str, events: Sequence[dict[str, Any]]) -> Message | None
     title: str = host if len(lines) == 1 else f"{host}: {len(lines)} alarm changes"
     return Message(
         title,
-        "\n".join(text for text, _ in lines),
+        _fit([text for text, _ in lines]),
         max(priority for _, priority in lines),
     )
+
+
+def _fit(lines: list[str]) -> str:
+    """The lines joined, cut to BODY_LIMIT bytes at a line with a count of the
+    rest (a single line longer than that is cut too)."""
+    body: str = "\n".join(lines)
+    if len(body.encode()) <= BODY_LIMIT:
+        return body
+    kept: list[str] = []
+    for i, line in enumerate(lines):
+        more: str = f"+{len(lines) - i} more on the dashboard"
+        if len("\n".join([*kept, line, more]).encode()) > BODY_LIMIT:
+            if not kept:
+                cut: bytes = line.encode()[: BODY_LIMIT - len(more) - 2]
+                kept.append(cut.decode(errors="ignore"))
+                more = (
+                    f"+{len(lines) - 1} more on the dashboard" if len(lines) > 1 else ""
+                )
+            return "\n".join([*kept, more] if more else kept)
+        kept.append(line)
+    return "\n".join(kept)
 
 
 class PeerState:
@@ -246,7 +283,7 @@ def _put(message: Message) -> None:
 async def _send(
     client: httpx.AsyncClient, settings: Settings, message: Message
 ) -> None:
-    error: httpx.HTTPError
+    error: Exception
     try:
         response: httpx.Response = await client.post(
             **_publish_request(settings, message)
@@ -254,6 +291,9 @@ async def _send(
         response.raise_for_status()
     except httpx.HTTPError as error:
         core.logger.warning("ntfy: could not send %r: %s", message.body, error)
+    except Exception:
+        # Anything else (a URL or header httpx refuses) costs this message only.
+        core.logger.exception("ntfy: could not send %r", message.body)
 
 
 async def _sender(client: httpx.AsyncClient, settings: Settings) -> None:
@@ -268,6 +308,9 @@ async def _answers(client: httpx.AsyncClient, url: str) -> bool:
             url.rstrip("/") + "/api/version", timeout=WATCH_TIMEOUT
         )
     except httpx.HTTPError:
+        return False
+    except Exception:
+        core.logger.exception("ntfy: cannot check %s", url)
         return False
     return response.status_code == 200
 
@@ -294,6 +337,10 @@ async def notifier(settings: Settings) -> None:
                 _sender(client, settings),
                 *(_watcher(client, watch) for watch in settings.watch),
             )
+    except Exception:
+        # Nothing else would say so: the task's result is read only at shutdown.
+        core.logger.exception("ntfy: notifications stopped until the next restart")
+        raise
     finally:
         _queue = None
 
@@ -312,13 +359,20 @@ def send_test(settings: Settings) -> str | None:
                 Message(HOST, f"Test from Horatio on {HOST}: notifications work", 3),
             )
         ).raise_for_status()
-    except httpx.HTTPError as error:
+    except Exception as error:
         return str(error) or type(error).__name__
     return None
 
 
 def _subscribe_hint(settings: Settings) -> str:
     server, _, topic = settings.url.rpartition("/")
+    parts = urlsplit(server)
+    # Sending to this box's own ntfy by localhost needs no name lookup; the
+    # phone reaches the same server by the box's own address.
+    if parts.hostname in ("localhost", "127.0.0.1", "::1"):
+        server = f"{parts.scheme}://<this box's address>" + (
+            f":{parts.port}" if parts.port else ""
+        )
     where: str = (
         ""
         if server == PUBLIC_SERVER
@@ -330,6 +384,12 @@ def _subscribe_hint(settings: Settings) -> str:
 def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     """Ask where notifications go, write notify.json, send a test message."""
     path = path or NOTIFY_FILE
+    # A root-owned notify.json (0600) cannot be read by the dashboard, which then
+    # cannot start; install.sh refuses root for the same reason.
+    if os.geteuid() == 0:
+        sys.exit(
+            "Run --setup-notify as the user the dashboard runs as, not root or sudo."
+        )
     old: Settings | None
     try:
         old = load_settings(path)
@@ -373,7 +433,7 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     current: str = ", ".join(w.url for w in old.watch) if old else ""
     print("Other Horatio dashboards to watch: you are told when one stops answering.")
     answer: str = ask(
-        "Their addresses, comma-separated, e.g. http://bodel:8080"
+        "Their addresses, comma-separated, e.g. http://nas:8080"
         f"{f' [{current}; none to clear]' if current else ' (empty for none)'}: "
     ).strip()
     urls: list[str] = (
@@ -381,10 +441,14 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
         if answer.lower() == "none"
         else [u.strip() for u in (answer or current).split(",") if u.strip()]
     )
+    # A name given by hand to a dashboard still watched is kept.
+    names: dict[str, str] = {w.url: w.name for w in old.watch} if old else {}
     raw: dict[str, Any] = {
         "url": f"{server}/{topic}",
         "token": token or None,
-        "watch": [{"name": urlsplit(u).hostname or u, "url": u} for u in urls],
+        "watch": [
+            {"name": names.get(u) or urlsplit(u).hostname or u, "url": u} for u in urls
+        ],
     }
     try:
         settings: Settings = parse_settings(raw)

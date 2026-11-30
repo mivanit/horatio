@@ -547,6 +547,11 @@ h1 {
   margin-top: 4px;
 }
 
+/* Severity colours from alarms.js beat the grey default above */
+.hw-row.text-error { color: var(--color-error-light); }
+.hw-row.text-warning { color: var(--color-warning); }
+.hw-row.text-success { color: var(--color-success); }
+
 /* Hardware health / Drive Health: section headings, grey notes under a row */
 .hw-heading {
   font-size: 10px;

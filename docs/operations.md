@@ -224,9 +224,7 @@ installer's `.build` stamp; it is `unknown` when no Git build stamp is available
 Use **H** on Filesystems, Physical Drives or ZFS Pools to chart space over time.
 The field selector switches between usage and other measurements. Filesystem
 history also includes unmounted ZFS datasets; drive history also offers hardware
-capacity and associated resource fill. New space views start in GiB. Older saved
-split views and their field selections remain available, while Show All opens the
-consolidated primary views. Device Activity and Snapshot Freshness stay separate.
+capacity and associated resource fill. New space views start in GiB. Device Activity and Snapshot Freshness stay separate.
 Drive-fill series describe a filesystem or pool, not physical block allocation;
 do not sum them across mirror members. Legacy usage curves retain their original
 reported meaning and label. Missing newer measurements remain gaps.

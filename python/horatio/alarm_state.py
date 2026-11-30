@@ -595,10 +595,13 @@ def track_alarms(
             # baseline, not proof that every returning log entry is new.
             elif evidence and old_evidence and set(evidence) - set(old_evidence):
                 event("changed", entry, reason="new_evidence")
-            elif "value" in entry and "value" in old and entry["value"] != old["value"]:
-                event("changed", entry, was=old["value"])
+            # Severity before value: filesystem and ZFS capacity alarms carry their
+            # severity as their value, and a warning that became critical must
+            # say so (it is what notifications and the history label go by).
             elif entry.get("severity") != old.get("severity"):
                 event("changed", entry, reason="severity", was=old.get("severity"))
+            elif "value" in entry and "value" in old and entry["value"] != old["value"]:
+                event("changed", entry, was=old["value"])
         if boot_id:
             entry["boot"] = boot_id
         after[entry["key"]] = entry

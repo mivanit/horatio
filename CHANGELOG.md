@@ -35,7 +35,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   down or comes back. Alarms already open when tracking began are not sent. Other
   dashboards listed under `watch` are checked once a minute, with a message after
   3 misses in a row and again when they answer. Nothing is retried, and without
-  `notify.json` nothing changes.
+  `notify.json` nothing changes. Setup refuses to run as root (the dashboard could
+  not read the file), URLs and tokens are checked when the file is saved and when
+  the dashboard starts, and a message over 3,500 bytes is cut with a count of the rest.
+- A ZFS pool or filesystem capacity alarm going from warning to critical is now
+  recorded as a severity change, not a value change, so the alarm history says so.
 
 - Power keeps its bar and legend visible; individual meter details move into Info.
   When no whole-machine meter is available, known components show a `≥` subtotal.

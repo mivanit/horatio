@@ -83,6 +83,19 @@ def test_themes_override_known_vars() -> None:
         assert not unknown, f"{path.name}: {unknown}"
 
 
+def test_severity_colours_win_on_hw_rows() -> None:
+    """`.hw-row` sets a grey colour after `.text-error`/`.text-warning`; the
+    alarms card's red and orange rows need rules that outrank it."""
+    css: str = strip_comments(STYLE.read_text())
+    base: int = css.index(".hw-row {")
+    cls: str
+    for cls in ("text-error", "text-warning"):
+        match: re.Match[str] | None = re.search(
+            rf"\.hw-row\.{cls}\s*\{{[^}}]*color:", css
+        )
+        assert match is not None and match.start() > base, cls
+
+
 def test_no_hex_alpha_concatenation() -> None:
     """`color + '20'` breaks on a theme color that isn't #rrggbb; use withAlpha."""
     path: Path

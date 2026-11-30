@@ -82,6 +82,15 @@ def filesystem_capacity(
         identity = row.get("id")
         if not identity:
             continue
+        # A boot-scoped id (no /dev/disk/by-uuid alias) changes on every reboot,
+        # which would hold the old alarm unchecked and raise a duplicate. Key
+        # those by mount point; hardware-scoped ids keep their existing keys.
+        mount = row.get("mnt_point")
+        alarm_id = (
+            f"mount:{mount}"
+            if row.get("identity_scope") == "boot" and mount
+            else identity
+        )
         for metric, field_name in (
             ("capacity", "percent"),
             ("inodes", "inodes_percent"),
@@ -94,7 +103,7 @@ def filesystem_capacity(
                 or not 0 <= value <= 100
             ):
                 continue
-            key = f"filesystem/{identity}/{metric}"
+            key = f"filesystem/{alarm_id}/{metric}"
             found.checked.append(key)
             severity = (
                 "critical"

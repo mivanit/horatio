@@ -258,6 +258,33 @@ def test_filesystem_limits_exclude_zfs_and_unknown_readings() -> None:
     assert len(h.filesystem_capacity([root], custom).alarms) == 1
 
 
+def test_boot_scoped_filesystem_alarm_key_survives_reboot() -> None:
+    """A filesystem without a by-uuid alias gets a new id each boot; its alarm
+    is keyed by mount point so a reboot neither strands nor duplicates it."""
+    from horatio import hostcheck as h
+
+    limits = h.filesystem_alarm_settings({})
+    row = {
+        "id": "fs:boot:aaaa:ext4:/dev/mapper/data",
+        "identity_scope": "boot",
+        "mnt_point": "/data",
+        "percent": 96,
+        "fs_type": "ext4",
+    }
+    before = h.filesystem_capacity([row], limits)
+    after = h.filesystem_capacity(
+        [{**row, "id": "fs:boot:bbbb:ext4:/dev/mapper/data"}], limits
+    )
+    assert [a["key"] for a in before.alarms] == ["filesystem/mount:/data/capacity"]
+    assert [a["key"] for a in after.alarms] == [a["key"] for a in before.alarms]
+    assert before.checked == after.checked
+    # Hardware-scoped ids keep their existing keys, so current alarms do not move.
+    hardware = {**row, "id": "fs:uuid:1234", "identity_scope": "hardware"}
+    assert [a["key"] for a in h.filesystem_capacity([hardware], limits).alarms] == [
+        "filesystem/fs:uuid:1234/capacity"
+    ]
+
+
 @pytest.mark.parametrize(
     "raw",
     [

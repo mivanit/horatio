@@ -22,7 +22,7 @@ def test_parse_settings() -> None:
         {
             "url": "https://ntfy.sh/horatio-abc/",
             "watch": [
-                {"name": "bodel", "url": "http://bodel:8080"},
+                {"name": "nas", "url": "http://nas:8080"},
                 {"url": "http://router.internal:8080"},
             ],
         }
@@ -31,12 +31,12 @@ def test_parse_settings() -> None:
         "https://ntfy.sh/horatio-abc",
         None,
         (
-            notify.Watch("bodel", "http://bodel:8080"),
+            notify.Watch("nas", "http://nas:8080"),
             notify.Watch("router.internal", "http://router.internal:8080"),
         ),
     ), "a trailing slash is dropped; a watch without a name is named by its host"
     assert (
-        notify.parse_settings({"url": "http://bodel:2586/h", "token": ""}).token is None
+        notify.parse_settings({"url": "http://nas:2586/h", "token": ""}).token is None
     )
     for bad in (
         [],
@@ -44,8 +44,13 @@ def test_parse_settings() -> None:
         {"url": "https://ntfy.sh"},  # no topic
         {"url": "ntfy.sh/topic"},
         {"url": "https://ntfy.sh/t", "token": 5},
-        {"url": "https://ntfy.sh/t", "watch": ["http://bodel:8080"]},
-        {"url": "https://ntfy.sh/t", "watch": [{"url": "bodel:8080"}]},
+        {"url": "https://ntfy.sh/t", "watch": ["http://nas:8080"]},
+        {"url": "https://ntfy.sh/t", "watch": [{"url": "nas:8080"}]},
+        # Typos httpx would only refuse when sending, killing every later send.
+        {"url": "http://nas:25x6/t"},
+        {"url": "http:///t"},
+        {"url": "https://ntfy.sh/t", "watch": [{"url": "http://nas:80a"}]},
+        {"url": "https://ntfy.sh/t", "token": "tk_\u00e9"},  # not a header value
     ):
         with pytest.raises(ValueError):
             notify.parse_settings(bad)
@@ -81,7 +86,7 @@ def test_duration() -> None:
 def test_alarm_message() -> None:
     from horatio import notify
 
-    assert notify.alarm_message("serverus", []) is None
+    assert notify.alarm_message("box1", []) is None
     quiet = [
         {"event": "raised", "text": "already wrong", "initial": True},
         {"event": "changed", "text": "sde: reallocated=48", "was": 40},
@@ -91,18 +96,18 @@ def test_alarm_message() -> None:
         {"event": "reviewed", "text": "x"},
         {"event": "expired", "text": "x"},
     ]
-    assert notify.alarm_message("serverus", quiet) is None, (
+    assert notify.alarm_message("box1", quiet) is None, (
         "alarms open before tracking began, value changes and operator actions "
         "are not sent"
     )
 
     one = notify.alarm_message(
-        "serverus", [{"event": "raised", "key": "fan/1", "text": "FAN1: 0 RPM"}]
+        "box1", [{"event": "raised", "key": "fan/1", "text": "FAN1: 0 RPM"}]
     )
-    assert one == notify.Message("serverus", "Alarm: FAN1: 0 RPM", 4)
+    assert one == notify.Message("box1", "Alarm: FAN1: 0 RPM", 4)
 
     many = notify.alarm_message(
-        "bodel",
+        "nas",
         [
             {"event": "raised", "text": "tank 91% full", "severity": "warning"},
             {"event": "cleared", "text": "FAN1: 0 RPM", "active_for_s": 7500},
@@ -119,7 +124,7 @@ def test_alarm_message() -> None:
         ],
     )
     assert many == notify.Message(
-        "bodel: 6 alarm changes",
+        "nas: 6 alarm changes",
         "\n".join(
             [
                 "Warning: tank 91% full",
@@ -133,7 +138,7 @@ def test_alarm_message() -> None:
         4,
     ), "one message per pass, one line per change, the highest priority wins"
     warning = notify.alarm_message(
-        "bodel", [{"event": "raised", "text": "full", "severity": "warning"}]
+        "nas", [{"event": "raised", "text": "full", "severity": "warning"}]
     )
     assert warning is not None and warning.priority == 3
 
@@ -141,8 +146,8 @@ def test_alarm_message() -> None:
 def test_peer_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from horatio import notify
 
-    monkeypatch.setattr(notify, "HOST", "serverus")
-    peer = notify.PeerState(notify.Watch("bodel", "http://bodel:8080"))
+    monkeypatch.setattr(notify, "HOST", "box1")
+    peer = notify.PeerState(notify.Watch("nas", "http://nas:8080"))
     start = 1_800_000_000.0
     first_miss = time.strftime("%H:%M", time.localtime(start + 180))
     assert peer.observe(True, start) is None
@@ -152,11 +157,11 @@ def test_peer_state(monkeypatch: pytest.MonkeyPatch) -> None:
     assert peer.observe(False, start + 240) is None
     down = peer.observe(False, start + 300)
     assert down == notify.Message(
-        "serverus", f"bodel not responding since {first_miss} (http://bodel:8080)", 4
+        "box1", f"nas not responding since {first_miss} (http://nas:8080)", 4
     ), "the third miss in a row; the time is the first miss"
     assert peer.observe(False, start + 360) is None, "said once, not every minute"
     assert peer.observe(True, start + 180 + 2220) == notify.Message(
-        "serverus", "bodel is back after 37 min", 2
+        "box1", "nas is back after 37 min", 2
     )
     assert peer.observe(True, start + 3000) is None
 
@@ -165,14 +170,14 @@ def test_publish_request() -> None:
     from horatio import notify
 
     request = notify._publish_request(
-        notify.Settings("http://bodel:2586/horatio", "tk_secret", ()),
-        notify.Message("serverus", "Alarm: FAN1: 0 RPM", 4),
+        notify.Settings("http://nas:2586/horatio", "tk_secret", ()),
+        notify.Message("box1", "Alarm: FAN1: 0 RPM", 4),
     )
     assert request == {
-        "url": "http://bodel:2586",
+        "url": "http://nas:2586",
         "json": {
             "topic": "horatio",
-            "title": "serverus",
+            "title": "box1",
             "message": "Alarm: FAN1: 0 RPM",
             "priority": 4,
             "tags": ["rotating_light"],
@@ -191,13 +196,13 @@ def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
     fails, and reports a watched dashboard that stops answering."""
     from horatio import notify
 
-    monkeypatch.setattr(notify, "HOST", "serverus")
+    monkeypatch.setattr(notify, "HOST", "box1")
     monkeypatch.setattr(notify, "WATCH_INTERVAL", 0.0)
     posted: list[dict[str, Any]] = []
     fail_next: list[bool] = [True]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "bodel":
+        if request.url.host == "nas":
             return httpx.Response(503)
         body = json.loads(request.content)
         if fail_next and fail_next.pop():
@@ -212,7 +217,7 @@ def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: real_client(transport=httpx.MockTransport(handler)),
     )
     settings = notify.Settings(
-        "https://ntfy.sh/topic", None, (notify.Watch("bodel", "http://bodel:8080"),)
+        "https://ntfy.sh/topic", None, (notify.Watch("nas", "http://nas:8080"),)
     )
     raised = [{"event": "raised", "text": "FAN1: 0 RPM"}]
 
@@ -232,7 +237,7 @@ def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
     asyncio.run(run())
     assert len(posted) == 2
     assert posted[0]["message"] == "Alarm: FAN1: 0 RPM", "the first copy failed"
-    assert posted[1]["message"].startswith("bodel not responding since ")
+    assert posted[1]["message"].startswith("nas not responding since ")
     assert {p["topic"] for p in posted} == {"topic"}
     assert notify._queue is None, "the queue goes with the task"
     notify.alarm_events(raised)  # no task: nothing to do, no error
@@ -252,6 +257,7 @@ def test_setup_writes_private_file(
 
     sent: list[notify.Settings] = []
     monkeypatch.setattr(notify, "send_test", lambda s: sent.append(s))
+    monkeypatch.setattr(notify.os, "geteuid", lambda: 1000)
     path = tmp_path / "notify.json"
 
     def answers(*replies: str) -> Any:
@@ -260,14 +266,14 @@ def test_setup_writes_private_file(
 
     # ntfy.sh: a random topic is offered and kept on an empty answer.
     notify.setup(
-        path, answers("1", "", "", "http://bodel:8080, http://router.internal:8080")
+        path, answers("1", "", "", "http://nas:8080, http://router.internal:8080")
     )
     saved = json.loads(path.read_text())
     assert saved["url"].startswith("https://ntfy.sh/horatio-")
     assert len(saved["url"]) > len("https://ntfy.sh/horatio-") + 12
     assert saved["token"] is None
     assert saved["watch"] == [
-        {"name": "bodel", "url": "http://bodel:8080"},
+        {"name": "nas", "url": "http://nas:8080"},
         {"name": "router.internal", "url": "http://router.internal:8080"},
     ]
     assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, "the topic is a secret"
@@ -287,16 +293,33 @@ def test_setup_writes_private_file(
     }
 
     # Own server, with a token.
-    notify.setup(path, answers("2", "http://bodel:2586/", "horatio", "tk_abc", ""))
+    notify.setup(path, answers("2", "http://nas:2586/", "horatio", "tk_abc", ""))
     assert json.loads(path.read_text()) == {
-        "url": "http://bodel:2586/horatio",
+        "url": "http://nas:2586/horatio",
         "token": "tk_abc",
         "watch": [],
     }
     assert (
-        'tick "Use another server" and enter http://bodel:2586'
-        in capsys.readouterr().out
+        'tick "Use another server" and enter http://nas:2586' in capsys.readouterr().out
     )
+
+    # A name given by hand survives a rerun that keeps that dashboard.
+    notify.setup(path, answers("2", "", "", "tk_abc", "http://nas:8080"))
+    edited = json.loads(path.read_text())
+    edited["watch"][0]["name"] = "storage"
+    path.write_text(json.dumps(edited))
+    notify.setup(
+        path, answers("2", "", "", "tk_abc", "http://nas:8080, http://pi:8080")
+    )
+    assert json.loads(path.read_text())["watch"] == [
+        {"name": "storage", "url": "http://nas:8080"},
+        {"name": "pi", "url": "http://pi:8080"},
+    ]
+
+    # Sending to this box's own server by localhost: the phone is told to use
+    # the box's address instead.
+    notify.setup(path, answers("2", "http://localhost:2586", "", "", "none"))
+    assert "enter http://<this box's address>:2586" in capsys.readouterr().out
 
     # Off removes the file.
     notify.setup(path, answers("3"))
@@ -308,6 +331,87 @@ def test_setup_writes_private_file(
     with pytest.raises(SystemExit):
         notify.setup(path, answers("4"))
     assert not path.exists()
+
+
+def test_setup_refuses_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A root-owned 0600 notify.json would stop the dashboard from starting."""
+    from horatio import notify
+
+    monkeypatch.setattr(notify.os, "geteuid", lambda: 0)
+    with pytest.raises(SystemExit, match="not root"):
+        notify.setup(tmp_path / "notify.json", lambda prompt: "1")
+    assert not (tmp_path / "notify.json").exists()
+
+
+def test_send_test_reports_any_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed test message is reported, never a traceback that would stop
+    install.sh after notify.json was saved."""
+    from horatio import notify
+
+    def refuse(**kwargs: Any) -> None:
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(notify.httpx, "post", refuse)
+    assert notify.send_test(notify.Settings("https://ntfy.sh/t", None, ())) == "refused"
+
+
+def test_notifier_survives_a_send_that_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An error that is not an HTTP error costs one message, not the task."""
+    from horatio import notify
+
+    posted: list[str] = []
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("unexpected")
+        posted.append(json.loads(request.content)["message"])
+        return httpx.Response(200)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        notify.httpx,
+        "AsyncClient",
+        lambda: real_client(transport=httpx.MockTransport(handler)),
+    )
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            notify.notifier(notify.Settings("https://ntfy.sh/t", None, ()))
+        )
+        while notify._queue is None:
+            await asyncio.sleep(0)
+        notify.alarm_events([{"event": "raised", "text": "first"}])
+        notify.alarm_events([{"event": "raised", "text": "second"}])
+        for _ in range(200):
+            if posted:
+                break
+            await asyncio.sleep(0.01)
+        assert not task.done()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+    assert posted == ["Alarm: second"]
+
+
+def test_long_messages_are_cut() -> None:
+    from horatio import notify
+
+    events = [
+        {"event": "raised", "text": f"alarm {i:03} " + "x" * 100} for i in range(60)
+    ]
+    message = notify.alarm_message("box1", events)
+    assert message is not None
+    assert len(message.body.encode()) <= notify.BODY_LIMIT
+    lines = message.body.split("\n")
+    assert lines[0].startswith("Alarm: alarm 000")
+    assert lines[-1] == f"+{60 - (len(lines) - 1)} more on the dashboard"
+    huge = notify.alarm_message("box1", [{"event": "raised", "text": "y" * 9000}])
+    assert huge is not None and len(huge.body.encode()) <= notify.BODY_LIMIT
+    short = notify.alarm_message("box1", events[:3])
+    assert short is not None and "more on the dashboard" not in short.body
 
 
 def test_service_alarm_events() -> None:

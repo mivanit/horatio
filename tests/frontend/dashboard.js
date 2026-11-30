@@ -295,25 +295,20 @@ function testDiskAccountingHistory() {
     id: 'zfs:42', name: 'tank/library', used_bytes: 3 * 1024**3, referenced_bytes: 2 * 1024**3,
     usedbysnapshots_bytes: 1024**3,
   }] } };
-  const ds = context.extractHistoryValue(dsRecord, 'zfs-datasets')[0];
-  assert.equal(ds.name, 'tank/library');
-  assert.equal(ds.used_gb, 3); assert.equal(ds.referenced_gb, 2); assert.equal(ds.snapshots_gb, 1);
-  assert.equal(context.extractHistoryValue({ zfs: { ...dsRecord.zfs, status: 'stale' } }, 'zfs-datasets').length, 0);
   const fillRecord = { physical_drives: [{ id: 'wwid:sdc', name: 'sdc', health_status: 'ok', size_bytes: 8 * 1024**3, zfs_pools: ['tank'] }],
     zfs: { status: 'ok', capacity_status: 'partial', pools: [{ id: 'zpool:42', name: 'tank', percent: 25,
       used_bytes: 1024**3, size_bytes: 4 * 1024**3 }] } };
-  const fills = context.extractHistoryValue(fillRecord, 'physical-drive-fill');
-  assert.equal(fills.length, 1); assert.equal(fills[0].name, 'sdc · tank (pool)');
-  assert.equal(fills[0].used_gb, 1); assert.equal(fills[0].size_gb, 4); assert.equal(fills[0].percent, 25);
-  fillRecord.physical_drives[0].name = 'renamed';
-  assert.equal(context.extractHistoryValue(fillRecord, 'physical-drive-fill')[0].id, fills[0].id);
   const consolidated = context.extractHistoryValue(fillRecord, 'physical-drives');
+  assert.equal(consolidated.length, 2);
   assert.equal(consolidated[0].size_gb, 8);
-  assert.equal(consolidated[1].id, fills[0].id);
-  assert.equal(consolidated[1].resource_size_gb, 4);
-  assert.equal(consolidated[1].size_gb, undefined, 'pool size is not a second hardware capacity');
+  const fill = consolidated[1];
+  assert.equal(fill.name, 'sdc · tank (pool)');
+  assert.equal(fill.resource_used_gb, 1); assert.equal(fill.resource_size_gb, 4); assert.equal(fill.resource_percent, 25);
+  assert.equal(fill.size_gb, undefined, 'pool size is not a second hardware capacity');
+  fillRecord.physical_drives[0].name = 'renamed';
+  assert.equal(context.extractHistoryValue(fillRecord, 'physical-drives')[1].id, fill.id);
   const uncertainFill = { ...fillRecord, physical_drives: [{ ...fillRecord.physical_drives[0], health_status: 'stale' }] };
-  for (const [metric, field] of [['physical-drives', 'resource_used_gb'], ['physical-drive-fill', 'used_gb']]) {
+  for (const [metric, field] of [['physical-drives', 'resource_used_gb']]) {
     context.HISTORY_METRICS[metric] = { perDevice: true, fieldSelect: [{ key: field, unit: ' GiB' }] };
     const observations = [fillRecord, uncertainFill, { ...uncertainFill, zfs: { ...fillRecord.zfs, status: 'stale' } }, fillRecord, fillRecord,
       { ...fillRecord, zfs: { status: 'error', pools: [] } }];
@@ -323,7 +318,7 @@ function testDiskAccountingHistory() {
     assert.equal(chart.data.datasets.length, 1);
     const series = chart.data.datasets[0];
     assert.deepEqual(plain(series.data), [1, 1, 1, 1, 1, null], 'uncertainty keeps capacity; an absent reading remains a gap');
-    assert.equal(series.sensorKey, fills[0].id, 'freshness does not change the series identity');
+    assert.equal(series.sensorKey, fill.id, 'freshness does not change the series identity');
     const notes = index => chart.options.plugins.tooltip.callbacks.afterLabel({ dataset: series, dataIndex: index });
     assert.equal(notes(0), '');
     assert(notes(1).includes('Drive association unverified'));
@@ -357,7 +352,7 @@ function testNetworkAccounting() {
   const legends = [];
   context.updateDiskDrivesLegend = (id, names, suffixes) => legends.push({ id, names, suffixes });
   const row = (name, counted, rateIn, rateOut, label = name) => ({ interface: name, name: label, counted, in_mbps: rateIn, out_mbps: rateOut });
-  // bodel during an upload: the bridge sends again what the NIC received.
+  // A Docker host during an upload: the bridge sends again what the NIC received.
   const nic = row('enp4s0', true, 69.7, 3.6), bridge = row('br-f834', false, 0.2, 63.1);
   const snapshot = (interfaces, extra = {}) => ({ accounting_basis: 'physical_interfaces_v1', issues: [], rate_capped: [],
     in_complete: true, out_complete: true, in_mbps: 69.7, out_mbps: 3.6, interfaces, ...extra });
@@ -1317,6 +1312,7 @@ function testPowerFromHwmonAndTotals() {
   context.tickTemps();
   assert.equal(context.elements.get('power-value').className, 'value text-warning', 'known parts alone can exceed the configured PSU warning');
   assert.equal(context.elements.get('power-value').textContent, '≥ 310 W');
+  assert.equal(context.elements.get('power-value').title, 'PSU warning uses selected components: at least 310 W');
   // A PSU rating equal to the bar's fixed scale sits at the right edge, inside
   // the clipped bar rather than just past it.
   context.thresholds.power_max_watts = 430;
@@ -1408,6 +1404,7 @@ function testPowerFromHwmonAndTotals() {
   context.tickTemps();
   assert(bar().includes('class="power-bar"') && !bar().includes('No per-part breakdown'), bar());
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  assert.equal(context.elements.get('power-value').title, '', 'no "at least 0 W" component note without components');
   assert(meters().includes('PS1 Input Power'), 'the individual reading remains on the card');
   context.sensors.data.find(s => s.type === 'fan_speed').id = '@platform/controller0/acme/fan1';
   context.tickTemps();
@@ -2837,7 +2834,7 @@ async function testHistoryCapabilities() {
     between(config, '// Endpoint discovery:', '// Helper to fetch with error tracking') +
     between(app, 'function showAllHistory', '// Hide all history cards') +
     between(app, 'function historyErrorHTML', '// Extract metric value'));
-  for (const metric of ['drive-usage', 'zfs', 'physical-drive-fill', 'zfs-datasets']) {
+  for (const metric of ['drive-usage', 'zfs']) {
     assert.equal(evaluate(context, `HISTORY_METRICS['${metric}'].fieldSelect[0].unit`), ' GiB', 'space charts default to absolute sizes');
   }
   const metrics = ['cpu', 'cpu_cores', 'memory', 'network', 'temps', 'load', 'swap', 'drive-usage', 'ping'];
@@ -2865,8 +2862,8 @@ async function testHistoryCapabilities() {
   context.showAllHistory();
   assert(calls.includes('physical-drives') && calls.includes('drive-usage') && calls.includes('zfs'));
   assert(calls.includes('disk-drives') && calls.includes('zfs-snapshots'));
-  assert(!calls.includes('physical-drive-fill') && !calls.includes('zfs-datasets'), 'Show All avoids compatibility duplicates');
-  assert(context.historyMetricAvailable('physical-drive-fill') && context.historyMetricAvailable('zfs-datasets'), 'saved compatibility views remain available');
+  // Never-released split views are gone; a stale saved key for one is not showable.
+  assert(!context.historyMetricAvailable('physical-drive-fill') && !context.historyMetricAvailable('zfs-datasets'));
 
 }
 
@@ -2937,6 +2934,18 @@ async function testAlarmHistory() {
   assert.equal(context.alarmEventLabel({ event: 'reopened', reason: 'evidence_unavailable' }), 'Evidence unavailable; review no longer applies');
   assert(context.hwEventText(event('reopened', 1600, { reason: 'evidence_unavailable' })).includes('evidence unavailable; review no longer applies'));
   assert(!context.hwEventText(event('changed', 1600, { reason: 'new_evidence' })).includes('? -> ?'));
+  // A latched alarm whose fault comes back is not "new evidence".
+  const returned = context.hwEventText(event('reopened', 1600, { reason: 'fault_returned' }));
+  assert(returned.includes('fault returned: CPU fan') && !returned.includes('new evidence'), returned);
+  // The expiry wording follows config.json alarm_held_expire_days (default 30, null disables).
+  assert(context.hwEventText(event('expired', 1600)).includes('dropped, unchecked for 30 days'));
+  context.dashboardConfig.alarm_held_expire_days = 7;
+  assert(context.hwEventText(event('expired', 1600)).includes('dropped, unchecked for 7 days'));
+  context.dashboardConfig.alarm_held_expire_days = null;
+  const neutral = context.hwEventText(event('expired', 1600));
+  assert(neutral.includes('dropped, unchecked too long') && !neutral.includes('days'), neutral);
+  delete context.dashboardConfig.alarm_held_expire_days;
+  assert(html.includes('</span> Reopened</span>') && !html.includes('Review reopened'), 'the reopened symbol covers reopened latches too');
   assert(!html.includes('<stopped>') && !html.includes('<script>'));
   const group = (source, key) => entry.alarmGroups.find(g => g.source === source && g.key === key);
   assert.equal(group('dashboard', 'fan/cpu').events.length, 3, 'repeated occurrences stay accessible in one lane');
@@ -3179,6 +3188,7 @@ function testModernAlarmPresentation() {
   current.latched = [{ source: 'plugin_cards', key: 'card/nas.jobs', text: 'Queue was full', since, cleared_at: since + 10 }];
   context.renderHardware({});
   assert(html().includes('Cleared, not closed') && html().includes('Close cleared alarm'));
+  assert(html().includes('Queue was full (plugin)'), 'latched plugin alarms name their origin like active ones');
   const closure = context.alarmAction({ ...current.latched[0], kind: 'latched' }, current);
   assert(closure.enabled && closure.action === 'retire');
   assert.equal(context.elements.get('hardware-value').textContent, '1 awaiting closure');
@@ -3208,6 +3218,14 @@ function testModernAlarmPresentation() {
   assert(!html().includes('is horatio-collect.timer running?') && !html().includes('is horatio-sensors.timer running?'));
   assert.equal(context.hardwareAlarms({}).state.status, 'ok', 'failed retrieval does not rewrite source observations');
   assert(!html().includes('Retire removed pool') && html().includes('Pool missing'), 'failed refresh keeps evidence but disables actions');
+  // A latched row was reported cleared: a failed refresh does not turn it into a possibly-present fault.
+  current.latched = [{ source: 'plugin_cards', key: 'card/nas.jobs', text: 'Queue was full', since, cleared_at: since + 10 }];
+  context.renderHardware({});
+  assert(!context.hardwareAlarms({}).lastKnown.some(row => row.key === 'card/nas.jobs'));
+  assert(!html().includes('Queue was full'));
+  const lastKnownCount = current.last_known.length + current.active.length + current.held.length + current.reviewed.length;
+  assert.equal(context.elements.get('hardware-value').textContent, `${lastKnownCount} last known`, 'the header counts what the list shows');
+  current.latched = [];
 }
 
 // A plugin whose script keeps failing has no alarm row, so the card must say so

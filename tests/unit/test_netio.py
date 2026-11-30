@@ -41,8 +41,8 @@ def sysfs(tmp_path: Path, hardware: list[str], virtual: list[str]) -> Path:
     return root
 
 
-# bodel, 2026-11-27, 10 s of an Immich upload (MB/s here; the ratios are what matter).
-BODEL = [
+# A Docker host (box1), 10 s of a photo upload (MB/s here; the ratios are what matter).
+BRIDGED_UPLOAD = [
     row("enp4s0", 69.7 * M, 3.6 * M),
     row("lo", 63.3 * M, 63.3 * M),
     row("br-f834e14e1ccb", 0.2 * M, 63.1 * M),
@@ -64,7 +64,7 @@ def test_hardware_resolves_outside_virtual(tmp_path: Path) -> None:
     assert netio.read_hardware(tmp_path / "absent") == set()
 
 
-def test_bodel_upload_is_counted_once(
+def test_bridged_upload_is_counted_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import core, netio, system
@@ -73,7 +73,7 @@ def test_bodel_upload_is_counted_once(
         tmp_path, ["enp4s0"], ["lo", "br-f834e14e1ccb", "veth613289d", "veth7f02a65"]
     )
     monkeypatch.setattr(system, "_network_hardware", lambda: netio.read_hardware(root))
-    sample = system._network_sample(BODEL, core._RateCaps())
+    sample = system._network_sample(BRIDGED_UPLOAD, core._RateCaps())
     assert sample["in_mbps"] == pytest.approx(69.7)
     assert sample["out_mbps"] == pytest.approx(3.6)
     assert sample["in_complete"] and sample["out_complete"] and not sample["issues"]
