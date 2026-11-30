@@ -1114,7 +1114,9 @@ _filesystem_alarm_cache: dict[str, Any] = {"at": -math.inf, "data": None}
 _alarm_dataset_rates = storage.DatasetRates()
 
 
-async def refresh_filesystem_capacity() -> None:
+async def refresh_filesystem_capacity(raised: dict[str, str] | None = None) -> None:
+    """Read the filesystems and judge their capacity alarms; ``raised`` are the
+    filesystem alarms the tracker holds now, with their severity."""
     try:
         async with core._glances_client() as client:
             response = await client.get(
@@ -1124,7 +1126,7 @@ async def refresh_filesystem_capacity() -> None:
             rows = await asyncio.to_thread(
                 _shape_fs, response.json(), _alarm_dataset_rates
             )
-        found = hostcheck.filesystem_capacity(rows, core.FILESYSTEM_ALARMS)
+        found = hostcheck.filesystem_capacity(rows, core.FILESYSTEM_ALARMS, raised)
     except (httpx.HTTPError, ValueError, OSError, AttributeError) as error:
         found = hostcheck.Findings(
             notes=[f"Filesystem capacity checks unavailable: {error}"], partial=True

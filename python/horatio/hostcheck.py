@@ -47,34 +47,64 @@ def filesystem_alarm_settings(raw: Any) -> dict[str, dict[str, float]]:
         if not isinstance(limits, dict) or limits.keys() - {
             "warning_percent",
             "critical_percent",
+            "clear_margin_percent",
         }:
             raise ValueError(
-                f"filesystem_alarms.{metric}: expected warning_percent and critical_percent"
+                f"filesystem_alarms.{metric}: expected warning_percent, "
+                "critical_percent and clear_margin_percent"
             )
-        warning, critical = (
+        warning, critical, margin = (
             limits.get("warning_percent", 85),
             limits.get("critical_percent", 95),
+            limits.get("clear_margin_percent", 5),
         )
         if (
             any(
                 isinstance(v, bool) or not isinstance(v, (float, int))
-                for v in (warning, critical)
+                for v in (warning, critical, margin)
             )
             or not 0 < warning < critical <= 100
+            or not 0 <= margin < warning
         ):
             raise ValueError(
-                f"filesystem_alarms.{metric}: require 0 < warning < critical <= 100"
+                f"filesystem_alarms.{metric}: require 0 < warning < critical <= 100 "
+                "and 0 <= clear_margin_percent < warning"
             )
         result[metric] = {
             "warning_percent": float(warning),
             "critical_percent": float(critical),
+            "clear_margin_percent": float(margin),
         }
     return result
 
 
+def _filesystem_severity(
+    value: float, limits: dict[str, float], previous: str | None
+) -> str:
+    """ok, warning or critical for one reading. A level already raised (``previous``)
+    holds until the reading drops ``clear_margin_percent`` below its threshold, so
+    a filesystem hovering at a threshold is one alarm, not one per crossing."""
+    warning, critical = limits["warning_percent"], limits["critical_percent"]
+    margin = limits.get("clear_margin_percent", 0.0)
+    if value >= critical or (previous == "critical" and value >= critical - margin):
+        return "critical"
+    if value >= warning or (
+        previous in ("warning", "critical") and value >= warning - margin
+    ):
+        return "warning"
+    return "ok"
+
+
 def filesystem_capacity(
-    rows: list[dict[str, Any]], limits: dict[str, dict[str, float]]
+    rows: list[dict[str, Any]],
+    limits: dict[str, dict[str, float]],
+    raised: dict[str, str] | None = None,
 ) -> Findings:
+    """Capacity and inode alarms for non-ZFS filesystems. ``raised`` maps the
+    keys of these alarms currently raised to their severity (the tracker's
+    memory); it decides whether a reading between a threshold and its clear
+    margin keeps an alarm or raises none."""
+    raised = raised or {}
     found = Findings()
     for row in rows:
         if row.get("fs_type") == "zfs":
@@ -105,18 +135,18 @@ def filesystem_capacity(
                 continue
             key = f"filesystem/{alarm_id}/{metric}"
             found.checked.append(key)
-            severity = (
-                "critical"
-                if value >= limits[metric]["critical_percent"]
-                else "warning"
-                if value >= limits[metric]["warning_percent"]
-                else "ok"
-            )
+            severity = _filesystem_severity(value, limits[metric], raised.get(key))
             if severity != "ok":
+                threshold = limits[metric][f"{severity}_percent"]
+                held = (
+                    f", clears below {threshold - limits[metric].get('clear_margin_percent', 0.0):g}%"
+                    if value < threshold
+                    else ""
+                )
                 found.alarms.append(
                     {
                         "key": key,
-                        "text": f"{row.get('name') or row.get('mnt_point') or identity}: {metric} {value:.1f}% ({severity})",
+                        "text": f"{row.get('name') or row.get('mnt_point') or identity}: {metric} {value:.1f}% ({severity}{held})",
                         "value": severity,
                         "severity": severity,
                     }

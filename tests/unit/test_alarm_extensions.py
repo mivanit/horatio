@@ -285,6 +285,51 @@ def test_boot_scoped_filesystem_alarm_key_survives_reboot() -> None:
     ]
 
 
+def test_a_raised_filesystem_alarm_holds_until_below_the_margin() -> None:
+    """Hovering at a threshold is one alarm: a raised level holds until the
+    reading drops clear_margin_percent (default 5) below its threshold."""
+    from horatio import hostcheck as h
+
+    limits = h.filesystem_alarm_settings({})
+    assert limits["capacity"]["clear_margin_percent"] == 5.0
+    key = "filesystem/fs:uuid:r/capacity"
+
+    def level(percent: float, raised: dict[str, str] | None = None) -> list[str]:
+        row = {
+            "id": "fs:uuid:r",
+            "mnt_point": "/",
+            "percent": percent,
+            "fs_type": "ext4",
+        }
+        return [
+            a["severity"] for a in h.filesystem_capacity([row], limits, raised).alarms
+        ]
+
+    assert level(84) == [], "below the threshold and nothing raised: no alarm"
+    assert level(84, {key: "warning"}) == ["warning"], "raised: 84% still holds"
+    assert level(80, {key: "warning"}) == ["warning"]
+    assert level(79.9, {key: "warning"}) == [], "below 80%: clears"
+    assert level(93, {key: "critical"}) == ["critical"], "critical holds to 90%"
+    assert level(89, {key: "critical"}) == ["warning"], "then falls to warning"
+    assert level(79, {key: "critical"}) == []
+    assert level(93, {key: "warning"}) == ["warning"], (
+        "a warning is not escalated early"
+    )
+    row = {"id": "fs:uuid:r", "mnt_point": "/", "percent": 83, "fs_type": "ext4"}
+    text = h.filesystem_capacity([row], limits, {key: "warning"}).alarms[0]["text"]
+    assert text == "/: capacity 83.0% (warning, clears below 80%)"
+    off = h.filesystem_alarm_settings(
+        {
+            "capacity": {
+                "warning_percent": 85,
+                "critical_percent": 95,
+                "clear_margin_percent": 0,
+            }
+        }
+    )
+    assert not h.filesystem_capacity([row], off, {key: "warning"}).alarms
+
+
 @pytest.mark.parametrize(
     "raw",
     [
@@ -292,6 +337,9 @@ def test_boot_scoped_filesystem_alarm_key_survives_reboot() -> None:
         {"typo": 1},
         {"capacity": {"warning_percent": 95}},
         {"inodes": {"critical_percent": True}},
+        {"capacity": {"clear_margin_percent": -1}},
+        {"capacity": {"clear_margin_percent": 85}},
+        {"capacity": {"clear_margin_percent": True}},
     ],
 )
 def test_invalid_filesystem_alarm_config(raw: Any) -> None:

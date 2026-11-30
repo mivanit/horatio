@@ -175,7 +175,17 @@ async def _track_alarms_once() -> None:
     state: dict[str, Any]
     sensors: dict[str, Any]
     hw: dict[str, Any] | None
-    await system.refresh_filesystem_capacity()
+    # Filesystem alarms raised now keep their level until the reading drops
+    # clear_margin_percent below the threshold (hostcheck.filesystem_capacity).
+    await system.refresh_filesystem_capacity(
+        {
+            key: entry.get("severity", "warning")
+            for key, entry in alarm_state._alarm_memory.get("dashboard", {})
+            .get("alarms", {})
+            .items()
+            if key.startswith("filesystem/") and "cleared_at" not in entry
+        }
+    )
     state, sensors, hw = await asyncio.gather(
         asyncio.to_thread(system._get_storage_health),
         asyncio.to_thread(

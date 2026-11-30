@@ -69,7 +69,7 @@ def isolated_app(
     # them call hostcheck's functions with a fake tree instead.
     monkeypatch.setattr(hostcheck, "host_findings", hostcheck.Findings)
 
-    async def no_filesystem_probe() -> None:
+    async def no_filesystem_probe(raised: dict[str, str] | None = None) -> None:
         pass
 
     monkeypatch.setattr(system, "refresh_filesystem_capacity", no_filesystem_probe)
