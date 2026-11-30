@@ -184,6 +184,15 @@ disk or mount in an odd state, and after three failed passes (about 90 seconds)
 when Glances cannot be reached. Earlier filesystem alarms are held, not cleared,
 and the next successful check clears it.
 
+Local filesystem collection has a 10-second deadline. Exceeding it raises the
+critical check-failure alarm immediately, including a notification when configured,
+even on startup. Live reads and recording use the same bounded worker. A stuck
+filesystem therefore does not exhaust the shared worker threads or indefinitely
+block other alarm updates. No new filesystem worker starts until the old one
+returns; missing observations stay unavailable. Excluded filesystems are filtered
+before inode collection. Horatio reports the failure; it does not repair or unmount
+the filesystem.
+
 ### Alarm lifecycle
 
 Python backend only; Lua has no alarms and ignores `alarm_latch`.

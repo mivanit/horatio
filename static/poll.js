@@ -89,8 +89,7 @@ function applyDrives(fs) {
     if (previous?.length) {
       const stale = previous.map(row => ({ ...row, capacity_note: 'Capacity refresh failed; showing the last known reading.', read_mbps: null, write_mbps: null }));
       updateCache('drives', stale, dataCache.drives.lastUpdate);
-      guard('drive-usage', () => renderDrives(stale));
-      updateCardNoData('drive-usage', false);
+      guard('drive-usage', () => renderDrives(stale, false));
       return;
     }
     const driveUsageContent = document.getElementById('drive-usage-content');
@@ -133,7 +132,7 @@ function applyStorageHealth(storageHealth) {
     guard('zfs', () => renderZfs(stale?.zfs || { status: 'error', error: 'Cannot fetch storage observations' }));
     guard('hardware', () => getCache('alarms')?.schema === 1 ? renderHardware({ status: 'error' }) : renderHardwareError());
     guard('drive-health', () => {
-      if (stale) renderDriveHealth(stale);
+      if (stale) renderDriveHealth(stale, false);
       else setHtml(document.getElementById('drive-health-content'), '<div class="info-item text-error">Error loading drive health</div>');
       updateCardNoData('drive-health', false);
     });

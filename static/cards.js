@@ -484,7 +484,7 @@ function sensorsAgeText() {
 // Drive Health card: one row per PHYSICAL drive from the same snapshot, with what
 // it holds (a partition's mount, or "md0 -> /mnt/storage" for an array member),
 // then the arrays. Mounts are on Drive Usage; this is the SMART side.
-function renderDriveHealth(data) {
+function renderDriveHealth(data, fetchOk = true) {
   const content = document.getElementById('drive-health-content');
   const collector = 'horatio-collect.timer';
   const ageEl = document.querySelector('#drive-health-card .snapshot-time');
@@ -611,10 +611,10 @@ function renderDriveHealth(data) {
   setHtml(content, (data.detail ? `<div class="text-warning">${escapeHtml(data.detail)}</div>` : '') + (drives.length ? `<div class="hw-heading">Drives</div>${drives.join('')}` : '') +
     hwSection('Arrays', arrays) ||
     '<div class="info-item mail-muted">no drives in the snapshot</div>');
-  updateCardNoData('drive-health', true);
   // Bad drive or degraded array: red. Stale snapshot: orange.
   updateCardCritical('drive-health', bad > 0);
   updateCardWarning('drive-health', stale ? 1 : 0, 0);
+  updateCardNoData('drive-health', fetchOk);
   renderDriveRates(data);
 }
 
@@ -730,7 +730,7 @@ function renderZfs(data) {
   updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
 }
 
-function renderDrives(data) {
+function renderDrives(data, fetchOk = true) {
   const driveUsageCard = document.getElementById('drive-usage-card');
   const driveUsageContent = document.getElementById('drive-usage-content');
   if (data && Array.isArray(data) && data.length > 0) {
@@ -762,10 +762,10 @@ function renderDrives(data) {
           ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)</div>` : ''}
       </div>`;
     }).join('');
-    updateCardNoData('drive-usage', true);
     // Running out of inodes fails writes just like running out of space.
     const maxDrivePercent = Math.max(...data.map(d => Math.max(d.percent || 0, d.inodes_percent || 0)));
     updateCardWarning('drive-usage', maxDrivePercent, thresholds.disk_percent);
+    updateCardNoData('drive-usage', fetchOk);
   } else {
     updateCardNoData('drive-usage', true);   // hidden, not failed: must not count as "Partial"
     driveUsageCard.style.display = 'none';

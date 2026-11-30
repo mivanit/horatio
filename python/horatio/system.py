@@ -461,7 +461,9 @@ async def filesystem_rows(
             threading.Thread(target=read, name="filesystem-read", daemon=True).start()
             pending = asyncio.wrap_future(work)
             # Retrieve a late exception even if this request has timed out.
-            pending.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            pending.add_done_callback(
+                lambda done: None if done.cancelled() else done.exception()
+            )
             return await asyncio.shield(pending)
 
     try:

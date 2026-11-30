@@ -57,8 +57,10 @@ The Lua backend on a router answers that too, so a router can be watched.
 
 Some changes are never sent:
 
-- Alarms that were already open when Horatio first started tracking them. A new
-  install does not page you about everything that is already wrong.
+- Collector and host alarms that were already open when Horatio first started
+  tracking them. Plugin faults and failures of filesystem collection are exceptions:
+  these notify even on their first observation. A plugin fault first seen after a
+  restart may produce an extra notification rather than risk a silent fault.
 - Value changes, boots, gaps, and closing or reviewing an alarm.
 - A reviewed alarm whose review lapses only because its evidence cannot be read
   right now. New log entries on a reviewed alarm are sent, as a repeat of it.
