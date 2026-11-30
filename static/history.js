@@ -477,11 +477,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // predate the field) are dropped so they don't leave empty legend entries.
       datasets = devices.map((device, i) => {
         const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
+        const capacityNotes = indexed.map(rows => rows.get(device)?.capacity_note || '');
         return {
           sensorKey: device,
           label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
           data: data,
-          capacityNotes: indexed.map(rows => rows.get(device)?.capacity_note || ''),
+          ...(capacityNotes.some(Boolean) ? {
+            capacityNotes,
+            pointStyle: ctx => capacityNotes[ctx.dataIndex] ? 'triangle' : 'circle',
+          } : {}),
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
         };
@@ -887,7 +891,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // A dataset that decided its own joins (plugin cards) keeps them.
     if (ds.type !== 'bar' && !ds.segment) ds.segment = {
       borderColor: skipGap, backgroundColor: skipGap,
-      borderDash: ctx => ds.capacityNotes?.[ctx.p0DataIndex] || ds.capacityNotes?.[ctx.p1DataIndex] ? [5, 5] : undefined,
+      ...(ds.capacityNotes ? { borderDash: ctx => ds.capacityNotes[ctx.p0DataIndex] || ds.capacityNotes[ctx.p1DataIndex] ? [5, 5] : undefined } : {}),
     };
   });
   return new Chart(ctx, { type: 'line', data: { labels, datasets }, options });

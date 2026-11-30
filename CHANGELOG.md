@@ -11,8 +11,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - New `alarm_held_expire_days` defaults to 30; `null` disables unchecked-alarm
   expiry. Active faults and resolved latches are unaffected; history is never deleted.
 - Completed plugin runs are recorded independently of writer delays and applied
-  once per run. Fresh drive membership is required for associated fill; successful
-  dataset inventories replace obsolete names instead of accumulating them.
+  once per run. Successful dataset inventories replace obsolete names instead of
+  accumulating them.
+- Physical-drive capacity bars and history retain last known associations when
+  collector data is stale. Unverified bars and dashed history segments flag the
+  uncertainty instead of hiding capacity; hover notes explain the reason.
 - Alarm history shows severity transitions and initial severity. Mixed unchecked
   and resolved alarms have separate counts. Remaining binary chart labels use GiB.
 - `/text` labels memory, swap, GPU memory and filesystem sizes GiB, like the

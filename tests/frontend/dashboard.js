@@ -160,11 +160,17 @@ function testStorageCards() {
   assert(bars.includes('42.0 / 100.0 GiB') && bars.includes('70.0 / 100.0 GiB'));
   assert.equal((bars.match(/class="drive-capacity"/g) || []).length, 2, 'mount aliases do not duplicate bars and unrelated storage is excluded');
   assert(!bars.includes('91.0%') && !bars.includes('99.0%'));
-  assert.equal(context.driveCapacityHTML({ ...attached, collector_only: true }, capacity), '');
-  assert.equal(context.driveCapacityHTML({ ...attached, health_status: 'stale' }, capacity), '', 'stale membership must not attach fresh filesystem usage to a drive');
+  for (const uncertainty of [{ collector_only: true }, { health_status: 'stale' }, { health_status: 'missing' }]) {
+    const uncertainBars = context.driveCapacityHTML({ ...attached, ...uncertainty }, capacity);
+    assert(uncertainBars.includes('42.0 / 100.0 GiB') && uncertainBars.includes('70.0 / 100.0 GiB'));
+    assert(uncertainBars.includes('(unverified)') && uncertainBars.includes('Drive association unverified'));
+  }
   assert.equal(context.driveCapacityHTML({ ...attached, passed: false }, capacity), bars, 'fresh membership remains valid when SMART fails');
   context.dataCache.drives.lastUpdate = 1;
-  assert.equal(context.driveCapacityHTML(attached, { zfs: { status: 'stale' } }), '', 'stale capacities are omitted');
+  const staleCapacity = context.driveCapacityHTML(attached, { zfs: { ...capacity.zfs, status: 'stale' } });
+  assert(staleCapacity.includes('42.0 / 100.0 GiB') && staleCapacity.includes('70.0 / 100.0 GiB'));
+  assert(staleCapacity.includes('Capacity reading is stale.') && staleCapacity.includes('(unverified)'));
+  assert.equal(context.driveCapacityHTML({ ...attached, holds: [], zfs_pools: [] }, capacity), '', 'no capacity is invented without an association');
 
   context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, self_tests: { last_long: null, last_successful_long: { result: 'passed' }, age_powered_hours: 200, max_days: 7, overdue: true } }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('Observed long test'));
@@ -306,6 +312,27 @@ function testDiskAccountingHistory() {
   assert.equal(consolidated[1].id, fills[0].id);
   assert.equal(consolidated[1].resource_size_gb, 4);
   assert.equal(consolidated[1].size_gb, undefined, 'pool size is not a second hardware capacity');
+  const uncertainFill = { ...fillRecord, physical_drives: [{ ...fillRecord.physical_drives[0], health_status: 'stale' }] };
+  for (const [metric, field] of [['physical-drives', 'resource_used_gb'], ['physical-drive-fill', 'used_gb']]) {
+    context.HISTORY_METRICS[metric] = { perDevice: true, fieldSelect: [{ key: field, unit: ' GiB' }] };
+    const observations = [fillRecord, uncertainFill, { ...uncertainFill, zfs: { ...fillRecord.zfs, status: 'stale' } }, fillRecord, fillRecord];
+    const historyRecords = observations.map((r, i) => ({ ...r, timestamp: `2026-11-27T12:0${i}:00Z` }));
+    const before = JSON.stringify(historyRecords);
+    const chart = context.createHistoryChart('canvas', metric, historyRecords, field);
+    assert.equal(chart.data.datasets.length, 1);
+    const series = chart.data.datasets[0];
+    assert.deepEqual(plain(series.data), [1, 1, 1, 1, 1], 'uncertainty does not drop capacity history');
+    assert.equal(series.sensorKey, fills[0].id, 'freshness does not change the series identity');
+    const notes = index => chart.options.plugins.tooltip.callbacks.afterLabel({ dataset: series, dataIndex: index });
+    assert.equal(notes(0), '');
+    assert(notes(1).includes('Drive association unverified'));
+    assert(notes(2).includes('Capacity reading is stale.'));
+    assert.equal(notes(3), '', 'fresh readings clear the uncertainty marker');
+    assert.deepEqual(plain(series.segment.borderDash({ p0DataIndex: 0, p1DataIndex: 1 })), [5, 5]);
+    assert.equal(series.segment.borderDash({ p0DataIndex: 3, p1DataIndex: 4 }), undefined);
+    assert.equal(series.pointStyle({ dataIndex: 1 }), 'triangle');
+    assert.equal(JSON.stringify(historyRecords), before, 'chart extraction does not rewrite historical records');
+  }
   const mixed = { ...dsRecord, filesystems: [{ id:'zfs:42', fs_type:'zfs', device_name:'tank/library', name:'/library', used:2*1024**3 }] };
   mixed.zfs = {...dsRecord.zfs, datasets:[...dsRecord.zfs.datasets, {id:'zfs:parent',name:'tank',used_bytes:4*1024**3,referenced_bytes:1024**3}]};
   const combined = context.extractHistoryValue(mixed, 'drive-usage');

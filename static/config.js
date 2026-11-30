@@ -572,7 +572,7 @@ const HISTORY_METRICS = {
   },
   'physical-drives': {
     name: 'Physical Drives', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
-    help: 'Hardware fields belong to each physical device. Associated capacity fields describe each filesystem or pool it holds, using fresh membership evidence. The same resource can appear under several mirror members: these are repeated measurements, not physical allocations to sum. Missing membership leaves a gap; filesystem and pool histories remain independently available.',
+    help: 'Hardware fields belong to each physical device. Associated capacity fields describe each filesystem or pool it holds. Last known associations remain visible when unverified; dashed history segments mark uncertain readings, with details on hover. The same resource can appear under several mirror members: these are repeated measurements, not physical allocations to sum. Without any known association or capacity reading, no value is invented.',
     fieldSelect: [
       { key: 'resource_used_gb', label: 'Associated filesystem / pool used (GiB)', unit: ' GiB' },
       { key: 'resource_size_gb', label: 'Associated filesystem / pool size (GiB)', unit: ' GiB' },

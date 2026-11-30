@@ -408,9 +408,12 @@ Associated series keep one identity per device/resource pair; hardware fields
 keep one per device. Pool fill is logical allocated/size, not bytes written to
 mirror copies. Two mirror partitions on one disk show the pool once. Never sum
 these repeated resource measurements across drives. Physical allocation accounting
-is deferred. Membership must be fresh, even when capacity itself is fresh; SMART
-failure alone does not invalidate membership. One pool's capacity failure does
-not hide another pool's valid readings.
+is deferred. Last known associations and available capacity readings remain
+visible when the collector is stale or the drive is no longer independently
+identified. The live bars say **unverified**; history uses dashed segments and
+hover notes explaining whether the association or capacity reading is stale.
+SMART failure alone does not mark capacity uncertain. Missing values are never
+invented, and one pool's capacity failure does not hide another pool's readings.
 
 **Filesystems / Datasets** history combines mounted filesystems and independently
 collected ZFS datasets, including unmounted datasets. Used GiB includes ZFS children
