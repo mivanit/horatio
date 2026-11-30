@@ -574,7 +574,8 @@ fresh readings. Stale self-test ages are not plotted as current measurements.
 Temperature side-history responses preserve optional `collection` coverage
 metadata. Lua filesystem responses include `free` (df's available bytes). New Lua
 history records `filesystems` in the Python shape, with `id` `fs:mount:<mount point>`
-(earlier Lua records have `drives` and chart as separate "(legacy)" series). Older records remain readable with gaps
+(earlier Lua records have `drives` and chart as separate "(legacy)" series).
+Older records remain readable with gaps
 for absent fields. Ordinary alarm `changed` events omit bulk `evidence`; current
 alarm rows and review records retain it. These changes affect future records only:
 measurement and event history is intentionally kept forever, without automatic

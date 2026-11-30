@@ -151,9 +151,10 @@ runtime settings changes; edit `www/config.json` and restart its service.
 
 ### Filesystem alarms
 
-Python backend only; Lua ignores `filesystem_alarms`. Python checks non-ZFS filesystem capacity and inode usage independently of the
-card's `thresholds.disk_percent` colour setting. Both default to warning at 85%
-and critical at 95%; configure them with:
+Python backend only; Lua ignores `filesystem_alarms`. Python checks non-ZFS
+filesystem capacity and inode usage independently of the card's
+`thresholds.disk_percent` colour setting. Both default to warning at 85% and
+critical at 95%; configure them with:
 
 ```json
 "filesystem_alarms": {
@@ -170,9 +171,10 @@ and `filesystem/<filesystem id>/inodes`, and the existing alarm history/lifecycl
 
 ### Alarm lifecycle
 
-Python backend only; Lua has no alarms and ignores `alarm_latch`. `alarm_latch` defaults to `[]`. Each entry is `source:keyglob`, using shell-style
-globs against alarm keys. Supported sources are `state`, `sensors`, `dashboard`,
-and `plugin_cards`. For example:
+Python backend only; Lua has no alarms and ignores `alarm_latch`.
+`alarm_latch` defaults to `[]`. Each entry is `source:keyglob`, using
+shell-style globs against alarm keys. Supported sources are `state`, `sensors`,
+`dashboard`, and `plugin_cards`. For example:
 
 ```json
 "alarm_latch": ["plugin_cards:card/bodel.*", "state:smart/*"]

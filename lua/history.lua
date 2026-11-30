@@ -155,7 +155,6 @@ local function build_record()
             filesystems[#filesystems + 1] = {
                 id = "fs:mount:" .. d.mnt_point,
                 mnt_point = d.mnt_point,
-                device_name = d.device_name,
                 used = d.used,
                 free = d.free,
                 size = d.size,
