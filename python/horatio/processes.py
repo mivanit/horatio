@@ -12,10 +12,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import (
-    Any,
-    Final,
-)
+from typing import Any, Final
 
 import httpx
 from fastapi import APIRouter

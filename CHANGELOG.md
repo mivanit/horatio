@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Internal: the Python server is now the package `python/horatio/`, split into
+  files by area (`docs/development.md`, "Where server code goes"). `python/server.py`
+  remains the entry point, so the service, the installer and the documented
+  commands are unchanged, and no endpoint or stored file changes.
+
 - Choose which cards are shown: an × on every card hides it, and Cards in the
   toolbar lists them with checkboxes. `hidden_cards` in `config.json` sets the
   default; the browser remembers its own changes, and Reset Layout returns to the

@@ -14,27 +14,15 @@ import re
 import sys
 import time
 from collections import deque
-from collections.abc import (
-    Iterable,
-    Reversible,
-    Sequence,
-)
+from collections.abc import Iterable, Reversible, Sequence
 from datetime import datetime, timezone
-from typing import (
-    Any,
-    Final,
-    NamedTuple,
-    NoReturn,
-    TypeAlias,
-)
+from typing import Any, Final, NamedTuple, NoReturn, TypeAlias
 
 import httpx
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from horatio import (
-    core,
-)
+from horatio import core
 
 router: APIRouter = APIRouter()
 

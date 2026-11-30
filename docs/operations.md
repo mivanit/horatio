@@ -84,8 +84,9 @@ is installed, or pass `--no-optional`. Pass `--grant-capabilities` on updates on
 and `logs/` are never touched.
 
 After pulling a source update, run the installer before restarting the service.
-The Python entrypoint is `python/server.py`; there is deliberately no root-level
-`server.py` compatibility launcher. The installer updates the service command.
+The Python entrypoint is `python/server.py`, a launcher for the `horatio` package
+beside it (`python/horatio/`); there is deliberately no root-level `server.py`
+compatibility launcher. The installer updates the service command.
 
 Linux `--update main` resolves the freshly fetched remote branch. OpenWrt updates
 serialize with `.update-lock` and clean only their own temporary directory. After

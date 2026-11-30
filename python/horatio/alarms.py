@@ -16,21 +16,12 @@ import secrets
 import stat
 import time
 from pathlib import Path
-from typing import (
-    Any,
-    TypeVar,
-)
+from typing import Any, TypeVar
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from horatio import (
-    alarm_state,
-    core,
-    services,
-    system,
-    zfs,
-)
+from horatio import alarm_state, core, services, system, zfs
 
 router: APIRouter = APIRouter()
 

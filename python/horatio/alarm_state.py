@@ -18,29 +18,15 @@ import re
 import stat
 import threading
 import time
-from collections.abc import (
-    Collection,
-    Sequence,
-)
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import (
-    Any,
-    BinaryIO,
-    Final,
-)
+from typing import Any, BinaryIO, Final
 
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from horatio import (
-    core,
-    hostcheck,
-    hwmon,
-    measurements,
-    storage,
-    system,
-)
+from horatio import core, hostcheck, hwmon, measurements, storage, system
 
 router: APIRouter = APIRouter()
 

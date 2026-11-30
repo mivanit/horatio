@@ -198,7 +198,7 @@ Unreleased section, commits and tags), then `git push origin main vX.Y.Z`.
 
 ```
 horatio/
-├── python/                      # FastAPI + Glances server, sensor/host checks, terminal client
+├── python/                      # server.py (launcher), horatio/ (the server), tui.py (terminal client)
 ├── tests/                       # pytest suites, browser fixtures, and native Lua checks
 ├── scripts/                     # development helpers (native Lua/Nixio build, OpenWrt container test)
 ├── index.html, static/          # Frontend: app.js (polling, cards, history), config.js, charts.js, util.js, style.css
@@ -216,3 +216,43 @@ horatio/
 ```
 
 Chart.js (MIT) is fetched at install time; Glances (LGPL) is a Python dependency.
+
+### Where server code goes
+
+`python/server.py` only starts the server. The server itself is the package
+`python/horatio/`, one file per area. A file may import only the files above it in
+this table; `tests/unit/test_layout.py` fails on an import that points the other way.
+
+| File | What belongs there | May import |
+|---|---|---|
+| `core.py` | What two or more files share: paths, `config.json` and the settings read from it, the logger, the shared `state`, the Glances HTTP clients, the password check, the JSONL append and tail-read primitives, small numeric and parsing helpers | libraries only |
+| `processes.py` | Per-process views: `/proc` readers, command-line redaction, the process table, the pidstat and nethogs captures | `core` |
+| `system.py` | Host probes: GPU, ping, CPU, public IP, filesystems and disk I/O, network interfaces, ZFS, local mail, the collector's snapshot reader | `core`, `processes` |
+| `services.py` | Service checks (`http_targets`): the checker loop, `services.jsonl`, uptime and bucket maths | `core` |
+| `alarm_state.py` | What is wrong now and what was: the alarm sources (collector snapshots, hwmon sensors, host checks), the alarm memory and the pure tracker over it, the rows the API serves, the events log | `core`, `system` |
+| `alarms.py` | Acting on alarms: the tracker loop, `/api/alarms` and its history, retiring and reviewing, the file-drop inbox | `core`, `system`, `services`, `alarm_state` |
+| `history.py` | The recorder and the history API: collecting a sample, appending records, serving and exporting history, the history settings | `core`, `processes`, `system`, `alarm_state` |
+| `text.py` | The plain-text views: `/text` and its renderers, `/help`, `/tui.py` | `core`, `services`, `history` |
+| `app.py` | The FastAPI application: Glances start/stop and its watchdog, lifespan, middleware, logging, the routes that belong to no feature (version, endpoint list, the Glances proxy, index, config, themes), the command line | everything above |
+
+`hwmon.py`, `storage.py`, `zfs.py`, `hostcheck.py`, `measurements.py` and `netio.py`
+are libraries: they take inputs and return data, with no application state and no
+HTTP, and import none of the files in the table.
+
+Rules that keep this working:
+
+- Use another file's names through the module: `from horatio import core`, then
+  `core.HISTORY_FILE`. Never `from horatio.core import HISTORY_FILE` (ruff reports it,
+  rule ICN003). Tests patch a name on the file that owns it; a from-import elsewhere
+  keeps its own unpatched copy, and the test passes without testing anything.
+- In a test, patch a name on the file that defines it, for example
+  `monkeypatch.setattr(system, "get_zfs", ...)`.
+- A route goes on the `router` of the file that owns the feature. `app.py` includes
+  every router above the Glances proxy, which matches every remaining `/api/` path;
+  a route registered after the proxy would be answered by Glances.
+- Runtime settings and handles live on `core.state`. It is the same object as
+  `APP.state`, so the files below `app.py` reach it without importing the application.
+- `alarm_state._alarm_memory` is replaced, never changed in place: `alarms.py`
+  assigns a new value, and readers on other threads keep a consistent copy.
+- A new file needs a row here, a place in `IMPORT_ORDER` in
+  `tests/unit/test_layout.py`, and an entry under `banned-from` in `pyproject.toml`.

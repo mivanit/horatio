@@ -6,7 +6,7 @@
   <title>Loading...</title>
   <link rel="stylesheet" href="/static/style.css">
   <!-- The chosen theme (themes/README.md). Written by the parser, so it loads
-       before the scripts read colors from CSS; the name rule matches server.py. -->
+       before the scripts read colors from CSS; the name rule matches the server's THEME_NAME_RE. -->
   <script>(function () {
     var t; try { t = localStorage.getItem('horatioTheme'); } catch (e) {}
     if (t && /^[A-Za-z0-9_-]+$/.test(t)) document.write('<link rel="stylesheet" href="themes/' + t + '.css">');

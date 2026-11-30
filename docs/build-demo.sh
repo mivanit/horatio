@@ -7,7 +7,7 @@
 # docs/ itself (`make demo`; those copies are gitignored there).
 # HORATIO_DEMO_SKIP_CHARTJS=1 skips the Chart.js download (the offline tests).
 set -euo pipefail
-# Byte-order globbing, so themes/index.json lists names as server.py's sorted() does.
+# Byte-order globbing, so themes/index.json lists names as the server's sorted() does.
 export LC_ALL=C
 
 # Physical paths (pwd -P), so a symlinked spelling of the checkout or docs/ still
@@ -27,7 +27,7 @@ done
 rm -rf "$OUT/index.html" "$OUT/static" "$OUT/themes"
 cp "$ROOT/index.html" "$OUT/index.html"
 cp -RL "$ROOT/static" "$OUT/static"
-# Themes, and the list the picker fetches (server.py serves it from the dir).
+# Themes, and the list the picker fetches (the server builds it from the dir).
 mkdir -p "$OUT/themes"
 theme_names=""
 for theme in "$ROOT"/themes/*.css; do

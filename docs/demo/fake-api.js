@@ -346,7 +346,7 @@
   const stats = v => ({ avg: r2(v.reduce((a, b) => a + b, 0) / v.length), min: r2(Math.min(...v)), max: r2(Math.max(...v)) });
   const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-  // One record as server.py's build_history_record writes it, from a burst of samples ending at t.
+  // One record as the recorder (python/horatio/history.py) writes it, from a burst of samples ending at t.
   // The demo uses explicit synthetic channels with the production record shape.
   function demoReading(source, metric, label, value, unit, extra = {}) {
     return { id: JSON.stringify(['sensor-v1', source, metric, 'demo:' + label, '', unit]),
@@ -633,7 +633,7 @@
       recent: ALARM_EVENTS.filter(e => Date.parse(e.timestamp) / 1000 <= t).slice(-50),
     };
   }
-  // The server's bucket plan (server.py services_bucket_plan): at most 300 buckets.
+  // The server's bucket plan (services_bucket_plan in python/horatio/services.py): at most 300 buckets.
   function servicesHistory(q, t) {
     const hours = clamp(Number(q.get('hours')) || 24, 0.1, 24 * HISTORY_DAYS);
     const bucket = Math.max(1, Math.ceil(hours * 3600 / 300 / SERVICES_INTERVAL)) * SERVICES_INTERVAL;

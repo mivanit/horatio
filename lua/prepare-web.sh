@@ -44,8 +44,8 @@ sed -E \
     "$DASHBOARD_DIR/index.html" > "$WWW_DIR/index.html"
 cp -RL "$DASHBOARD_DIR/static" "$WWW_DIR/static"
 # Themes are copied like static/ (add one to themes/ and rerun this script);
-# index.json lists them for the page's picker. The name rule matches server.py
-# and index.html's loader; uhttpd serves no symlinks, hence cp -L.
+# index.json lists them for the page's picker. The name rule matches the Python
+# server's THEME_NAME_RE and index.html's loader; uhttpd serves no symlinks, hence cp -L.
 rm -rf "$WWW_DIR/themes"
 mkdir -p "$WWW_DIR/themes"
 theme_names=""

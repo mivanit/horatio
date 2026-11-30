@@ -21,8 +21,8 @@ history shows the same incidents. Reloading the page creates a new timeline.
 The settings dialog loads but refuses to save. Alarm closure/review controls
 are unavailable, and their API routes also refuse writes: the demo is read-only.
 
-- `demo/fake-api.js`: the fake backend. Its responses follow the shapes in
-  `python/server.py`; a new endpoint in the frontend needs a route here, or
+- `demo/fake-api.js`: the fake backend. Its responses follow the shapes the
+  server (`python/horatio/`) returns; a new endpoint in the frontend needs a route here, or
   `tests/frontend/test_demo.py` fails.
 - `build-demo.sh [outdir]`: copies `index.html`, `static/` and `demo/` into
   `outdir` (default `_site`), fetches Chart.js at the version `install.sh` pins,
