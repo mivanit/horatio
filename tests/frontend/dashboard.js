@@ -1385,6 +1385,26 @@ async function testLiveRefreshButton() {
   assert.equal(spins.length, 2);
 }
 
+// A live card's toolbar shows no age until its first successful fetch:
+// cardStatus.lastSuccess starts at page load, which is not a fetch.
+function testNoAgeBeforeFirstFetch() {
+  let tick;
+  const time = { textContent: 'x' };
+  const card = { dataset: { cardId: 'cpu' } };
+  const toolbar = { parentElement: card, dataset: {},
+    querySelector: s => (s === '.refresh-btn' ? { dataset: { refresh: 'live' } } : time) };
+  const context = vm.createContext({ Date, dataCache: {}, cardStatus: { cpu: { ok: true, lastSuccess: Date.now() - 30000 } },
+    setInterval: fn => { tick = fn; return 1; }, document: { querySelectorAll: () => [toolbar] } });
+  evaluate(context, between(config, 'function formatTimeAgo', '// Keep relative ages readable') +
+    between(config, 'function formatAgeSeconds', '\n}\n') + '\n}\n' +
+    between(app, 'const cacheDisplayInterval', '// Clean up intervals'));
+  tick();
+  assert.equal(time.textContent, '', 'never fetched: no age');
+  context.cardStatus.cpu.loaded = true;
+  tick();
+  assert.equal(time.textContent, '30s ago');
+}
+
 async function testPausedStatus() {
   for (const ok of [true, false]) {
     const dom = makeDOM(['status', 'status-text', 'spinner', 'status-tooltip', 'toggle-btn']);
@@ -3326,7 +3346,7 @@ function testCpuCoreOrder() {
 
 (async () => {
   for (const test of [testOpenPanels, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
-    testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testStartupPolling, testPingDisplay, testPingLoss,
+    testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
     await test();
