@@ -90,6 +90,8 @@ echo "{\"schema\":1,\"cards\":[{\"id\":\"load\",\"series\":{\"1m\":{\"value\":$o
 **Series are the data.** A series is a named number: `value` (a number or
 `null` for unknown; never use 0 for unknown), optional `label` (default: the
 name) and `unit`. Series names match `[A-Za-z0-9][A-Za-z0-9_.-]{0,31}`.
+Changing a series' unit starts a fresh live trace for that series. Stored history
+keeps the earlier measurements and displays different units as separate traces.
 
 **One level per card.** `level` is `ok`, `warning` or `critical` (default
 `ok`). It colours the card (orange for warning, red for critical) and puts a
@@ -143,7 +145,8 @@ curl -s http://<host>:8080/api/plugin-cards | python3 -m json.tool
 
 `kind` is one of `not_found`, `not_executable`, `spawn_failed`, `timeout`,
 `exit_status`, `output_too_large`, `invalid_json`, `invalid_output`,
-`script_error` (the script printed `{"error": ...}`) and `runner_stalled`.
+`script_error` (the script printed `{"error": ...}`), `internal_error` (unexpected
+server-side processing failure; details are in the server log) and `runner_stalled`.
 Changes of outcome are also logged to `logs/server.log`.
 
 To run a script by hand as Horatio would, from `plugins/`:

@@ -189,9 +189,11 @@ card's row has `key: "card/<entry>.<card>"`, `since` when its level last changed
 and `initial: true` when it was already alarming at the entry's first good run
 since the server started. When the script then fails, the card's last alarming
 state moves to `last_known` with `last_observed`. `sources.plugin_cards` has
-`status` (`ok` while any entry has a good run, `pending` before any has, else
-`error`), `ts` (the oldest latest good run), `cards`, and `partial: true` when
-some entry is failing or pending.
+`status`: `ok` if any entry is currently healthy, `error` if none is healthy
+and at least one is failing, or `pending` if all are pending. `ts` is the oldest
+latest good run among currently healthy entries; `cards` counts their cards.
+`partial: true` appears only when healthy entries coexist with failing or pending
+entries.
 
 `since` is epoch seconds from the server's alarm history; for a service outage it
 is the first failed check. `initial: true` means an alarm was already present when
@@ -351,7 +353,7 @@ after a failed one it is a report meant for debugging:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `not_found`, `not_executable`, `spawn_failed`, `timeout`, `exit_status`, `output_too_large`, `invalid_json`, `invalid_output`, `script_error`, or `runner_stalled`. |
+| `kind` | `not_found`, `not_executable`, `spawn_failed`, `timeout`, `exit_status`, `output_too_large`, `invalid_json`, `invalid_output`, `script_error`, `internal_error`, or `runner_stalled`. |
 | `where`, `problem`, `got` | For `invalid_output`: the path into the output (`cards[0].series.depth.value`), the rule broken, and the value found, as JSON. For `invalid_json`: the parser's line and column and its message. |
 | `argv`, `exit_code` | The configured plugin and arguments; the exit status, `null` when the run was killed. |
 | `stdout`, `stdout_bytes`, `stdout_truncated` | The first 4 KiB the script printed, its full size, and whether it was cut. |
@@ -367,10 +369,11 @@ yet has the bare entry id), `entry`, `title`, `plugin`, `interval`, `history`,
 whose `status` is `ok` also has `level` (`ok`, `warning` or `critical`),
 `level_since`, `summary`, `series` (`{<key>: {value, label, unit}}`), `widgets`
 (the layout, with defaults filled in), and `points`: its live chart window, up to
-240 runs, as aligned columns `{t: [...], <key>: [...]}` for the charted series,
-with one all-null row at the start of each outage. A failing entry's cards keep
-their title but have `level: null` and no values: a failed run is never shown
-with old values.
+240 runs, as aligned columns `{t: [...], series: {<key>: [...]}}` for the charted
+series, with one all-null series row at the start of each outage. Changing a
+series' unit starts a fresh live trace for that series; stored history is unchanged.
+A failing entry's cards keep their title but have `level: null` and no values:
+a failed run is never shown with old values.
 
 ## History and recording settings
 

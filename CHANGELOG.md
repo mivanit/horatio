@@ -5,6 +5,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Plugin cards now refresh text rows and chart labels, restart an affected live
+  trace when its unit changes, and keep series names separate from timestamps.
+  Unexpected processing failures mark readings unavailable. Saved and reset card
+  ordering, duplicate history labels and the load example's awk compatibility are
+  corrected. Stored history is unchanged.
+- Correction to commit `3eaf42f`: unreadable or absent current ATA self-test status
+  falls back to historical-log progress; it does not always mean "not running".
 - History settings: `history.ping_enabled` in `config.json` sets whether records
   ping (default `true`); before, ping could only be switched off until the next
   restart. The settings popup has a "Samples per record" field, so Reset now
