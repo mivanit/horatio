@@ -701,7 +701,11 @@ def cli(prog: str | None = None) -> None:
     parser.add_argument(
         "--set-password",
         action="store_true",
-        help="Set the history settings password and exit",
+        help=(
+            "Set the history settings password and exit. Run it as the user the "
+            "dashboard runs as, not with sudo: a root-owned .password cannot be "
+            "read by the dashboard."
+        ),
     )
     args: Arguments = parser.parse_args(namespace=Arguments())
 

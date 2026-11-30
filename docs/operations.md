@@ -32,6 +32,8 @@ whitespace or `: % \ | &` in the path); the service file is rendered from `horat
 
 After install, `uv run python python/server.py --set-password` sets the password for the raw history
 download, settings changes, and alarm closure/review (stored hashed in `.password`).
+Run it as the user the dashboard runs as, not with `sudo`: a root-owned `.password`
+cannot be read by the dashboard, and every password then reads as incorrect.
 
 ## Optional tools
 

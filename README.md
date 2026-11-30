@@ -108,7 +108,7 @@ metrics, local IPs, mail subjects, and drive details without authentication.
 `config.json` is served to visitors: put no passwords or tokens in it.
 
 ```bash
-uv run python python/server.py --set-password
+uv run python python/server.py --set-password   # as yourself, not with sudo
 ```
 
 This sets the password for raw history downloads, recording-settings changes,
