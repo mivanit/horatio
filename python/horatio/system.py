@@ -1112,11 +1112,21 @@ async def network_io_snapshot() -> Response:
 
 _filesystem_alarm_cache: dict[str, Any] = {"at": -math.inf, "data": None}
 _alarm_dataset_rates = storage.DatasetRates()
+# The capacity checks themselves failing is an alarm: a disk or mount in a state
+# nothing expected must be loud, not a note. A Glances that cannot be reached
+# (a restart) gets this many failed passes in a row first (about 90 s); anything
+# else alarms at once. A successful check clears it.
+FILESYSTEM_CHECK_KEY: Final[str] = "filesystem/checks"
+FILESYSTEM_CHECK_GRACE: Final[int] = 3
+_filesystem_check_failures: int = 0
 
 
 async def refresh_filesystem_capacity(raised: dict[str, str] | None = None) -> None:
     """Read the filesystems and judge their capacity alarms; ``raised`` are the
-    filesystem alarms the tracker holds now, with their severity."""
+    filesystem alarms the tracker holds now, with their severity. Never raises:
+    a failure becomes the FILESYSTEM_CHECK_KEY alarm, so it cannot stop the
+    tracker's pass for every other source."""
+    global _filesystem_check_failures
     try:
         async with core._glances_client() as client:
             response = await client.get(
@@ -1127,10 +1137,26 @@ async def refresh_filesystem_capacity(raised: dict[str, str] | None = None) -> N
                 _shape_fs, response.json(), _alarm_dataset_rates
             )
         found = hostcheck.filesystem_capacity(rows, core.FILESYSTEM_ALARMS, raised)
-    except (httpx.HTTPError, ValueError, OSError, AttributeError) as error:
+        found.checked.append(FILESYSTEM_CHECK_KEY)
+        _filesystem_check_failures = 0
+    except Exception as error:
+        _filesystem_check_failures += 1
+        unreachable: bool = isinstance(error, httpx.TransportError)
+        if not unreachable:
+            core.logger.exception("Filesystem capacity checks failed")
+        detail: str = str(error) or type(error).__name__
         found = hostcheck.Findings(
-            notes=[f"Filesystem capacity checks unavailable: {error}"], partial=True
+            notes=[f"Filesystem capacity checks unavailable: {detail}"], partial=True
         )
+        if not unreachable or _filesystem_check_failures >= FILESYSTEM_CHECK_GRACE:
+            found.alarms.append(
+                {
+                    "key": FILESYSTEM_CHECK_KEY,
+                    "text": f"Filesystem capacity checks failing: {detail}",
+                    "value": "critical",
+                    "severity": "critical",
+                }
+            )
     _filesystem_alarm_cache.update(at=time.monotonic(), data=found)
 
 

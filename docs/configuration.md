@@ -176,6 +176,12 @@ A filesystem without a `/dev/disk/by-uuid` alias has an ID that changes on every
 boot; its keys use `mount:<mount point>` in place of the ID, so its alarm
 survives a reboot.
 
+If the checks themselves fail, a critical alarm `filesystem/checks` ("Filesystem
+capacity checks failing") is raised: at once for data nothing expected, such as a
+disk or mount in an odd state, and after three failed passes (about 90 seconds)
+when Glances cannot be reached. Earlier filesystem alarms are held, not cleared,
+and the next successful check clears it.
+
 ### Alarm lifecycle
 
 Python backend only; Lua has no alarms and ignores `alarm_latch`.

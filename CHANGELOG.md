@@ -81,7 +81,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   settings default to 85/95. A raised alarm holds until the reading drops
   `clear_margin_percent` (default 5) below its threshold, so a filesystem hovering
   at a threshold is one alarm. Non-ZFS filesystems enter the existing alarm
-  lifecycle; ZFS pools retain their own rules.
+  lifecycle; ZFS pools retain their own rules. If the checks themselves fail, a
+  critical `filesystem/checks` alarm is raised (after about 90 seconds when only
+  Glances is unreachable) instead of an error stopping the alarm tracker.
 - Dataset history plots used, referenced and snapshot-used GiB.
   Dataset GUID identity survives stale/failed metadata caches. Live dataset rows
   distinguish used, referenced, shared available space and snapshot usage.

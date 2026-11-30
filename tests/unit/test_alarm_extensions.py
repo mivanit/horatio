@@ -629,3 +629,56 @@ def test_alarm_expiry_and_power_configuration(
         assert result.stdout.strip() == (
             "None" if value is None else str(value * 86400)
         )
+
+
+def test_failing_filesystem_checks_alarm_loudly_and_never_stop_the_tracker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Data nothing expected (a disk or mount in an odd state) raises a critical
+    alarm at once instead of escaping into the tracker; an unreachable Glances
+    gets a grace of a few passes; a good check clears the alarm's key."""
+    import importlib
+
+    import httpx
+
+    from horatio import core, system
+
+    importlib.reload(system)  # The fixture stubs refresh_filesystem_capacity.
+    reachable = [True]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not reachable[0]:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json=[])
+
+    def findings() -> Any:
+        return system._filesystem_alarm_cache["data"]
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            monkeypatch.setattr(core, "_glances_client_shared", client)
+
+            def broken(*args: Any) -> Any:
+                raise KeyError("mnt_point")
+
+            monkeypatch.setattr(system, "_shape_fs", broken)
+            await system.refresh_filesystem_capacity()
+            alarm = findings().alarms
+            assert [a["key"] for a in alarm] == [system.FILESYSTEM_CHECK_KEY]
+            assert alarm[0]["severity"] == "critical" and findings().partial
+
+            monkeypatch.setattr(system, "_shape_fs", lambda *args: [])
+            await system.refresh_filesystem_capacity()
+            assert not findings().alarms
+            assert system.FILESYSTEM_CHECK_KEY in findings().checked
+
+            reachable[0] = False
+            for _ in range(system.FILESYSTEM_CHECK_GRACE - 1):
+                await system.refresh_filesystem_capacity()
+                assert not findings().alarms and findings().partial
+            await system.refresh_filesystem_capacity()
+            assert [a["key"] for a in findings().alarms] == [
+                system.FILESYSTEM_CHECK_KEY
+            ]
+
+    asyncio.run(run())
