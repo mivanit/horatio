@@ -514,7 +514,9 @@ for installation, configuration paths, and service behavior.
 - History reads accept `hours` and report `cutoff` and `now`; they do not filter by `since`.
   They read at most `history.max_read_mb` (default 4 MiB) and report `truncated`
   when the range does not fit. The only `/api/history/field/{name}` route is `temps`.
-  Lua history does not apply the Python rate caps.
+  Lua history does not apply the Python rate caps. Its records hold `filesystems`
+  keyed by mount point with a subset of the Python fields (see
+  [Observation detail](#observation-detail-and-retained-evidence)).
 - `POST /api/history/record` and `GET /api/history/settings` are available.
   `POST /api/history/settings` returns 501: edit `www/config.json` and restart
   instead. `/api/history/raw` is absent.
@@ -573,10 +575,12 @@ fresh readings. Stale self-test ages are not plotted as current measurements.
 
 Temperature side-history responses preserve optional `collection` coverage
 metadata. Lua filesystem responses include `free` (df's available bytes). New Lua
-history records `filesystems` in the Python shape, with `id` `fs:mount:<mount point>`
-(earlier Lua records have `drives` and chart as separate "(legacy)" series).
-Older records remain readable with gaps
-for absent fields. Ordinary alarm `changed` events omit bulk `evidence`; current
+history records `filesystems` rows with a subset of the Python fields: `id`
+(`fs:mount:<mount point>`), `mnt_point`, `used`, `free` and `size` in bytes,
+`percent`, `inodes_used` and `inodes_percent`; there is no `fs_type`, `name`,
+`mounts`, `identity_scope` or I/O. Earlier Lua records have `drives` and chart as
+separate "(legacy)" series. Older records remain readable with gaps for absent
+fields. Ordinary alarm `changed` events omit bulk `evidence`; current
 alarm rows and review records retain it. These changes affect future records only:
 measurement and event history is intentionally kept forever, without automatic
 deletion or rewriting.

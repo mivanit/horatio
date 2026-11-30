@@ -145,9 +145,12 @@ Changes since 0.4.0, in short; the full list is under Changes.
   missing readings stay gaps.
 - A disk with no WWID and no sysfs serial (many SATA SSDs) is identified by
   udev's model_serial, so its history no longer starts a new series after each
-  reboot. USB disks are left out: their udev serial is the enclosure's.
-- Lua history records filesystems in the Python record shape, keyed by mount
-  point, so router Filesystems charts no longer label every line "(legacy)".
+  reboot. Disks in USB enclosures that pass their own identity through count
+  too; not when udev has only the USB bridge's serial (it stays with the
+  enclosure) or only the model (a blank serial).
+- Lua history records `filesystems` rows (bytes, keyed by mount point; a
+  subset of the Python fields) instead of `drives`, so router Filesystems charts
+  no longer label every line "(legacy)".
 - Existing history IDs and series are unchanged, and no history is deleted or
   rewritten.
 

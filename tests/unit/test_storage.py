@@ -106,24 +106,29 @@ def test_hardware_identity_and_ambiguous_fallback(tmp_path: Path) -> None:
 
 def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
     """A disk with no WWID and no sysfs serial (a cheap SATA SSD) keeps one ID
-    across boots from udev's model_serial; a serial two disks share does not."""
+    across boots from udev's model_serial; a serial two disks share, a bridge's
+    serial, or a model with a blank serial does not."""
     from horatio import storage
 
     root = tmp_path / "block"
     udev = tmp_path / "udev"
     udev.mkdir()
-    for name, number, serial in (
-        ("sda", "8:0", "SSD_HB2024"),
-        ("sdb", "8:16", "Clone_0000"),
-        ("sdc", "8:32", "Clone_0000"),
-        ("sdd", "8:48", ""),
-        # A USB enclosure's bridge serial stays with the enclosure, not the disk.
-        ("sde", "8:64", "USB_Bridge_1234"),
+    for name, number, bus, serial, short in (
+        ("sda", "8:0", "ata", "SSD_HB2024", "HB2024"),
+        ("sdb", "8:16", "ata", "Clone_0000", "0000"),
+        ("sdc", "8:32", "ata", "Clone_0000", "0000"),
+        ("sdd", "8:48", "ata", "", ""),
+        # udev could not read the disk through the enclosure (usb_id): the
+        # serial is the bridge's, which stays with the enclosure.
+        ("sde", "8:64", "usb", "USB_Bridge_1234", "1234"),
+        # A blank serial: ata_id gives the model alone, which a replacement
+        # of the same model would share.
+        ("sdf", "8:80", "ata", "SSD", ""),
     ):
         (block(root, name) / "dev").write_text(number)
-        bus = "usb" if name == "sde" else "ata"
         record = f"S:disk/by-id/{bus}-{serial}\nE:ID_BUS={bus}\n"
         record += f"E:ID_SERIAL={serial}\n" if serial else ""
+        record += f"E:ID_SERIAL_SHORT={short}\n" if short else ""
         (udev / f"b{number}").write_text(record)
     boot = tmp_path / "boot"
     boot.write_text("boot1")
@@ -132,7 +137,7 @@ def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
     second = storage.read_inventory(root, boot, udev).devices
     assert first["sda"]["id"] == second["sda"]["id"] == "udev:SSD_HB2024"
     assert first["sda"]["identity_scope"] == "hardware"
-    for name in ("sdb", "sdc", "sdd", "sde"):
+    for name in ("sdb", "sdc", "sdd", "sde", "sdf"):
         assert first[name]["identity_scope"] == "boot"
         assert first[name]["id"] != second[name]["id"]
     # Without udev's records nothing changes: boot-scoped, as before.
@@ -150,7 +155,7 @@ def test_long_udev_record(tmp_path: Path, bus: str, serial_first: bool) -> None:
     (block(root, "sda") / "dev").write_text("8:0")
     udev = tmp_path / "udev"
     udev.mkdir()
-    fields = ["E:ID_SERIAL=SSD_123\n", f"E:ID_BUS={bus}\n"]
+    fields = ["E:ID_SERIAL=SSD_123\nE:ID_SERIAL_SHORT=123\n", f"E:ID_BUS={bus}\n"]
     if not serial_first:
         fields.reverse()
     padding = "".join(f"S:disk/by-id/alias-{i:04d}\n" for i in range(300))

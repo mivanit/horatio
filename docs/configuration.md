@@ -398,8 +398,11 @@ Prefer an ID for overrides that should survive kernel device renumbering.
 
 IDs use a unique WWID or model/serial where available, then udev's model_serial
 for the device (`/run/udev/data`; many SATA SSDs have no WWID, and sysfs shows no
-serial for SATA disks). USB disks never use udev's serial, which belongs to the
-enclosure, not the disk in it. If those are missing or ambiguous, an explicitly
+serial for SATA disks). That covers disks in USB enclosures that pass the disk's
+own identity through, which udev reports as `ata`. It is not used when udev only
+has the USB bridge's serial (`ID_BUS=usb`), which stays with the enclosure when
+the disk is swapped, or when the drive reports a blank serial and udev has only
+its model. If those are missing or ambiguous, an explicitly
 boot-scoped ID prevents joining unrelated disks across
 boots; such devices start a new history series after reboot. Unusual multipath
 and hardware RAID topologies still need validation; devices behind a hardware RAID
