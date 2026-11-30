@@ -38,6 +38,9 @@ themes/*
 !themes/pixel-desk.css
 !themes/tabtop.css
 !themes/ripple.css
+!themes/wiretap.css
+!themes/vector.css
+!themes/afterglow.css
 # plugins/ ships only its README and examples/; scripts and token files at its top are the machine's own
 plugins/*
 !plugins/README.md

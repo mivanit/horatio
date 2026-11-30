@@ -346,6 +346,9 @@ def test_build(tmp_path: Path) -> None:
         "pixel-desk",
         "tabtop",
         "ripple",
+        "wiretap",
+        "vector",
+        "afterglow",
     } <= set(themes)
     assert all((out / "themes" / f"{name}.css").is_file() for name in themes)
     assert (out / "README.md").read_text() == "keep me"

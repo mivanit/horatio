@@ -61,6 +61,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Themes
 
+- Three more original retro/futuristic themes: Wiretap (violet and acid-green
+  workstation), Vector (luminous geometric frames) and Afterglow (quiet charcoal
+  with cyan seams). All use static CSS effects and keep plots and text sharp.
 - Seven new themes: Parchment, Amber, Slate, Daybreak, Pixel Desk, Tabtop and
   Ripple. Ripple uses a lightweight CSS glass approximation; charts and tables
   stay opaque. The new themes use installed fonts and no external assets.
