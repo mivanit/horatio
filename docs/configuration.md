@@ -410,7 +410,8 @@ Pool capacity defaults to a warning at **80%** and critical at **90%**:
 }
 ```
 
-Snapshot rules are opt-in and machine-specific. The pattern matches the snapshot
+Snapshot rules are opt-in and machine-specific, for ZFS filesystems or volumes.
+The pattern matches the snapshot
 name after `@`; only snapshots of the exact configured dataset count, not its
 children. The newest matching creation time is compared with age plus grace.
 Missing datasets/snapshots, overdue snapshots, future/invalid timestamps and command
@@ -419,10 +420,12 @@ alarm. A snapshot's existence does not establish successful backup or restoreabi
 Choose a pattern after checking the snapshot names your scheduler actually uses;
 no bodel/serverus paths or Sanoid naming rules are hardcoded.
 
-The root collector **only reads SMART self-test logs**; Horatio never starts a test.
+The root collector **only reads SMART evidence**; Horatio never starts a test.
 It reports the latest test, latest long-test attempt and latest successful long test
 separately for ATA, NVMe and SCSI. Aborted, failed and short tests do not reset the
 successful-long-test age. Upgrade the installed collector to get these fields.
+For ATA drives, the current execution status supplies the running-test indication;
+historical log entries are the fallback when that status is unavailable.
 
 ```json
 "smart_selftests": { "max_days": 7, "drives": { "DRIVE_SERIAL": 14 } }

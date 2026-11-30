@@ -5,6 +5,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Check snapshot freshness for ZFS volumes as well as filesystems, report current
+  ATA self-test progress, and timestamp filesystem-rate observations under their
+  existing lock so concurrent requests cannot reverse the measurement interval.
+- Recover CPU Info after a failed manual refresh, base Network card availability
+  on its own totals, preserve last-known alarm timestamps, and use pool-retirement
+  wording for held missing-pool alarms. Existing history remains untouched.
+
 - Internal: the Python server is now the package `python/horatio/`, split into
   files by area (`docs/development.md`, "Where server code goes"). `python/server.py`
   remains the entry point, so the service, the installer and the documented

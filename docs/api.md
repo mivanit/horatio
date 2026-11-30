@@ -196,7 +196,7 @@ Collector timestamps more than five seconds in the future are unavailable eviden
 
 ### `POST /api/alarms/retire`
 
-An active missing-pool row can advertise `retirement: "pool"`. For that row,
+An active or held missing-pool row can advertise `retirement: "pool"`. For that row,
 send `{source: "dashboard", key: "zfs/<pool>/missing", since, password, note?}`
 to this same endpoint; `unchecked_since` is not required. The server rechecks
 configuration, imported pools and disk labels, then removes the automatically
@@ -215,7 +215,7 @@ absence of collector units and missing snapshot. Stale or unreadable snapshots
 cannot authorize removal. Success records `reason: "collector_removed"`; no
 retained history or hardware is changed.
 
-Close a held occurrence with a JSON body containing
+Close another held occurrence with a JSON body containing
 `{source, key, since, unchecked_since, password, note?}`. The optional `note` is a
 string of at most 2,000 characters, saved with the `retired` event. Copy the
 occurrence identifiers from `GET /api/alarms`. Returns 409 if that occurrence changed or is no longer held,

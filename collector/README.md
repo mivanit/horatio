@@ -195,6 +195,8 @@ been there, and when it went, is tracked by the dashboard server from `alarm_ite
 `checked`, for these two snapshots and for its own alarms alike, and written to its
 `logs/events.jsonl` (see [logs and alarm history](../docs/operations.md#logs-and-history)).
 `GET /api/alarms` groups current findings into `active`, `held`, and `reviewed`.
+Unavailable sources retain evidence in `last_known`, with the last observation
+time when known; this is not confirmation that the fault is currently present.
 `/api/storage-health` and `/api/sensors` add `since` to `alarm_items`, expose held
 occurrences as `alarm_held`, and move reviewed evidence to `alarm_reviewed`.
 These are server-side views; review does not change the collector's raw files.
