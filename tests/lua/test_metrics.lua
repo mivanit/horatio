@@ -285,12 +285,13 @@ local function router_dev(later)
     end
     return table.concat(lines)
 end
--- The kernel pads every /proc/net/route line with spaces to 127 characters.
+-- The kernel pads every /proc/net/route line with spaces to 127 characters
+-- (by hand: Lua 5.1's string.format refuses a width above 99).
+local function padded(line) return line .. string.rep(" ", 127 - #line) .. "\n" end
 local function route_table(routes)
-    local text = string.format("%-127s\n",
-        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT")
+    local text = padded("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT")
     for _, r in ipairs(routes) do
-        text = text .. string.format("%-127s\n", string.format("%s\t%s\t%s\t%s\t0\t0\t%d\t%s\t0\t0\t0",
+        text = text .. padded(string.format("%s\t%s\t%s\t%s\t0\t0\t%d\t%s\t0\t0\t0",
             r[1], r[2], r[3], r[4], r[5], r[6]))
     end
     return text

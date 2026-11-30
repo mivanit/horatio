@@ -144,6 +144,8 @@ def test_history_survives_request_forks(server: tuple[str, Path]) -> None:
     history = json.loads(body)
     assert history["count"] == 1
     assert history["records"][0]["memory"]["total_gb"] > 0
+    network = history["records"][0]["network"]
+    assert network["accounting_basis"] == "default_route_v1"
     assert (app / "logs/history.jsonl").is_file()
     status, body = request(base, "/api/history/field/temps?hours=1")
     assert status == 200
@@ -154,6 +156,40 @@ def test_history_survives_request_forks(server: tuple[str, Path]) -> None:
     status, body = request(base, "/api/history/record", "POST")
     assert status == 200
     assert json.loads(body)["status"] == "skipped"
+
+
+def default_route() -> str | None:
+    """The runner's IPv4 default-route interface (up, lowest metric), read the
+    way the kernel lays out /proc/net/route."""
+    best: tuple[int, str] | None = None
+    for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+        fields = line.split()
+        if (
+            len(fields) >= 8
+            and fields[1] == fields[7] == "00000000"
+            and int(fields[3], 16) & 1
+            and (best is None or int(fields[6]) < best[0])
+        ):
+            best = (int(fields[6]), fields[0])
+    return best[1] if best else None
+
+
+def test_network_io_counts_the_default_route(server: tuple[str, Path]) -> None:
+    base, _ = server
+    status, body = request(base, "/api/network-io")
+    assert status == 200
+    data = json.loads(body)
+    assert data["accounting_basis"] == "default_route_v1"
+    listed = {i["interface"] for i in data["interfaces"]}
+    assert listed and "lo" not in listed
+    counted = [i["interface"] for i in data["interfaces"] if i["counted"]]
+    wan = default_route()
+    assert counted == ([wan] if wan in listed else []), (wan, data)
+    if counted:
+        assert data["in_complete"] and data["out_complete"] and data["issues"] == []
+        assert data["in_mbps"] >= 0 and data["out_mbps"] >= 0
+    else:
+        assert "in_mbps" not in data and data["issues"]
 
 
 def test_static_files_stay_inside_public_root(server: tuple[str, Path]) -> None:
