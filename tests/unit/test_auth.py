@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
 import time
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import pytest
 from starlette.requests import Request
 
 
@@ -53,3 +58,32 @@ def test_auth_throttle_unit() -> None:
             )
     finally:
         core._auth_failures.clear()
+
+
+def test_saved_password_is_private_from_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hash file is created owner-only, not written first and restricted
+    afterwards, and replaces an older, wider-open file in one step."""
+    from horatio import core
+
+    folder = tmp_path / "secret"
+    folder.mkdir()
+    path = folder / ".password"
+    monkeypatch.setattr(core, "PASSWORD_FILE", path)
+    path.write_text("old\n")
+    path.chmod(0o644)
+    real_open = os.open
+    modes: list[int] = []
+
+    def watch(name: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        if flags & os.O_CREAT:
+            modes.append(mode)
+        return real_open(name, flags, mode, **kwargs)
+
+    with patch.object(core.os, "open", watch):
+        core._save_password("secret")
+    assert modes == [0o600], "the file must be created owner-only"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert core._verify_password("secret") and not core._verify_password("old")
+    assert [p.name for p in folder.iterdir()] == [".password"], "no temp file left"

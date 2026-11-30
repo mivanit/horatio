@@ -243,19 +243,28 @@ async def collect_history_sample(
             except OSError as error:
                 failed("cpu_freq", error)
 
-            network_sample = await asyncio.to_thread(
-                system._network_sample, await fetch_metric("network", []), caps
-            )
-            network_samples.append(network_sample)
-            for issue in network_sample["issues"]:
-                if issue == netio.MALFORMED:
-                    failed("network", "Invalid interface row")
-            network_complete["in"] += network_sample["in_complete"]
-            network_complete["out"] += network_sample["out_complete"]
+            # Both samples also read /sys; a failure skips this observation.
+            network_rows = await fetch_metric("network", [])
+            try:
+                network_sample = await asyncio.to_thread(
+                    system._network_sample, network_rows, caps
+                )
+            except Exception as error:
+                failed("network", error)
+            else:
+                network_samples.append(network_sample)
+                for issue in network_sample["issues"]:
+                    if issue == netio.MALFORMED:
+                        failed("network", "Invalid interface row")
+                network_complete["in"] += network_sample["in_complete"]
+                network_complete["out"] += network_sample["out_complete"]
             disk_data = await fetch_metric("diskio", [])
-            disk_iter_samples.append(
-                await asyncio.to_thread(system._disk_sample, disk_data, caps)
-            )
+            try:
+                disk_iter_samples.append(
+                    await asyncio.to_thread(system._disk_sample, disk_data, caps)
+                )
+            except Exception as error:
+                failed("diskio", error)
 
             # Keep the configured spacing without racing through overdue slots.
             await asyncio.gather(
@@ -337,8 +346,13 @@ async def collect_history_sample(
     # CPU clocks: min/median/avg/max MHz over every core and sample of the burst,
     # with the hardware range. Omitted on a box without cpufreq.
     if freq_samples:
+        limits: dict[str, float | None] = {"min_mhz": None, "max_mhz": None}
+        try:
+            limits = await asyncio.to_thread(system._cpu_freq_limits)
+        except Exception as error:
+            failed("cpu_freq", error)
         cpu_freq: dict[str, float | None] | None = aggregate_cpu_freq(
-            freq_samples, await asyncio.to_thread(system._cpu_freq_limits)
+            freq_samples, limits
         )
         if cpu_freq is not None:
             record["cpu_freq"] = cpu_freq
@@ -395,18 +409,47 @@ async def collect_history_sample(
     # GPUs as all-null); Glances utilization is a fallback. Unreadable fields stay None.
     # Offloaded: get_gpu_stats() shells out to nvidia-smi (up to ~5s), which would
     # otherwise block the event loop for the whole recording cycle.
-    gpu_stats: list[dict[str, Any]] = await asyncio.to_thread(system.get_gpu_stats)
+    # Like hwmon and fs above, each local read below is its own failure boundary:
+    # whatever one raises is counted in `failed` and leaves an empty reading.
+    gpu_stats: list[dict[str, Any]] = []
+    try:
+        gpu_stats = await asyncio.to_thread(system.get_gpu_stats)
+    except Exception as error:
+        failed("nvidia", error)
     gpus: list[dict[str, Any]] = system.build_gpu_records(gpu_stats, gpu_data)
     if gpus:
         record["gpus"] = gpus
+
+    async def snapshot(source: str, path: str, *args: Any) -> dict[str, Any]:
+        """A collector snapshot, or the reader's own error shape if it raises."""
+        try:
+            return await asyncio.to_thread(system._get_storage_health, *args)
+        except Exception as error:
+            failed(source, error)
+            return {
+                "status": "error",
+                "detail": type(error).__name__,
+                "age_sec": None,
+                "path": path,
+            }
+
     # Normalize once for recording and the source APIs. Labels cannot overwrite
     # readings from another source, and power components are never summed.
-    sensors = await asyncio.to_thread(
-        system._get_storage_health, system.SENSORS_PATH, system.SENSORS_STALE_SEC
+    sensors = await snapshot(
+        "sensors",
+        system.SENSORS_PATH,
+        system.SENSORS_PATH,
+        system.SENSORS_STALE_SEC,
     )
-    health = await asyncio.to_thread(system._get_storage_health)
+    health = await snapshot("storage_health", system.STATE_PATH)
     boot = core._BOOT_ID or core._MEASUREMENT_SCOPE
-    inventory = await asyncio.to_thread(system._disk_inventory)
+    inventory: storage.Inventory = storage.Inventory(
+        {}, set(), ["Block-device inventory unavailable"]
+    )
+    try:
+        inventory = await asyncio.to_thread(system._disk_inventory)
+    except Exception as error:
+        failed("disk_inventory", error)
     physical_drives = storage.physical_rows(
         inventory, core.DISK_IO_CONFIG, health, boot=core._BOOT_ID or ""
     )
@@ -439,7 +482,11 @@ async def collect_history_sample(
         rates = rates_by_id.get(physical["id"], {})
         for direction in ("read_mbps", "write_mbps"):
             physical[direction] = rates.get(direction, compute_stats([]))
-    record["zfs"] = alarm_state._cached_host_checks()[1]
+    try:
+        record["zfs"] = alarm_state._cached_host_checks()[1]
+    except Exception as error:
+        failed("zfs", error)
+        record["zfs"] = {"status": "error", "error": str(error), "pools": []}
 
     # Load (point-in-time)
     if load_data:
@@ -544,7 +591,30 @@ _history_store_lock: asyncio.Lock | None = None
 async def _store_history_record(record: dict[str, Any]) -> None:
     """Add the plugin_cards block, append the record, then mark its plugin
     readings as written and update the recording health. A failed save leaves
-    the readings for the next record."""
+    the readings for the next record.
+
+    Cancellation (a new record interval restarts the recorder) cannot stop an
+    append already in its worker thread, so the store runs to the end, its
+    bookkeeping included, and the cancellation is raised after it."""
+    store: asyncio.Task[None] = asyncio.create_task(_store_history_record_now(record))
+    cancelled: asyncio.CancelledError | None = None
+    while not store.done():
+        try:
+            await asyncio.shield(store)
+        except asyncio.CancelledError as error:
+            cancelled = cancelled or error
+        except Exception:
+            break
+    if cancelled is not None:
+        try:
+            store.result()
+        except Exception as e:
+            core.logger.error("History record failed while being cancelled: %s", e)
+        raise cancelled
+    store.result()
+
+
+async def _store_history_record_now(record: dict[str, Any]) -> None:
     global _history_store_lock
     if _history_store_lock is None:
         _history_store_lock = asyncio.Lock()

@@ -11,6 +11,36 @@ from typing import Any
 import pytest
 
 
+def test_storage_health_uses_one_alarm_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tracker can replace the alarm memory while /api/storage-health waits
+    on its reads; every part of one response must still come from one version."""
+    from horatio import alarm_state, system
+
+    old: dict[str, Any] = {"marker": "old"}
+    new: dict[str, Any] = {"marker": "new"}
+    monkeypatch.setattr(alarm_state, "_alarm_memory", old)
+    monkeypatch.setattr(system, "_get_storage_health", lambda: {"status": "missing"})
+
+    def findings(refresh: bool) -> dict[str, Any]:
+        alarm_state._alarm_memory = new  # a tracker pass finishing meanwhile
+        return {"alarms": [], "alarm_items": [], "notes": [], "zfs": {}}
+
+    seen: list[str] = []
+
+    def spy(real: Any) -> Any:
+        def wrapper(*args: Any) -> Any:
+            seen.append(args[-1]["marker"])
+            return real(*args[:-1], {})
+
+        return wrapper
+
+    monkeypatch.setattr(alarm_state, "server_findings", findings)
+    for name in ("with_alarm_history", "alarm_rows", "held_rows"):
+        monkeypatch.setattr(alarm_state, name, spy(getattr(alarm_state, name)))
+    asyncio.run(alarm_state.storage_health())
+    assert len(seen) == 3 and len(set(seen)) == 1, seen
+
+
 def test_source_loss_retains_evidence_without_granting_actions() -> None:
     from horatio import alarm_state
 

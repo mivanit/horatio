@@ -1324,10 +1324,11 @@ def _get_storage_health(
         result["detail"] = "not a JSON object"
         return result
     ts: Any = state.get("ts")
-    # json.load accepts NaN/Infinity; int() of those raises, so they are an error.
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
-        result["age_sec"] = int(time.time() - ts)
-        if ts > time.time() + 5:
+    # json.load accepts NaN/Infinity and ints of any length; those are an error.
+    stamp: float | None = core._num(ts)
+    if stamp is not None:
+        result["age_sec"] = int(time.time() - stamp)
+        if stamp > time.time() + 5:
             result["status"] = "error"
             result["detail"] = "snapshot timestamp is in the future"
         elif result["age_sec"] > stale_sec:

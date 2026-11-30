@@ -80,6 +80,68 @@ def test_history_settings_preserve_recording_schedule() -> None:
     asyncio.run(run())
 
 
+def test_cancelled_store_still_finishes_its_bookkeeping() -> None:
+    """A recorder cancelled mid-append (a new record interval) has still written
+    the record, so its plugin readings and the recording health must follow."""
+    import threading
+
+    from horatio import app, core, history, plugincards
+
+    marked: list[dict[str, int]] = []
+    appending = threading.Event()
+    release = threading.Event()
+
+    def slow_append(record: dict[str, Any]) -> None:
+        appending.set()
+        release.wait(5)
+        core._append_jsonl(core.HISTORY_FILE, record)
+
+    record: dict[str, Any] = {
+        "timestamp": "2026-11-30T12:00:00+00:00",
+        "cpu": {"avg": 5.0},
+        "memory": {"percent": 40.0},
+        "collection": {"failed": {}},
+    }
+
+    async def run() -> None:
+        app.APP.state.history_last_success = None
+        with (
+            patch.object(history, "append_history_record", slow_append),
+            patch.object(plugincards, "history_block", lambda: (None, {"p": 3})),
+            patch.object(plugincards, "mark_recorded", marked.append),
+        ):
+            task = asyncio.create_task(history._store_history_record(record))
+            await asyncio.to_thread(appending.wait, 5)
+            task.cancel()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert marked == [{"p": 3}], "written readings must be marked as recorded"
+        assert app.APP.state.history_last_success == record["timestamp"]
+        # The cancelled caller resumes only once the append it started is done.
+        assert core.HISTORY_FILE.read_text().count("\n") == 1
+
+    asyncio.run(run())
+
+
+def test_failed_store_still_raises_and_marks_nothing() -> None:
+    from horatio import history, plugincards
+
+    marked: list[dict[str, int]] = []
+
+    def broken(record: dict[str, Any]) -> None:
+        raise OSError("disk full")
+
+    with (
+        patch.object(history, "append_history_record", broken),
+        patch.object(plugincards, "history_block", lambda: (None, {"p": 3})),
+        patch.object(plugincards, "mark_recorded", marked.append),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        asyncio.run(history._store_history_record({"collection": {}}))
+    assert marked == []
+
+
 def test_history_settings_accept_only_what_config_accepts() -> None:
     """The settings API takes whole numbers only as JSON integers and flags
     only as JSON booleans, like config.json; one bad value changes nothing."""
@@ -798,6 +860,42 @@ print(json.dumps([core.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
         )
         assert json.loads(result.stdout) == [limit * 1024 * 1024, count, truncated]
         assert history.read_text() == contents
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (None, 64.0),
+        ("abc", 64.0),
+        ("32", 64.0),
+        (True, 64.0),
+        (0, 64.0),
+        (-1, 64.0),
+        (1e9, 64.0),
+        (0.5, 0.5),
+        (128, 128.0),
+    ],
+)
+def test_history_read_budget_rejects_invalid_config(
+    app_dir: Path, value: Any, expected: float
+) -> None:
+    """An unusable max_read_mb warns and keeps the default, like other settings."""
+    config = app_dir / "config.json"
+    settings = json.loads(config.read_text())
+    settings["history"]["max_read_mb"] = value
+    config.write_text(json.dumps(settings))
+    result = subprocess.run(
+        [sys.executable, "-c", "from horatio import core\nprint(core.HISTORY_MAX_TAIL_READ)"],
+        cwd=app_dir,
+        env={**os.environ, "PYTHONPATH": str(app_dir / "python")},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert int(result.stdout) == int(expected * 1024 * 1024)
+    warned = "history.max_read_mb" in result.stderr
+    assert warned == (expected == 64.0), result.stderr
 
 
 def test_history_compatibility_views_preserve_stored_observations() -> None:

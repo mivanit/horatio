@@ -321,6 +321,77 @@ def test_local_reader_failure_costs_only_its_own_source(
     assert record["collection"]["failed"] == {source: 1}
 
 
+@pytest.mark.parametrize(
+    "source, module, name",
+    [
+        ("nvidia", "system", "get_gpu_stats"),
+        ("sensors", "system", "_get_storage_health"),
+        ("storage_health", "system", "_get_storage_health"),
+        ("disk_inventory", "system", "_disk_inventory"),
+        ("zfs", "alarm_state", "_cached_host_checks"),
+        ("cpu_freq", "system", "_cpu_freq_limits"),
+        ("diskio", "system", "_disk_sample"),
+        ("network", "system", "_network_sample"),
+    ],
+)
+def test_late_local_reader_failure_costs_only_its_own_source(
+    sampler: None,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    module: str,
+    name: str,
+) -> None:
+    """Each local read after the Glances burst is its own failure boundary."""
+    from horatio import alarm_state, system
+
+    target: Any = {"system": system, "alarm_state": alarm_state}[module]
+    real = getattr(target, name)
+    # The two collector snapshots share one reader; break only the one asked for.
+    sensors_call = source == "sensors"
+    calls = [0]
+
+    def broken(*args: Any) -> Any:
+        calls[0] += 1
+        if name == "_get_storage_health" and bool(args) != sensors_call:
+            return real(*args)
+        # The burst's disk sample reads the inventory first; break the late read.
+        if name == "_disk_inventory" and calls[0] == 1:
+            return real(*args)
+        raise TypeError("reader bug")
+
+    monkeypatch.setattr(target, name, broken)
+    # cpu_freq limits are only read when there are clock samples to bound.
+    monkeypatch.setattr(system, "_read_cpu_freqs", lambda: [1000.0, 2000.0])
+    record = collect_reply(monkeypatch, healthy_reply)
+    assert record["cpu"]["avg"] == 10
+    assert record["memory"]["percent"] == 40
+    assert record["collection"]["failed"] == {source: 1}
+    if source != "network":
+        assert record["network"]["in_mbps"]["avg"] == 2
+    if source == "zfs":
+        assert record["zfs"]["status"] == "error"
+        assert record["zfs"]["pools"] == []
+    if source == "cpu_freq":
+        assert record["cpu_freq"]["max_mhz"] is None
+
+
+def test_healthy_record_keys_keep_their_order(
+    sampler: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Guarding the local reads must not move or add keys to a healthy record."""
+    record = collect_reply(monkeypatch, healthy_reply)
+    assert record["collection"]["failed"] == {}
+    keys = list(record)
+    assert keys[:3] == ["timestamp", "duration_sec", "collection"]
+    for earlier, later in [
+        ("disk_io", "rate_caps"),
+        ("rate_caps", "filesystems"),
+        ("filesystems", "physical_drives"),
+        ("physical_drives", "zfs"),
+    ]:
+        assert keys.index(earlier) < keys.index(later)
+
+
 @pytest.mark.parametrize("bad", [None, {}, {"interface_name": 12}])
 def test_network_completeness_is_per_sample_and_direction(
     sampler: None,

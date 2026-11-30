@@ -185,8 +185,9 @@ if not isinstance(_history_cfg, dict):
     _history_cfg = {}
 # Per-request read budget; reaching it reports truncation, never deletes data.
 # The same key uses a smaller default on Lua routers. Changes require a restart.
+# Any positive MiB, fractions included, from about a KiB up to 64 GiB.
 HISTORY_MAX_TAIL_READ: Final[int] = int(
-    float(_history_cfg.get("max_read_mb", 64)) * 1024 * 1024
+    _cfg_num(_history_cfg, "max_read_mb", 64, 0.001, 65536, "history") * 1024 * 1024
 )
 
 
@@ -368,6 +369,24 @@ def _hash_password(password: str) -> str:
         "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS
     )
     return f"{salt.hex()}:{hash_bytes.hex()}"
+
+
+def _save_password(password: str, path: Path | None = None) -> None:
+    """Store the password's hash in PASSWORD_FILE, readable by its owner only
+    from the moment it exists (the hash is an offline brute-force target). It is
+    written to a new file and renamed over the old one, so an interrupted write
+    keeps the old password and no reader sees a partial hash."""
+    path = path or PASSWORD_FILE
+    temporary: Path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    descriptor: int = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w") as output:
+            output.write(_hash_password(password) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _verify_password(password: str) -> bool:

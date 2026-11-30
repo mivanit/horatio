@@ -325,6 +325,42 @@ def _strip_ansi(text: str) -> str:
     return re.sub(r"\033\[[0-9;]*m", "", text)
 
 
+def _ascii(text: str, unicode: bool) -> str:
+    """User-supplied text as printed: unchanged in unicode style, else with each
+    non-ASCII character replaced by "?" (style=ascii promises 7-bit output)."""
+    return text if unicode else text.encode("ascii", "replace").decode()
+
+
+def _wrap_cells(
+    head: str,
+    cells: Sequence[str],
+    width: int,
+    lead: str = " ",
+    sep: str = "   ",
+    indent: int = 11,
+) -> list[str]:
+    """`head`, then `cells` joined by `sep` and wrapped to `width`.
+
+    `lead` goes between the head and its first cell; continuation lines start
+    at column `indent`. A cell that doesn't fit moves to the next line unless
+    that wouldn't move it left (a cell wider than the width still prints).
+    No cells, no lines."""
+    lines: list[str] = []
+    line: str = head
+    gap: str = lead
+    cell: str
+    for cell in cells:
+        used: int = len(_strip_ansi(line + gap))
+        if used > indent and used + len(_strip_ansi(cell)) > width:
+            lines.append(line)
+            line, gap = " " * indent, ""
+        line += gap + cell
+        gap = sep
+    if cells:
+        lines.append(line)
+    return lines
+
+
 def _level(value: object, threshold: object, key: str) -> str:
     """The value's own colour, or the warning colour at/over the card threshold."""
     v: float | None
@@ -401,19 +437,29 @@ def _render_latest(
         "@header",
     )
 
+    def wrapped(head: str, cells: Sequence[str], slot: str, **kw: Any) -> None:
+        # Continuation lines have no slot: their history row is beside the first.
+        for n, line in enumerate(_wrap_cells(head, cells, width, **kw)):
+            add(line, "" if n else slot)
+
     def row(
         label: str,
         percent: object,
-        detail: str,
+        detail: str | Sequence[str],
         key: str,
         thr: object = None,
         slot: str = "",
     ) -> None:
+        """A label, bar and percentage, then the detail (one cell, or several
+        that wrap separately) on the same line when it fits, else below."""
         pct: str = _paint(f"{_fmt(percent):>5}%", _level(percent, thr, key), color)
-        add(
+        wrapped(
             _paint(f"{label:<10}", key, color)
-            + f" {_bar(percent, unicode, key, color)} {pct}  {detail}",
+            + f" {_bar(percent, unicode, key, color)} {pct}",
+            [detail] if isinstance(detail, str) else detail,
             slot,
+            lead="  ",
+            sep="  ",
         )
 
     def gb(m: dict[str, Any], used: str = "used_gb", total: str = "total_gb") -> str:
@@ -435,12 +481,13 @@ def _render_latest(
         med: Any
         hi: Any
         lo, med, hi = (spread.get(k) for k in ("min", "median", "max"))
-        add(
+        wrapped(
             _paint(f"{'  cores':<10}", "cpu_cores", color)
             + f" {_range_bar(lo, med, hi, unicode, 'cpu_cores', color)} "
-            + _paint(f"{_fmt(med):>5}%", "cpu_cores", color)
-            + _paint(f"  median, range {_fmt(lo)}-{_fmt(hi)}%", "muted", color),
+            + _paint(f"{_fmt(med):>5}%", "cpu_cores", color),
+            [_paint(f"median, range {_fmt(lo)}-{_fmt(hi)}%", "muted", color)],
             "cpu_cores",
+            lead="  ",
         )
 
     load: Any = record.get("load") or {}
@@ -450,15 +497,15 @@ def _render_latest(
     row(
         "Load",
         load_pct,
-        "  ".join(
+        [
             _paint(f"{label} {_fmt(load.get(k), '.2f')}", key, color)
             for label, k, key in (
                 ("1m", "min1", "load"),
                 ("5m", "min5", "load_5m"),
                 ("15m", "min15", "load_15m"),
             )
-        )
-        + _paint(f"  / {cores} cores", "muted", color),
+        ]
+        + [_paint(f"/ {cores} cores", "muted", color)],
         "load",
         slot="load",
     )
@@ -541,7 +588,7 @@ def _render_latest(
                 label,
             )
             source = descriptor.get("source", "legacy")
-            add(f"  {display} ({source}): {_fmt(watts, '.0f')} W")
+            add(_ascii(f"  {display} ({source}): {_fmt(watts, '.0f')} W", unicode))
 
     add(sec("I/O"))
     up: str
@@ -616,7 +663,7 @@ def _render_latest(
         dot: str = (
             _paint("●" if unicode else "*", key, color)
             + " "
-            + _paint(target, "muted", color)
+            + _paint(_ascii(str(target), unicode), "muted", color)
             + " "
         )
         if avg is None:
@@ -629,10 +676,7 @@ def _render_latest(
             cell += _paint(f" {loss * 100:.0f}% loss", "warning", color)
         cells.append(cell)
     if cells:
-        add(
-            _paint(f"{'Ping':<10}", "ping", color) + " " + "   ".join(cells),
-            f"ping:{pings[0][0]}",
-        )
+        wrapped(_paint(f"{'Ping':<10}", "ping", color), cells, f"ping:{pings[0][0]}")
 
     # Services: up or down at the last check and the 24 h uptime, wrapped to
     # the width (names are free text and there may be many).
@@ -659,21 +703,12 @@ def _render_latest(
                 color,
             )
             + " "
-            + _paint(str(service.get("name")), "muted", color)
+            + _paint(_ascii(str(service.get("name")), unicode), "muted", color)
             + " "
             + state
             + _paint(share, "muted", color)
         )
-    service_line: str = _paint(f"{'Services':<10}", "ok", color)
-    on_line: int = 0
-    for cell in service_cells:
-        if on_line and len(_strip_ansi(service_line + cell)) + 3 > width:
-            add(service_line)
-            service_line, on_line = " " * 10, 0
-        service_line += (" " if not on_line else "   ") + cell
-        on_line += 1
-    if on_line:
-        add(service_line)
+    wrapped(_paint(f"{'Services':<10}", "ok", color), service_cells, "")
 
     # Plugin cards: one line each, a dot by level and the summary; "?" and the
     # reason when the script failed or has not run yet.
@@ -691,11 +726,10 @@ def _render_latest(
             if good
             else "? " + str(card.get("detail") or "waiting for first run")
         )
-        title: str = str(card.get("title") or card.get("id"))
-        if not unicode:
-            title = title.encode("ascii", "replace").decode()
-            what = what.encode("ascii", "replace").decode()
-        room: int = max(0, width - 13 - len(title))
+        title: str = _ascii(str(card.get("title") or card.get("id")), unicode)
+        what = _ascii(what, unicode)
+        # The line is "Plugins", a space, the dot, a space, the title and a space.
+        room: int = max(0, width - 14 - len(title))
         if len(what) > room:
             what = what[: max(0, room - 1)] + ("…" if unicode else "~")
         add(
@@ -739,7 +773,7 @@ def _render_latest(
         add(sec("Drives"))
     d: Any
     for d in drives:
-        mount: str = str(d.get("mount", "?"))
+        mount: str = _ascii(str(d.get("mount", "?")), unicode)
         row(
             mount
             if len(mount) <= 10
@@ -1089,8 +1123,8 @@ def render_text(
     """
     unicode: bool = style == "unicode"
     now = now or datetime.now(timezone.utc).astimezone()
-    heading: str = title or socket.gethostname()
-    host: str = socket.gethostname()
+    heading: str = _ascii(title or socket.gethostname(), unicode)
+    host: str = _ascii(socket.gethostname(), unicode)
     sub: str = "" if heading == host else (f"· {host}" if unicode else f"- {host}")
     # The header must fit the actual terminal even when metric layouts need
     # their minimum width. Reserve the help link before shortening the title.

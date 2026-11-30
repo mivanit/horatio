@@ -83,22 +83,24 @@ async def storage_health() -> Response:
     freshness. ``sensor_alarms`` / ``sensor_notes`` are the server's own (hwmon fan
     rules, setup hints), present whatever the collector's state, so the Hardware card
     shows them even on a box without the collector."""
-    result: dict[str, Any] = with_alarm_history(
-        "state", await asyncio.to_thread(system._get_storage_health), _alarm_memory
-    )
-    result["expected"] = await asyncio.to_thread(_collector_expected, "state", result)
+    snapshot: dict[str, Any] = await asyncio.to_thread(system._get_storage_health)
     hw: dict[str, Any] = await asyncio.to_thread(server_findings, False)
+    # One version of the memory for the whole response: the tracker may replace
+    # it while this handler waits on the reads above or below.
+    memory: dict[str, Any] = _alarm_memory
+    result: dict[str, Any] = with_alarm_history("state", snapshot, memory)
+    result["expected"] = await asyncio.to_thread(_collector_expected, "state", result)
     result["sensor_alarms"] = hw["alarms"]
     # The same alarms with since when (the server's alarm history).
     result["sensor_alarm_items"] = [
         {k: v for k, v in row.items() if k != "source" and v is not None}
-        for row in alarm_rows("dashboard", hw["alarm_items"], _alarm_memory)
+        for row in alarm_rows("dashboard", hw["alarm_items"], memory)
     ]
     # The server's own alarms it could not look at again (a ruled fan whose chip
     # stopped answering, a pool zpool could not read): unchecked, not clear.
     result["sensor_alarm_held"] = [
         {k: v for k, v in row.items() if k != "source" and v is not None}
-        for row in held_rows("dashboard", None, _alarm_memory)
+        for row in held_rows("dashboard", None, memory)
     ]
     result["sensor_notes"] = hw["notes"]
     result["sensor_status"] = hw.get("status", "ok")

@@ -25,6 +25,19 @@ def test_future_snapshot_cannot_supply_fresh_alarms(
     assert alarm_state._collector_alarms(snapshot) is None
 
 
+def test_snapshot_with_an_overlong_timestamp_is_an_error(tmp_path: Path) -> None:
+    """JSON integers have no size limit; one too large for a float used to make
+    the reader raise OverflowError instead of reporting a bad snapshot."""
+    from horatio import core, system
+
+    path = tmp_path / "snapshot.json"
+    path.write_text('{"schema": 1, "ts": 1' + "0" * 400 + ', "alarm_items": []}')
+    snapshot = system._get_storage_health(str(path))
+    assert snapshot["status"] == "error"
+    assert snapshot["detail"] == "ts is not a finite number"
+    assert core._num(10**400) is None and core._round(10**400, 1) is None
+
+
 def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> None:
     from horatio import alarm_state
 

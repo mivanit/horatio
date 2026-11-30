@@ -182,3 +182,120 @@ def test_zero_global_temperature_limit_is_valid() -> None:
     row = text._HistRow("t", "Temperature", [1.0], ".0f", "temp", 0, "temp")
     low, high = row.bounds()
     assert low < high and low <= 0 <= high
+
+
+def _snapshot_lines(record: dict[str, Any], width: int, **kw: Any) -> list[str]:
+    from horatio import text
+
+    now: datetime = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    return [
+        text._strip_ansi(line)
+        for _, line in text._render_latest(
+            record, True, now, color=True, width=width, **kw
+        )
+    ]
+
+
+def test_plugin_card_lines_fill_the_width_exactly() -> None:
+    record: dict[str, Any] = {"timestamp": "2026-01-01T12:00:00+00:00"}
+    cards: list[dict[str, Any]] = [
+        {"status": "ok", "level": "ok", "title": "T", "summary": "x" * 200}
+    ]
+    for width in (60, 80, 120):
+        line: str = next(
+            ln for ln in _snapshot_lines(record, width, cards=cards) if "x" * 10 in ln
+        )
+        assert len(line) == width, (width, line)
+        assert line.endswith("x…")
+
+
+def test_ping_line_wraps_to_the_width() -> None:
+    record: dict[str, Any] = {
+        "timestamp": "2026-01-01T12:00:00+00:00",
+        "ping": {f"10.0.0.{i}": {"avg": 1.234, "loss": 0.5} for i in range(6)},
+    }
+    for width in (60, 80, 180):
+        lines: list[str] = _snapshot_lines(record, width)
+        start: int = next(i for i, ln in enumerate(lines) if ln.startswith("Ping "))
+        ping: list[str] = [lines[start]] + [
+            ln for ln in lines[start + 1 :] if ln.startswith(" " * 11 + "●")
+        ]
+        assert all(len(ln) <= width for ln in ping), (width, ping)
+        assert sum(ln.count("●") for ln in ping) == 6, "every target still shown"
+        if width < 180:
+            assert len(ping) > 1
+
+
+def test_snapshot_rows_fit_the_minimum_width() -> None:
+    from unittest.mock import patch
+
+    from horatio import text
+
+    record: dict[str, Any] = {
+        "timestamp": "2026-01-01T12:00:00+00:00",
+        "cpu": {"avg": 10.0, "max": 20.0},
+        "duration_sec": 5,
+        "cpu_cores": {"min": 2.0, "median": 9.0, "max": 100.0},
+        "load": {"min1": 12.5, "min5": 11.25, "min15": 10.75},
+        "memory": {"percent": 50.0, "used_gb": 16.0, "total_gb": 32.0},
+        "swap": {"percent": 1.0, "used_gb": 0.1, "total_gb": 8.0},
+        "gpus": [{"index": 0, "util_percent": 30.0, "mem_percent": 20.0}],
+        "drives": [
+            {
+                "mount": "/srv/data",
+                "percent": 90.0,
+                "used_gb": 12000.0,
+                "total_gb": 16000.0,
+            }
+        ],
+    }
+    with patch.object(text.os, "cpu_count", return_value=128):
+        lines: list[str] = _snapshot_lines(record, text.TEXT_MIN_WIDTH)
+        assert all(len(ln) <= text.TEXT_MIN_WIDTH for ln in lines), [
+            ln for ln in lines if len(ln) > text.TEXT_MIN_WIDTH
+        ]
+        # Nothing is lost: the wrapped details are on the following lines.
+        joined: str = "\n".join(lines)
+        for part in ("15m 10.75", "/ 128 cores", "range 2.0-100.0%", "16000.0 GB"):
+            assert part in joined
+    with patch.object(text.os, "cpu_count", return_value=16):
+        # Where it fits, the Load row is still one line.
+        light: dict[str, Any] = {
+            **record,
+            "load": {"min1": 1.5, "min5": 1.25, "min15": 0.75},
+        }
+        wide: list[str] = _snapshot_lines(light, 80)
+        load: str = next(ln for ln in wide if ln.startswith("Load "))
+        assert load.endswith("%  1m 1.50  5m 1.25  15m 0.75  / 16 cores")
+
+
+def test_ascii_style_prints_only_ascii() -> None:
+    from horatio import text
+
+    now: datetime = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    record: dict[str, Any] = {
+        "timestamp": now.isoformat(),
+        "cpu": {"avg": 10.0},
+        "power": {"x": 100.0},
+        "sensor_meta": {"power": {"x": {"label": "Système", "source": "rapl·1"}}},
+        "ping": {"routeur-café": {"avg": 1.0}},
+        "drives": [{"mount": "/données", "percent": 10.0}],
+        "temps": {"Température": 40.0},
+    }
+    kw: dict[str, Any] = {
+        "live": record,
+        "now": now,
+        "title": "Ünïcode box",
+        "table": True,
+        "services": [{"name": "sérvice", "ok": True}],
+        "cards": [{"status": "ok", "level": "ok", "title": "Tést", "summary": "ü"}],
+    }
+    for view in ("latest", "history", "both"):
+        out: str = text.render_text([record], style="ascii", view=view, **kw)
+        assert out.isascii(), [ln for ln in out.splitlines() if not ln.isascii()]
+    out = text.render_text([record], style="ascii", **kw)
+    for shown in ("Syst?me (rapl?1)", "routeur-caf?", "s?rvice", "/donn?es"):
+        assert shown in out
+    unicode: str = text.render_text([record], style="unicode", **kw)
+    for shown in ("Système", "routeur-café", "sérvice", "Ünïcode box"):
+        assert shown in unicode, "unicode style keeps the text as given"

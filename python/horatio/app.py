@@ -708,9 +708,7 @@ def cli(prog: str | None = None) -> None:
         if pw != pw2:
             print("Passwords do not match.")
             sys.exit(1)
-        core.PASSWORD_FILE.write_text(core._hash_password(pw) + "\n")
-        # Restrict permissions — hash is sensitive (offline brute-force target)
-        core.PASSWORD_FILE.chmod(0o600)
+        core._save_password(pw)
         print(f"Password saved to {core.PASSWORD_FILE}")
         sys.exit(0)
 

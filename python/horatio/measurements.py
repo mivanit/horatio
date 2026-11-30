@@ -21,14 +21,14 @@ PSU_INPUT = re.compile(r"^(?:ps|psu|pws)[ _]?\d+.*\binput[ _]+power\b", re.I)
 
 
 def number(value: Any) -> float | None:
-    """Finite metric value, or None for unavailable, bool, and nonnumeric input."""
-    return (
-        float(value)
-        if isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        else None
-    )
+    """Finite metric value, or None for unavailable, bool, and nonnumeric input.
+    Never raises: an int too large for a float (JSON allows any length) is None."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def reading(
