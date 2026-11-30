@@ -123,7 +123,8 @@ def hex_luminance(color: str) -> float:
 def test_small_text_and_numeric_scales_are_readable(path: Path) -> None:
     """Scale stops are also small process-table text, not just decorative bars.
 
-    Check the flat card surface; browser checks cover tinted/transparent states.
+    Check contrast on the flat card surface. Browser checks verify that status
+    states remain visually distinct, not their full contrast over every tint.
     """
     base, _ = root_and_rest(strip_comments(STYLE.read_text()))
     override, _ = root_and_rest(strip_comments(path.read_text()))

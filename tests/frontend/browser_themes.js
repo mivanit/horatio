@@ -114,11 +114,21 @@ async function main() {
     activeTheme = theme;
     await viewport(1480, 1100);
     // Each theme starts with the same layout and no restored history cards.
-    await evaluate(`localStorage.clear(); localStorage.setItem('horatioTheme', ${JSON.stringify(theme)})`);
+    await evaluate(`localStorage.clear(); ${theme === 'default' ? '' : `localStorage.setItem('horatioTheme', ${JSON.stringify(theme)})`}`);
     await command('Page.reload');
     await waitFor("typeof charts === 'object' && charts.cpu?.data.datasets[0].data.some(Number.isFinite) && document.querySelectorAll('.plugin-card').length > 0", 'live and plugin data');
     await settle();
     assert.equal(await evaluate("document.getElementById('theme-select').textContent"), theme);
+    // A picker label alone does not prove its stylesheet loaded. Check both the
+    // CSSOM and colors read at startup by canvas charts against the source file.
+    const themePath = theme === 'default' ? 'static/style.css' : `themes/${theme}.css`;
+    assert(await evaluate(`[...document.styleSheets].some(sheet => sheet.href?.endsWith(${JSON.stringify('/' + themePath)}) && sheet.cssRules.length > 0)`), theme + ': stylesheet loaded');
+    const source = fs.readFileSync(path.join(root, themePath), 'utf8');
+    for (const token of ['--bg-card', '--text-primary', '--text-muted']) {
+      const expected = source.match(new RegExp(token + ':\\s*([^;]+);'))[1].trim();
+      assert.equal(await evaluate(`getCssColor(${JSON.stringify(token)})`), expected, theme + ': ' + token);
+    }
+    assert(await evaluate("charts.cpu.options.scales.y.ticks.color === getCssColor('--text-muted')"), theme + ': canvas uses theme colors');
     await evaluate("document.getElementById('theme-select').click()");
     await waitFor("document.querySelectorAll('.dropdown-picker-item').length > 1", 'theme picker');
     const listed = await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].map(el => el.textContent)");
@@ -142,6 +152,32 @@ async function main() {
     const narrow = await layout();
     checkLayout(narrow, theme + ' narrow');
     await capture(theme + '-narrow');
+    // Cover a small phone and the tablet grid, not just a generous phone width.
+    for (const [width, height] of [[360, 740], [768, 1024]]) {
+      await viewport(width, height);
+      checkLayout(await layout(), `${theme} ${width}px`);
+    }
+    await viewport(420, 900);
+
+    const states = await evaluate(`(() => {
+      const card = document.querySelector('[data-card-id="system-info"]');
+      const original = card.className;
+      const result = {};
+      // Disable transitions only on the probe so these are final computed styles.
+      const transition = card.style.transition;
+      card.style.transition = 'none';
+      for (const state of ['', 'warning', 'critical', 'no-data']) {
+        card.classList.remove('warning', 'critical', 'no-data');
+        if (state) card.classList.add(state);
+        const style = getComputedStyle(card);
+        result[state || 'normal'] = [style.backgroundColor, style.borderColor, style.borderWidth, style.borderStyle];
+      }
+      card.className = original; card.style.transition = transition;
+      return result;
+    })()`);
+    for (const state of ['warning', 'critical', 'no-data']) {
+      assert.notDeepEqual(states[state], states.normal, theme + ': visible ' + state + ' state');
+    }
 
     await media([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     assert.equal(await evaluate('motionEnabled()'), false, theme + ': reduced motion');
@@ -158,6 +194,14 @@ async function main() {
           && toolbar.right <= frame.right - 3 && toolbar.bottom <= title.top
           && title.left >= frame.left + 3 && title.right <= frame.right - 3;
       })()`), 'Classic control bar and title strip stay inside the frame, in that order');
+      const classic = await evaluate(`(() => {
+        const button = document.querySelector('.card-toolbar button'); button.focus();
+        const ring = getComputedStyle(button).outlineColor;
+        button.blur();
+        return { ring, statusBackground: getComputedStyle(document.querySelector('.status')).backgroundColor };
+      })()`);
+      assert.equal(classic.ring, 'rgb(255, 255, 255)', 'Classic focus ring contrasts with the navy toolbar');
+      assert.equal(classic.statusBackground, 'rgb(192, 192, 192)', 'Classic dark status text has a gray field');
     }
     if (theme === 'ripple') {
       assert(await evaluate("[...document.querySelectorAll('.card,.card-toolbar,.top-controls')].every(el => getComputedStyle(el).backdropFilter === 'none')"), 'Ripple avoids per-card and toolbar filters');
@@ -169,7 +213,7 @@ async function main() {
       await closePicker();
       await media([]);
     }
-    results.push({ theme, desktop, narrow, focus });
+    results.push({ theme, desktop, narrow, focus, states });
     console.log(`PASS ${theme}: charts, picker, focus, layout and motion`);
   }
   assert.deepEqual(errors, [], 'no browser runtime or console errors');
