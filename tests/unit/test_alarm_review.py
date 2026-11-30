@@ -21,9 +21,10 @@ def evidence_alarm(
     request: pytest.FixtureRequest,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     from horatio import app as server
+    from horatio import core, system
 
-    monkeypatch.setattr(server, "PBKDF2_ITERATIONS", 1000)
-    server.PASSWORD_FILE.write_text(server._hash_password("correct"))
+    monkeypatch.setattr(core, "PBKDF2_ITERATIONS", 1000)
+    core.PASSWORD_FILE.write_text(core._hash_password("correct"))
     key = getattr(request, "param", KEY)
     item = {"key": key, "text": "recorded fault", "evidence": ["a", "b"]}
     snapshot = {
@@ -40,7 +41,7 @@ def evidence_alarm(
     )
     server._alarm_memory = memory
     server._save_alarm_memory(memory)
-    monkeypatch.setattr(server, "_get_storage_health", lambda *args: snapshot)
+    monkeypatch.setattr(system, "_get_storage_health", lambda *args: snapshot)
     body = {
         "source": "state",
         "key": key,
@@ -332,6 +333,7 @@ def test_web_review_requires_password_and_rejects_live_conditions(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     body, _ = evidence_alarm
     assert (
@@ -350,7 +352,7 @@ def test_web_review_requires_password_and_rejects_live_conditions(
         ).status_code
         == 400
     )
-    server.PASSWORD_FILE.unlink()
+    core.PASSWORD_FILE.unlink()
     assert asyncio.run(server.review_alarm(request(body))).status_code == 503
 
 
@@ -358,12 +360,13 @@ def test_file_review_uses_same_rules_and_writes_a_receipt(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], tmp_path: Path
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     body, _ = evidence_alarm
     directory = tmp_path / "actions"
     directory.mkdir()
     body.pop("password")
-    server.PASSWORD_FILE.unlink()  # local file ownership is the authorization
+    core.PASSWORD_FILE.unlink()  # local file ownership is the authorization
     command = directory / "operator-1.json"
     command.write_text(json.dumps(body | {"action": "review"}))
     asyncio.run(server.process_alarm_actions(directory))

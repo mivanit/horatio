@@ -30,8 +30,7 @@ def row(name: str, read: Any = 0, write: Any = 0) -> dict[str, Any]:
 
 
 def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
-    from horatio import app as server
-    from horatio import storage
+    from horatio import core, storage, system
 
     root = tmp_path / "block"
     for name in (
@@ -58,8 +57,8 @@ def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
     inventory = storage.read_inventory(root, boot)
     assert set(inventory.devices) == {"sda", "sdb", "sdc", "nvme0n1", "vda"}
     assert inventory.devices["sdc"]["id"] == "boot:one-boot:sdc"
-    with patch.object(server, "_disk_inventory", return_value=inventory):
-        sample = server._disk_sample(
+    with patch.object(system, "_disk_inventory", return_value=inventory):
+        sample = system._disk_sample(
             [
                 row("sda", write=44291),
                 row("sda2", write=44291),
@@ -72,7 +71,7 @@ def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
                 row("md0", write=9e9),
                 row("dm-0", write=9e9),
             ],
-            server._RateCaps(),
+            core._RateCaps(),
         )
     assert sample["write_complete"]
     assert sample["write_mbps"] == pytest.approx(1.125735)
@@ -116,12 +115,12 @@ def inventory() -> Any:
 
 
 def test_partial_unknown_duplicate_and_zero_are_distinct() -> None:
-    from horatio import app as server
+    from horatio import core, system
 
-    with patch.object(server, "_disk_inventory", return_value=inventory()):
+    with patch.object(system, "_disk_inventory", return_value=inventory()):
 
         def sample(rows: Any) -> dict[str, Any]:
-            return server._disk_sample(rows, server._RateCaps())
+            return system._disk_sample(rows, core._RateCaps())
 
         idle = sample([row("sda"), row("sdb")])
         assert idle["status"] == "ok" and idle["read_mbps"] == 0
@@ -136,13 +135,12 @@ def test_partial_unknown_duplicate_and_zero_are_distinct() -> None:
 
 
 def test_inventory_failure_never_sums_every_row(tmp_path: Path) -> None:
-    from horatio import app as server
-    from horatio import storage
+    from horatio import core, storage, system
 
     missing = storage.read_inventory(tmp_path / "missing", tmp_path / "boot")
-    with patch.object(server, "_disk_inventory", return_value=missing):
-        sample = server._disk_sample(
-            [row("sda", read=1e6), row("sda1", read=1e6)], server._RateCaps()
+    with patch.object(system, "_disk_inventory", return_value=missing):
+        sample = system._disk_sample(
+            [row("sda", read=1e6), row("sda1", read=1e6)], core._RateCaps()
         )
     assert sample["drives"] == [] and sample["read_mbps"] is None
     assert sample["issues"] and sample["status"] == "unavailable"
@@ -167,12 +165,11 @@ def test_invalid_configuration(config: Any) -> None:
 
 
 def test_selection_and_labels_cannot_change_accounting_layer() -> None:
-    from horatio import app as server
-    from horatio import storage
+    from horatio import core, storage, system
 
-    with patch.object(server, "_disk_inventory", return_value=inventory()):
+    with patch.object(system, "_disk_inventory", return_value=inventory()):
         with patch.object(
-            server,
+            core,
             "DISK_IO_CONFIG",
             storage.settings(
                 {
@@ -182,27 +179,27 @@ def test_selection_and_labels_cannot_change_accounting_layer() -> None:
                 }
             ),
         ):
-            sample = server._disk_sample(
+            sample = system._disk_sample(
                 [row("sda", read=1e6), row("sda1", read=1e6), row("sdb", read=9e6)],
-                server._RateCaps(),
+                core._RateCaps(),
             )
             assert sample["read_mbps"] == 1
             assert sample["drives"][0]["id"] == "wwid:sda"
             assert sample["drives"][0]["name"] == "Root"
         with patch.object(
-            server, "DISK_IO_CONFIG", storage.settings({"include": ["sda1"]})
+            core, "DISK_IO_CONFIG", storage.settings({"include": ["sda1"]})
         ):
-            sample = server._disk_sample([row("sda1", read=1e6)], server._RateCaps())
+            sample = system._disk_sample([row("sda1", read=1e6)], core._RateCaps())
             assert sample["read_mbps"] is None and sample["issues"]
 
 
 def test_same_iteration_totals_coverage_and_topology_changes() -> None:
     from horatio import app as server
-    from horatio import storage
+    from horatio import core, storage, system
 
-    with patch.object(server, "_disk_inventory", return_value=inventory()):
+    with patch.object(system, "_disk_inventory", return_value=inventory()):
         samples = [
-            server._disk_sample(rows, server._RateCaps())
+            system._disk_sample(rows, core._RateCaps())
             for rows in (
                 [row("sda", read=10e6), row("sdb")],
                 [row("sda"), row("sdb", read=10e6)],
@@ -225,6 +222,7 @@ def test_live_endpoint_and_recorder_share_accounting(
     import json
 
     from horatio import app as server
+    from horatio import system
 
     rows = [
         row("sda", read=1e6, write=2e6),
@@ -244,10 +242,10 @@ def test_live_endpoint_and_recorder_share_accounting(
             kwargs["transport"] = httpx.MockTransport(handler)
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(server, "_disk_inventory", inventory)
+    monkeypatch.setattr(system, "_disk_inventory", inventory)
     monkeypatch.setattr(server.httpx, "AsyncClient", FakeClient)
-    monkeypatch.setattr(server, "get_gpu_stats", lambda: [])
-    monkeypatch.setattr(server, "_get_ip_info", lambda: {})
+    monkeypatch.setattr(system, "get_gpu_stats", lambda: [])
+    monkeypatch.setattr(system, "_get_ip_info", lambda: {})
     for key, value in {
         "glances_url": "http://glances.invalid",
         "history_sample_duration": 0,
@@ -257,7 +255,7 @@ def test_live_endpoint_and_recorder_share_accounting(
         "ping_enabled": False,
     }.items():
         monkeypatch.setattr(server.APP.state, key, value, raising=False)
-    live = json.loads(bytes(asyncio.run(server.disk_io_snapshot()).body))
+    live = json.loads(bytes(asyncio.run(system.disk_io_snapshot()).body))
     recorded = asyncio.run(server.collect_history_sample("http://glances.invalid"))[
         "disk_io"
     ]
@@ -271,6 +269,7 @@ def test_filesystem_sources_preserve_zfs_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     for name in ("tank", "tank/immich/library"):
         assert (
@@ -291,9 +290,9 @@ def test_filesystem_sources_preserve_zfs_names(
         {"device_name": str(alias), "fs_type": "ext4"}
     ) == str(target)
 
-    monkeypatch.setattr(server, "_drop_hidden_mounts", lambda rows, mountinfo: rows)
-    monkeypatch.setattr(server, "_add_inode_usage", lambda rows: None)
-    monkeypatch.setattr(server, "ZFS_KSTAT_ROOT", tmp_path / "zfs")
+    monkeypatch.setattr(system, "_drop_hidden_mounts", lambda rows, mountinfo: rows)
+    monkeypatch.setattr(system, "_add_inode_usage", lambda rows: None)
+    monkeypatch.setattr(system, "ZFS_KSTAT_ROOT", tmp_path / "zfs")
     filesystems = [
         {
             "device_name": "tank",
@@ -312,7 +311,7 @@ def test_filesystem_sources_preserve_zfs_names(
     ]
     assert [
         d["device_name"]
-        for d in server._shape_fs(filesystems, server.storage.DatasetRates())
+        for d in system._shape_fs(filesystems, server.storage.DatasetRates())
     ] == [
         "tank",
         "tank/library",
@@ -611,36 +610,35 @@ def test_live_dataset_reads_do_not_change_recorder_interval(
 
 
 def test_same_type_overmount_uses_source_identity() -> None:
-    from horatio import app as server
+    from horatio import system
 
     mounts = "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:2 / /mnt rw - ext4 /dev/sdb rw\n3 2 8:3 / /mnt rw - ext4 /dev/sdc rw\n"
-    assert server._visible_mounts(mounts, sources=True)["/mnt"] == ("ext4", "/dev/sdc")
+    assert system._visible_mounts(mounts, sources=True)["/mnt"] == ("ext4", "/dev/sdc")
 
 
 @pytest.mark.parametrize("alias", ["/dev/root", "rootfs"])
 def test_kernel_root_alias_does_not_hide_filesystem(alias: str) -> None:
-    from horatio import app as server
+    from horatio import system
 
     row = {"mnt_point": "/", "device_name": "/dev/sda1", "fs_type": "ext4"}
     mounts = f"1 0 8:1 / / rw - ext4 {alias} rw\n"
-    assert server._drop_hidden_mounts([row], mounts) == [row]
-    assert server._drop_hidden_mounts([{**row, "fs_type": "xfs"}], mounts) == []
+    assert system._drop_hidden_mounts([row], mounts) == [row]
+    assert system._drop_hidden_mounts([{**row, "fs_type": "xfs"}], mounts) == []
     # The exception is root-only and never weakens ordinary source matching.
     assert (
-        server._drop_hidden_mounts(
+        system._drop_hidden_mounts(
             [{**row, "mnt_point": "/mnt"}], mounts.replace(" / rw", " /mnt rw")
         )
         == []
     )
     overmount = mounts + "2 1 8:2 / / rw - ext4 /dev/sdb1 rw\n"
-    assert server._drop_hidden_mounts([row], overmount) == []
+    assert system._drop_hidden_mounts([row], overmount) == []
 
 
 def test_filesystem_shaping_uses_one_mount_observation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import storage
+    from horatio import storage, system
 
     mounts = "1 0 8:1 /sub /data rw - btrfs /dev/test rw\n"
     reads = []
@@ -651,8 +649,8 @@ def test_filesystem_shaping_uses_one_mount_observation(
             return mounts
 
     monkeypatch.setattr(storage, "MOUNTINFO_PATH", Mounts())
-    monkeypatch.setattr(server, "_add_inode_usage", lambda rows: None)
-    rows = server._shape_fs(
+    monkeypatch.setattr(system, "_add_inode_usage", lambda rows: None)
+    rows = system._shape_fs(
         [{"mnt_point": "/data", "device_name": "/dev/test", "fs_type": "btrfs"}],
         storage.DatasetRates(),
     )

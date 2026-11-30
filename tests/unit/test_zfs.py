@@ -308,7 +308,7 @@ def test_lsblk_labels_name_the_pools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> None:
     from horatio import app as server
-    from horatio import hostcheck
+    from horatio import hostcheck, system
 
     monkeypatch.setattr(
         server,
@@ -320,7 +320,7 @@ def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> 
         "text": "zfs tank: pool is DEGRADED",
     }
     monkeypatch.setattr(
-        server,
+        system,
         "get_zfs",
         lambda: (hostcheck.Findings([alarm], [], ["zfs/tank"]), {"status": "ok"}),
     )

@@ -88,7 +88,7 @@ def test_persistence_errors_remain_visible_without_event_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
-    from horatio import zfs
+    from horatio import system, zfs
 
     broken = tmp_path / "memory.json"
     broken.write_text('{"broken":')
@@ -107,7 +107,7 @@ def test_persistence_errors_remain_visible_without_event_storage(
     assert "events_write" in server._alarm_io_errors
     zfs._write_seen(blocked / "pools.json", {"tank"})
     assert "pools_write" in zfs.persistence_errors
-    monkeypatch.setattr(server, "_get_storage_health", lambda *a: {"status": "missing"})
+    monkeypatch.setattr(system, "_get_storage_health", lambda *a: {"status": "missing"})
     monkeypatch.setattr(server, "_collector_expected", lambda *a: False)
     monkeypatch.setattr(
         server, "server_findings", lambda *a: {"alarm_items": [], "notes": []}

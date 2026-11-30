@@ -122,13 +122,14 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
     from unittest.mock import patch
 
     from horatio import app as server
+    from horatio import core
 
     record: dict[str, Any] = {"temps": {"loc1": 52.0, "Tctl": 45.0, "junk": None}}
     assert server._worst_temp(record, 65) == 52.0
     assert server._temp_key(server._worst_temp(record, 55), 55) == "temp_mid"
     with (
-        patch.dict(server.TEMP_LABELS, {"loc1": "I350 NIC"}),
-        patch.dict(server.TEMP_THRESHOLDS, {"I350 NIC": 95}),
+        patch.dict(core.TEMP_LABELS, {"loc1": "I350 NIC"}),
+        patch.dict(core.TEMP_THRESHOLDS, {"I350 NIC": 95}),
     ):
         assert server._record_temp_limit({}, "loc1", 65) == 95
         assert server._record_temp_limit({}, "Tctl", 65) == 65
@@ -139,7 +140,7 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
         )
         hot: dict[str, Any] = {"temps": {"loc1": 96.0, "Tctl": 30.0}}
         assert server._temp_key(server._worst_temp(hot, 65), 65) == "error"
-    with patch.dict(server.TEMP_THRESHOLDS, {"loc1": 95}):
+    with patch.dict(core.TEMP_THRESHOLDS, {"loc1": 95}):
         assert server._record_temp_limit({}, "loc1", 65) == 95, (
             "the sensor's own name works too"
         )
@@ -150,6 +151,7 @@ def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
     from unittest.mock import patch
 
     from horatio import app as server
+    from horatio import core
 
     record: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -165,11 +167,11 @@ def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
 
     hot: str = server._paint("70°C", "error", True)
     assert hot in gpu_row(), "over the global limit"
-    with patch.dict(server.TEMP_THRESHOLDS, {"GPU 0": 95}):
+    with patch.dict(core.TEMP_THRESHOLDS, {"GPU 0": 95}):
         assert server._paint("70°C", "ok", True) in gpu_row(), "under its own limit"
     with (
-        patch.dict(server.TEMP_LABELS, {"GPU 0": "P40"}),
-        patch.dict(server.TEMP_THRESHOLDS, {"P40": 75}),
+        patch.dict(core.TEMP_LABELS, {"GPU 0": "P40"}),
+        patch.dict(core.TEMP_THRESHOLDS, {"P40": 75}),
     ):
         assert server._paint("70°C", "temp_mid", True) in gpu_row()
 

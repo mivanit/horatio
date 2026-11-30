@@ -67,14 +67,13 @@ def test_hardware_resolves_outside_virtual(tmp_path: Path) -> None:
 def test_bodel_upload_is_counted_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import netio
+    from horatio import core, netio, system
 
     root = sysfs(
         tmp_path, ["enp4s0"], ["lo", "br-f834e14e1ccb", "veth613289d", "veth7f02a65"]
     )
-    monkeypatch.setattr(server, "_network_hardware", lambda: netio.read_hardware(root))
-    sample = server._network_sample(BODEL, server._RateCaps())
+    monkeypatch.setattr(system, "_network_hardware", lambda: netio.read_hardware(root))
+    sample = system._network_sample(BODEL, core._RateCaps())
     assert sample["in_mbps"] == pytest.approx(69.7)
     assert sample["out_mbps"] == pytest.approx(3.6)
     assert sample["in_complete"] and sample["out_complete"] and not sample["issues"]
@@ -213,6 +212,7 @@ def test_live_endpoint_and_recorder_share_accounting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     rows = [
         row("eth0", 2 * M, 1 * M),
@@ -230,10 +230,10 @@ def test_live_endpoint_and_recorder_share_accounting(
             kwargs["transport"] = httpx.MockTransport(handler)
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(server, "_network_hardware", lambda: {"eth0"})
+    monkeypatch.setattr(system, "_network_hardware", lambda: {"eth0"})
     monkeypatch.setattr(server.httpx, "AsyncClient", FakeClient)
-    monkeypatch.setattr(server, "get_gpu_stats", lambda: [])
-    monkeypatch.setattr(server, "_get_ip_info", lambda: {})
+    monkeypatch.setattr(system, "get_gpu_stats", lambda: [])
+    monkeypatch.setattr(system, "_get_ip_info", lambda: {})
     for key, value in {
         "glances_url": "http://glances.invalid",
         "history_sample_duration": 0,
@@ -243,7 +243,7 @@ def test_live_endpoint_and_recorder_share_accounting(
         "ping_enabled": False,
     }.items():
         monkeypatch.setattr(server.APP.state, key, value, raising=False)
-    live = json.loads(bytes(asyncio.run(server.network_io_snapshot()).body))
+    live = json.loads(bytes(asyncio.run(system.network_io_snapshot()).body))
     record = asyncio.run(server.collect_history_sample("http://glances.invalid"))
     recorded = record["network"]
     assert recorded["in_mbps"]["avg"] == live["in_mbps"] == 2

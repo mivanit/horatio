@@ -208,6 +208,7 @@ def test_history_projection_and_text_preserve_descriptors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import core
     from horatio import measurements as m
 
     temp = m.reading("bmc", "temps", "probe", "Board", 45, "C", warning=40)
@@ -234,7 +235,7 @@ def test_history_projection_and_text_preserve_descriptors(
     assert side["sensor_schema"] == 1
     assert json.dumps(record, sort_keys=True) == before
     assert server._worst_temp(record, 60) == 65
-    monkeypatch.setitem(server.TEMP_THRESHOLDS, temp["id"], 50)
+    monkeypatch.setitem(core.TEMP_THRESHOLDS, temp["id"], 50)
     assert server._worst_temp(record, 60) == 55
     lines = server._render_latest(record, False, datetime.now(timezone.utc))
     rendered = "\n".join(line for _, line in lines)
@@ -270,6 +271,7 @@ def test_gpu_proxy_descriptors_and_response_length(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     raw = [
         {"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45},
@@ -282,7 +284,7 @@ def test_gpu_proxy_descriptors_and_response_length(
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
         ) as upstream:
-            monkeypatch.setattr(server, "_glances_client_shared", upstream)
+            monkeypatch.setattr(core, "_glances_client_shared", upstream)
             monkeypatch.setattr(
                 server.APP.state, "glances_url", "http://fixture", raising=False
             )

@@ -403,6 +403,7 @@ def snapshot(
 
 def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     from horatio import app as server
+    from horatio import system
 
     disk: dict[str, Any] = item("smart/S1/reallocated", "sde: reallocated=8", 8)
     world: dict[str, Any] = {
@@ -412,10 +413,10 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
         "fans": [],
     }
     monkeypatch.setattr(
-        server,
+        system,
         "_get_storage_health",
-        lambda path=server.STATE_PATH, stale=0: world[
-            "sensors" if path == server.SENSORS_PATH else "state"
+        lambda path=system.STATE_PATH, stale=0: world[
+            "sensors" if path == system.SENSORS_PATH else "state"
         ],
     )
     monkeypatch.setattr(
@@ -527,6 +528,7 @@ def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     now: float = time.time()
     world: dict[str, Any] = {
@@ -534,10 +536,10 @@ def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
         "sensors": snapshot(now - 4000, [], []),
     }
     monkeypatch.setattr(
-        server,
+        system,
         "_get_storage_health",
-        lambda path=server.STATE_PATH, stale=0: world[
-            "sensors" if path == server.SENSORS_PATH else "state"
+        lambda path=system.STATE_PATH, stale=0: world[
+            "sensors" if path == system.SENSORS_PATH else "state"
         ],
     )
     monkeypatch.setattr(
@@ -752,7 +754,7 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
 
 
 def test_services_down_since_is_the_start_of_the_current_run_of_failures() -> None:
-    from horatio import app as server
+    from horatio import services
 
     rounds: list[tuple[float, dict[str, bool]]] = [
         (10, {"a": False, "b": True, "c": False}),
@@ -761,15 +763,15 @@ def test_services_down_since_is_the_start_of_the_current_run_of_failures() -> No
         (40, {"b": False}),  # a and c were not checked in this round
         (50, {"a": False, "b": False, "c": False}),
     ]
-    assert server.services_down_since(rounds, ["a", "b", "c", "new"]) == {
+    assert services.services_down_since(rounds, ["a", "b", "c", "new"]) == {
         "a": 30,  # the earlier outage at 10 ended at 20
         "b": 40,
         "c": 10,  # down for as long as the rounds reach back
         "new": None,
     }
     rounds.append((60, {"a": True, "b": False, "c": False}))
-    assert server.services_down_since(rounds, ["a", "b"]) == {"a": None, "b": 40}
-    assert server.services_down_since([], ["a"]) == {"a": None}
+    assert services.services_down_since(rounds, ["a", "b"]) == {"a": None, "b": 40}
+    assert services.services_down_since([], ["a"]) == {"a": None}
 
 
 # ---- review fixes (2026-11-24) ------------------------------------------------------
@@ -827,13 +829,14 @@ def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     fan: dict[str, Any] = item("fan/cpu", "fan cpu: 0 RPM, below its 300 RPM minimum")
     world: dict[str, Any] = {"hw": {"alarm_items": [fan], "checked": ["fan/cpu"]}}
     monkeypatch.setattr(
-        server,
+        system,
         "_get_storage_health",
-        lambda path=server.STATE_PATH, stale=0: {"status": "missing"},
+        lambda path=system.STATE_PATH, stale=0: {"status": "missing"},
     )
     monkeypatch.setattr(server, "get_hw_sensors", lambda: world["hw"])
     asyncio.run(server.track_alarms_once())
@@ -858,14 +861,15 @@ def test_the_servers_own_findings_failing_cost_nothing_else(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     unit: dict[str, Any] = item("unit/x.service")
     monkeypatch.setattr(
-        server,
+        system,
         "_get_storage_health",
-        lambda path=server.STATE_PATH, stale=0: (
+        lambda path=system.STATE_PATH, stale=0: (
             {"status": "missing"}
-            if path == server.SENSORS_PATH
+            if path == system.SENSORS_PATH
             else snapshot(time.time() - 5, [unit], ["unit"])
         ),
     )
@@ -883,11 +887,12 @@ def test_api_alarms_carries_the_servers_own_notes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     monkeypatch.setattr(
-        server,
+        system,
         "_get_storage_health",
-        lambda path=server.STATE_PATH, stale=0: {"status": "missing"},
+        lambda path=system.STATE_PATH, stale=0: {"status": "missing"},
     )
     monkeypatch.setattr(
         server,

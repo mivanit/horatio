@@ -23,7 +23,7 @@ class TestProcessPrivacy:
     def test_script_and_module_positions(
         self: TestProcessPrivacy, subtests: pytest.Subtests
     ) -> None:
-        from horatio import app as server
+        from horatio import processes
 
         cases: list[tuple[list[str], str, str]] = [
             (
@@ -68,7 +68,7 @@ class TestProcessPrivacy:
         path: str
         for argv, name, path in cases:
             with subtests.test(argv=argv):
-                assert server._sanitize_process_argv(argv) == {
+                assert processes._sanitize_process_argv(argv) == {
                     "name": name,
                     "path": path,
                 }
@@ -77,7 +77,7 @@ class TestProcessPrivacy:
         self: TestProcessPrivacy,
         subtests: pytest.Subtests,
     ) -> None:
-        from horatio import app as server
+        from horatio import processes
 
         code: str = f'token="{SECRET}"'
         cases: list[list[str]] = [
@@ -111,7 +111,7 @@ class TestProcessPrivacy:
         argv: list[str]
         for argv in cases:
             with subtests.test(argv=argv):
-                info: dict[str, str] = server._sanitize_process_argv(argv)
+                info: dict[str, str] = processes._sanitize_process_argv(argv)
                 assert info == {"name": argv[0], "path": argv[0]}
                 assert SECRET not in info["name"]
                 assert SECRET not in info["path"]
@@ -122,7 +122,7 @@ class TestProcessPrivacy:
     ) -> None:
         # Empty option operands must survive /proc splitting; otherwise -c can
         # be mistaken for the preceding option's operand and expose its body.
-        from horatio import app as server
+        from horatio import processes
 
         options: list[str]
         for options in ([], ["-W", ""]):
@@ -143,11 +143,13 @@ class TestProcessPrivacy:
                     # /proc can briefly expose an empty cmdline during exec.
                     # Inspect a running interpreter, not that startup window.
                     assert child.stdout.readline() == "ready\n"
-                    info: dict[str, str] = server.get_sanitized_process_info(child.pid)
+                    info: dict[str, str] = processes.get_sanitized_process_info(
+                        child.pid
+                    )
                     assert SECRET not in info["name"]
                     assert SECRET not in info["path"]
                     assert info["path"] == sys.executable
-                    rows: list[dict[str, Any]] = server.build_process_records(
+                    rows: list[dict[str, Any]] = processes.build_process_records(
                         [
                             {
                                 "pid": child.pid,
@@ -173,13 +175,13 @@ class TestProcessPrivacy:
     ) -> None:
         # setproctitle (celery, postgres) writes the title over argv and pads the
         # rest with NULs; the title is one string holding the whole command line.
-        from horatio import app as server
+        from horatio import processes
 
         title: str = f"celery worker --broker=redis://:{SECRET}@db"
         raw: str
         for raw in (title + "\0" * 40, title + "\0", title):
             with patch.object(Path, "read_text", return_value=raw):
-                info: dict[str, str] = server.get_sanitized_process_info(1234)
+                info: dict[str, str] = processes.get_sanitized_process_info(1234)
             assert info == {"name": "celery", "path": "celery"}, (raw.count("\0"), info)
 
     def test_nethogs_fallback_keeps_only_the_executable(
@@ -188,6 +190,7 @@ class TestProcessPrivacy:
         # nethogs -l prints the whole command line as the program; a process that
         # exited before /proc is read must not fall back to its arguments.
         from horatio import app as server
+        from horatio import processes
 
         gone: int = 2**22 + 1  # above the kernel's pid_max ceiling: never in /proc
         stdout: str = (
@@ -195,11 +198,11 @@ class TestProcessPrivacy:
             "unknown TCP/0/0\t0.5\t0.5\n"
         )
         with patch.object(
-            server,
+            processes,
             "_run_nethogs",
             lambda cycles, timeout: subprocess.CompletedProcess([], 0, stdout, ""),
         ):
-            resp: server.Response = asyncio.run(server.network_processes(1))
+            resp: server.Response = asyncio.run(processes.network_processes(1))
         body: bytes | memoryview = resp.body
         assert SECRET not in bytes(body).decode()
         rows: dict[int, dict[str, Any]] = {r["pid"]: r for r in json.loads(bytes(body))}
@@ -209,14 +212,14 @@ class TestProcessPrivacy:
     def test_cron_mail_subject_keeps_only_the_program(
         self: TestProcessPrivacy, subtests: pytest.Subtests, tmp_path: Path
     ) -> None:
-        from horatio import app as server
+        from horatio import system
 
         spool: Path = tmp_path / "spool"
         spool.write_text(
             "From root@box  Mon Sep 14 08:00:00 2026\nFrom: root <root@box>\n"
             f"Subject: Cron <root@box> /usr/bin/sync --key {SECRET}\n\nbody\n\n"
         )
-        assert [m["subject"] for m in server._get_mail(str(spool))["messages"]] == [
+        assert [m["subject"] for m in system._get_mail(str(spool))["messages"]] == [
             "Cron <root@box> sync"
         ]
 
@@ -256,4 +259,4 @@ class TestProcessPrivacy:
         want: str
         for subject, want in cases:
             with subtests.test(subject=subject):
-                assert server._redact_cron_subject(subject) == want
+                assert system._redact_cron_subject(subject) == want

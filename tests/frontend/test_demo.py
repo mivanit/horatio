@@ -29,7 +29,7 @@ def frontend_urls() -> set[tuple[str, str]]:
     '/config.json' string literal, and API_BASE + '...', with template parts
     filled in."""
     side_fields: list[str] = re.findall(
-        r'"(\w+)"', server_block("horatio/app.py", r"HISTORY_SIDE_FIELDS.*?\{(.*?)\}")
+        r'"(\w+)"', server_block("horatio/core.py", r"HISTORY_SIDE_FIELDS.*?\{(.*?)\}")
     )
     urls: set[tuple[str, str]] = set()
     path: Path

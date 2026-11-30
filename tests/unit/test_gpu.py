@@ -17,6 +17,7 @@ def test_gpu_info_partial_unit() -> None:
     """Unsupported nvidia-smi fields must not hide usable GPU metadata."""
 
     from horatio import app as server
+    from horatio import system
 
     output: str = (
         "0, NVIDIA H100 80GB HBM3, [N/A], 87, 81559, 30, 141, 700, 580.65.06, [N/A], GPU-one, 45\n"
@@ -31,7 +32,7 @@ def test_gpu_info_partial_unit() -> None:
             subprocess.CompletedProcess([], 0, "CUDA Version: 13.0\n", ""),
         ],
     ):
-        gpus: list[dict[str, float | str | None]] = server._get_gpu_info()
+        gpus: list[dict[str, float | str | None]] = system._get_gpu_info()
     assert [g["index"] for g in gpus] == [0, 1], (
         "GPU info: unavailable metrics preserve rows; invalid index is skipped"
     )
@@ -65,6 +66,7 @@ def test_gpu_info_partial_unit() -> None:
 
 def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
     from horatio import app as server
+    from horatio import system
 
     rejected = subprocess.CompletedProcess(
         [], 2, "", 'Field "temperature.memory" is not a valid field to query.'
@@ -73,10 +75,10 @@ def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
         [], 0, "0, Tesla P40, 0, 0, 24576, 40, 20, 250, 580, N/A, GPU-one", ""
     )
     with (
-        patch.object(server, "_cuda_version", "13"),
+        patch.object(system, "_cuda_version", "13"),
         patch.object(server.subprocess, "run", side_effect=[rejected, fallback]) as run,
     ):
-        rows = server._get_gpu_info()
+        rows = system._get_gpu_info()
     assert rows[0]["uuid"] == "GPU-one"
     assert rows[0]["temperature_memory"] is None
     assert "temperature.memory" not in run.call_args.args[0][1]
@@ -87,6 +89,7 @@ def test_recording_retries_optional_fields_without_losing_basic_data(
     counter_first: bool,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     fields = ["temperature.memory", "clocks_event_reasons_counters.sw_thermal_slowdown"]
     if counter_first:
@@ -105,7 +108,7 @@ def test_recording_retries_optional_fields_without_losing_basic_data(
         )
     )
     with patch.object(server.subprocess, "run", side_effect=responses) as run:
-        rows = server.get_gpu_stats()
+        rows = system.get_gpu_stats()
     assert run.call_count == 3
     assert rows[0]["uuid"] == "GPU-one" and rows[0]["name"] == "Tesla P40"
     assert rows[0]["util_percent"] == 0 and rows[0]["temperature"] == 53
@@ -120,6 +123,7 @@ def test_recording_retries_optional_fields_without_losing_basic_data(
 
 def test_recording_keeps_counters_when_only_memory_temperature_is_unsupported() -> None:
     from horatio import app as server
+    from horatio import system
 
     responses = [
         subprocess.CompletedProcess(
@@ -133,7 +137,7 @@ def test_recording_keeps_counters_when_only_memory_temperature_is_unsupported() 
         ),
     ]
     with patch.object(server.subprocess, "run", side_effect=responses) as run:
-        rows = server.get_gpu_stats()
+        rows = system.get_gpu_stats()
     assert run.call_count == 2
     assert rows[0]["temperature_memory"] is None
     assert rows[0]["throttle_sw_thermal_us"] == 2500000
@@ -145,6 +149,7 @@ def test_gpu_stats_compatibility_unit() -> None:
     """An unsupported optional counter must not discard basic GPU readings."""
 
     from horatio import app as server
+    from horatio import core, system
 
     basic: str = "0, 0, 4096, 24576, 53, 123, 86, 40"  # ..., mem temp, fan %
     modern: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(
@@ -152,7 +157,7 @@ def test_gpu_stats_compatibility_unit() -> None:
     )
     run: unittest.mock.MagicMock | unittest.mock.AsyncMock
     with patch.object(server.subprocess, "run", return_value=modern) as run:
-        gpus: list[dict[str, Any]] = server.get_gpu_stats()
+        gpus: list[dict[str, Any]] = system.get_gpu_stats()
     assert (
         run.call_count == 1
         and len(gpus) == 1
@@ -178,7 +183,7 @@ def test_gpu_stats_compatibility_unit() -> None:
         with patch.object(
             server.subprocess, "run", side_effect=[rejected, fallback]
         ) as run:
-            gpus = server.get_gpu_stats()
+            gpus = system.get_gpu_stats()
         assert (
             run.call_count == 2
             and len(gpus) == 1
@@ -208,21 +213,21 @@ def test_gpu_stats_compatibility_unit() -> None:
         ),
     ):
         with patch.object(server.subprocess, "run", return_value=failure) as run:
-            gpus = server.get_gpu_stats()
+            gpus = system.get_gpu_stats()
         assert gpus == [] and run.call_count == 1, f"GPU stats: {label} does not retry"
     with patch.object(
         server.subprocess, "run", side_effect=subprocess.TimeoutExpired("nvidia-smi", 5)
     ) as run:
-        gpus = server.get_gpu_stats()
+        gpus = system.get_gpu_stats()
     assert gpus == [] and run.call_count == 1, "GPU stats: timeout does not retry"
 
     failure = subprocess.CompletedProcess([], 9, "", "fallback driver failure")
     warning: unittest.mock.MagicMock | unittest.mock.AsyncMock
     with (
         patch.object(server.subprocess, "run", side_effect=[rejected, failure]) as run,
-        patch.object(server.logger, "warning") as warning,
+        patch.object(core.logger, "warning") as warning,
     ):
-        gpus = server.get_gpu_stats()
+        gpus = system.get_gpu_stats()
     assert (
         gpus == []
         and run.call_count == 2
@@ -235,7 +240,7 @@ def test_gpu_processes_unit() -> None:
     the decoding is exercised): the (gpu index, pid) join of compute-apps with
     pmon, a pmon command name that ends mid-character, and a stalled pmon that
     must cost only the utilization columns, quickly."""
-    from horatio import app as server
+    from horatio import system
 
     script: str = r"""#!/bin/sh
 case "$*" in
@@ -260,7 +265,7 @@ esac
         fake.chmod(0o755)
         os.environ["PATH"] = f"{tmp}{os.pathsep}{orig_path}"
         try:
-            rows: list[dict[str, Any]] = server._get_gpu_processes()
+            rows: list[dict[str, Any]] = system._get_gpu_processes()
             got: dict[tuple[Any, Any], tuple[Any, ...]] = {
                 (r["gpu_index"], r["pid"]): (
                     r["gpu_memory_mib"],
@@ -278,7 +283,7 @@ esac
             )
             os.environ["FAKE_PMON_SLEEP"] = "5"
             t0: float = time.monotonic()
-            rows = server._get_gpu_processes()
+            rows = system._get_gpu_processes()
             elapsed: float = time.monotonic() - t0
             assert (
                 len(rows) == 3

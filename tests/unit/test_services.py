@@ -18,12 +18,12 @@ import pytest
 
 
 def test_read_http_targets() -> None:
-    from horatio import app as server
+    from horatio import services
 
-    assert server._read_http_targets({}) == [], "absent: the feature is off"
-    assert server._read_http_targets({"http_targets": None}) == []
-    assert server._read_http_targets({"http_targets": []}) == []
-    targets: list[Any] = server._read_http_targets(
+    assert services._read_http_targets({}) == [], "absent: the feature is off"
+    assert services._read_http_targets({"http_targets": None}) == []
+    assert services._read_http_targets({"http_targets": []}) == []
+    targets: list[Any] = services._read_http_targets(
         {
             "http_targets": [
                 {"name": "pages", "url": "http://example-host:8000/"},
@@ -37,8 +37,8 @@ def test_read_http_targets() -> None:
         }
     )
     assert targets == [
-        server.HttpTarget("pages", "http://example-host:8000/", None, False),
-        server.HttpTarget("cloud", "https://box:9200/", 302, True),
+        services.HttpTarget("pages", "http://example-host:8000/", None, False),
+        services.HttpTarget("cloud", "https://box:9200/", 302, True),
     ]
     bad: object
     for bad in (
@@ -56,21 +56,21 @@ def test_read_http_targets() -> None:
         [{"name": "x", "url": "http://a/"}, {"name": "x", "url": "http://b/"}],
     ):
         with pytest.raises(SystemExit, match="http_targets must be a list"):
-            server._read_http_targets({"http_targets": bad})
+            services._read_http_targets({"http_targets": bad})
 
 
 def run_round(
     targets: list[Any], handler: Any, timeout: float = 1.0
 ) -> dict[str, dict[str, Any]]:
     """One real check_http_targets round against a mock transport, no retry delay."""
-    from horatio import app as server
+    from horatio import services
 
     async def go() -> dict[str, dict[str, Any]]:
         client: httpx.AsyncClient
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(handler), follow_redirects=True
         ) as client:
-            return await server.check_http_targets(
+            return await services.check_http_targets(
                 targets, client, client, timeout, retry_delay=0
             )
 
@@ -78,7 +78,7 @@ def run_round(
 
 
 def test_check_round_statuses() -> None:
-    from horatio import app as server
+    from horatio import services
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "refused":
@@ -90,15 +90,15 @@ def test_check_round_statuses() -> None:
         return httpx.Response(int(request.url.host.removeprefix("s")))
 
     targets: list[Any] = [
-        server.HttpTarget("ok", "http://s200/", None, False),
-        server.HttpTarget("redirect", "http://s200/moved", None, False),
-        server.HttpTarget("teapot", "http://s418/", None, False),
-        server.HttpTarget("error", "http://s500/", None, False),
-        server.HttpTarget("wants-401", "http://s401/", 401, False),
-        server.HttpTarget("wants-204", "http://s200/", 204, False),
-        server.HttpTarget("refused", "http://refused/", None, False),
-        server.HttpTarget("wants-302", "http://s200/moved", 302, False),
-        server.HttpTarget("bug", "http://bug/", None, False),
+        services.HttpTarget("ok", "http://s200/", None, False),
+        services.HttpTarget("redirect", "http://s200/moved", None, False),
+        services.HttpTarget("teapot", "http://s418/", None, False),
+        services.HttpTarget("error", "http://s500/", None, False),
+        services.HttpTarget("wants-401", "http://s401/", 401, False),
+        services.HttpTarget("wants-204", "http://s200/", 204, False),
+        services.HttpTarget("refused", "http://refused/", None, False),
+        services.HttpTarget("wants-302", "http://s200/moved", 302, False),
+        services.HttpTarget("bug", "http://bug/", None, False),
     ]
     results: dict[str, dict[str, Any]] = run_round(targets, handler)
     assert results["wants-302"]["ok"], "a required 3xx is not followed away"
@@ -117,7 +117,7 @@ def test_check_round_statuses() -> None:
 
 
 def test_check_retries_once_before_down() -> None:
-    from horatio import app as server
+    from horatio import services
 
     calls: dict[str, int] = {}
 
@@ -130,9 +130,9 @@ def test_check_retries_once_before_down() -> None:
 
     results: dict[str, dict[str, Any]] = run_round(
         [
-            server.HttpTarget("restarting", "http://restarting/", None, False),
-            server.HttpTarget("dead", "http://dead/", None, False),
-            server.HttpTarget("fine", "http://fine/", None, False),
+            services.HttpTarget("restarting", "http://restarting/", None, False),
+            services.HttpTarget("dead", "http://dead/", None, False),
+            services.HttpTarget("fine", "http://fine/", None, False),
         ],
         handler,
     )
@@ -142,20 +142,22 @@ def test_check_retries_once_before_down() -> None:
 
 
 def test_check_timeout_bounds_the_whole_request() -> None:
-    from horatio import app as server
+    from horatio import services
 
     async def handler(request: httpx.Request) -> httpx.Response:
         await asyncio.sleep(5)
         return httpx.Response(200)
 
     results: dict[str, dict[str, Any]] = run_round(
-        [server.HttpTarget("slow", "http://slow/", None, False)], handler, timeout=0.05
+        [services.HttpTarget("slow", "http://slow/", None, False)],
+        handler,
+        timeout=0.05,
     )
     assert results["slow"] == {"ok": False, "status": None, "error": "timeout"}
 
 
 def test_uptime_windows() -> None:
-    from horatio import app as server
+    from horatio import services
 
     now: float = 1_000_000.0
     rounds: list[tuple[float, dict[str, bool]]] = [
@@ -165,7 +167,7 @@ def test_uptime_windows() -> None:
         (now - 1800, {"a": True, "b": False}),  # all three
         (now - 60, {"a": True}),  # b was not configured in this round
     ]
-    uptime: dict[str, dict[str, dict[str, int]]] = server.services_uptime(
+    uptime: dict[str, dict[str, dict[str, int]]] = services.services_uptime(
         rounds, ["a", "b", "new"], now
     )
     assert uptime["a"] == {
@@ -179,25 +181,25 @@ def test_uptime_windows() -> None:
 
 
 def test_bucket_plan_and_buckets() -> None:
-    from horatio import app as server
+    from horatio import services
 
     now: float = 1_000_030.0
     start: float
     bucket: int
     count: int
-    start, bucket, count = server.services_bucket_plan(1, now, 60)
+    start, bucket, count = services.services_bucket_plan(1, now, 60)
     assert (bucket, count) == (60, 60), "an hour at 60 s is one check per bucket"
     assert start % 60 == 0 and start + count * bucket >= now > start + 59 * bucket
-    assert server.services_bucket_plan(1, now + 20, 60)[0] == start, (
+    assert services.services_bucket_plan(1, now + 20, 60)[0] == start, (
         "boundaries do not move between requests in the same minute"
     )
-    start, bucket, count = server.services_bucket_plan(720, now, 60)
-    assert count <= server.SERVICES_MAX_BUCKETS and bucket % 60 == 0
+    start, bucket, count = services.services_bucket_plan(720, now, 60)
+    assert count <= services.SERVICES_MAX_BUCKETS and bucket % 60 == 0
     assert bucket * count >= 720 * 3600
-    start, bucket, count = server.services_bucket_plan(1, now, 600)
+    start, bucket, count = services.services_bucket_plan(1, now, 600)
     assert (bucket, count) == (600, 6), "never finer than the check interval"
 
-    grid: dict[str, list[list[int]]] = server.bucket_services(
+    grid: dict[str, list[list[int]]] = services.bucket_services(
         [
             (99.0, {"a": True}),  # before the grid
             (100.0, {"a": True, "gone": False}),
@@ -216,15 +218,15 @@ def test_bucket_plan_and_buckets() -> None:
 def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
     """A round appends one line to services.jsonl, feeds the card's snapshot,
     and a restart reads the rounds back from the file."""
-    from horatio import app as server
+    from horatio import core, services
 
     def snapshot_at(now: float) -> dict[str, Any]:
-        return asyncio.run(server.services_snapshot(now))
+        return asyncio.run(services.services_snapshot(now))
 
     log: Path = tmp_path / "services.jsonl"
     targets: list[Any] = [
-        server.HttpTarget("up", "http://up/", None, False),
-        server.HttpTarget("down", "http://down/", None, False),
+        services.HttpTarget("up", "http://up/", None, False),
+        services.HttpTarget("down", "http://down/", None, False),
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -233,21 +235,21 @@ def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
     async def two_rounds() -> None:
         client: httpx.AsyncClient
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            await server.run_service_round(client, client)
-            await server.run_service_round(client, client)
+            await services.run_service_round(client, client)
+            await services.run_service_round(client, client)
 
     with (
-        patch.object(server, "SERVICES_FILE", log),
-        patch.object(server, "LOGS_DIR", tmp_path),
-        patch.object(server, "HTTP_TARGETS", targets),
-        patch.object(server, "SERVICES_RETRY_DELAY", 0),
+        patch.object(core, "SERVICES_FILE", log),
+        patch.object(core, "LOGS_DIR", tmp_path),
+        patch.object(services, "HTTP_TARGETS", targets),
+        patch.object(services, "SERVICES_RETRY_DELAY", 0),
     ):
         asyncio.run(two_rounds())
         lines: list[dict[str, Any]] = [
             json.loads(line) for line in log.read_text().splitlines()
         ]
         assert len(lines) == 2
-        assert lines[0]["interval"] == server.SERVICES_CHECK_INTERVAL
+        assert lines[0]["interval"] == services.SERVICES_CHECK_INTERVAL
         assert lines[0]["targets"]["up"]["ok"] is True
         assert lines[0]["targets"]["down"] == {
             "ok": False,
@@ -265,30 +267,32 @@ def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
         assert snapshot["targets"][1]["uptime"]["168"] == {"up": 0, "checks": 2}
         assert snapshot["targets"][1]["checked"] == lines[1]["timestamp"]
         assert snapshot["stale"] is False
-        slow: float = 3 * server.SERVICES_CHECK_INTERVAL + 3 * server.SERVICES_TIMEOUT
+        slow: float = (
+            3 * services.SERVICES_CHECK_INTERVAL + 3 * services.SERVICES_TIMEOUT
+        )
         assert snapshot_at(now + slow)["stale"] is False, (
             "a round with a hanging target lasts two timeouts, and is stamped at its start"
         )
-        later: float = now + 4 * server.SERVICES_CHECK_INTERVAL + 60
+        later: float = now + 4 * services.SERVICES_CHECK_INTERVAL + 60
         assert snapshot_at(later)["stale"] is True, (
             "no round for several intervals: the checker has stopped"
         )
         # A restart after downtime: the rounds read back are old, the checker
         # is new. Not stale until the new checker itself falls behind.
-        with patch.object(server, "_services_started", later - 5):
+        with patch.object(services, "_services_started", later - 5):
             assert snapshot_at(later)["stale"] is False
             assert (
-                snapshot_at(later + 4 * server.SERVICES_CHECK_INTERVAL + 60)["stale"]
+                snapshot_at(later + 4 * services.SERVICES_CHECK_INTERVAL + 60)["stale"]
                 is True
             )
         # No round at all: stale counts from the checker's start, so a first
         # round that never finishes does not read as pending forever.
         with (
-            patch.object(server, "_services_rounds", deque()),
-            patch.object(server, "_services_latest", {}),
+            patch.object(services, "_services_rounds", deque()),
+            patch.object(services, "_services_latest", {}),
         ):
             assert snapshot_at(later)["stale"] is False, "not running"
-            with patch.object(server, "_services_started", now):
+            with patch.object(services, "_services_started", now):
                 assert snapshot_at(now + 5)["stale"] is False
                 assert snapshot_at(later)["stale"] is True
 
@@ -297,30 +301,30 @@ def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
             f.write('{"timestamp": "2020-01-01T00:00:00+00:00"}\n')
         rounds: list[tuple[float, dict[str, bool]]]
         truncated: bool
-        rounds, truncated = server._read_service_rounds(now - 3600)
+        rounds, truncated = services._read_service_rounds(now - 3600)
         assert not truncated
         assert [oks for _, oks in rounds] == [{"up": True, "down": False}] * 2
-        assert server._read_service_rounds(now + 10) == ([], False)
+        assert services._read_service_rounds(now + 10) == ([], False)
 
         history: dict[str, Any] = json.loads(
-            bytes(asyncio.run(server.services_history(hours=1)).body)
+            bytes(asyncio.run(services.services_history(hours=1)).body)
         )
         assert history["count"] == len(history["targets"]["up"]) == 60
         assert sum(up for up, _ in history["targets"]["up"]) == 2
         assert sum(failed for _, failed in history["targets"]["down"]) == 2
 
-    with patch.object(server, "SERVICES_FILE", tmp_path / "absent.jsonl"):
-        assert server._read_service_rounds(0) == ([], False), "no file yet"
+    with patch.object(core, "SERVICES_FILE", tmp_path / "absent.jsonl"):
+        assert services._read_service_rounds(0) == ([], False), "no file yet"
 
 
 def test_endpoints_without_targets() -> None:
-    from horatio import app as server
+    from horatio import services
 
-    assert server.HTTP_TARGETS == [], "the example config checks nothing"
-    body: dict[str, Any] = json.loads(bytes(asyncio.run(server.services()).body))
+    assert services.HTTP_TARGETS == [], "the example config checks nothing"
+    body: dict[str, Any] = json.loads(bytes(asyncio.run(services.services()).body))
     assert body["targets"] == []
     history: dict[str, Any] = json.loads(
-        bytes(asyncio.run(server.services_history(hours=24)).body)
+        bytes(asyncio.run(services.services_history(hours=24)).body)
     )
     assert history["targets"] == {} and history["truncated"] is False
 
@@ -373,17 +377,18 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
 ) -> None:
     """A worker counts the captured checks while new checks arrive on the loop."""
     from horatio import app as server
+    from horatio import services
 
     now = time.time()
-    target = server.HttpTarget("site", "http://site/", None, False)
-    monkeypatch.setattr(server, "HTTP_TARGETS", [target])
-    server._note_service_round(
+    target = services.HttpTarget("site", "http://site/", None, False)
+    monkeypatch.setattr(services, "HTTP_TARGETS", [target])
+    services._note_service_round(
         {"timestamp": "first", "targets": {"site": {"ok": True}}}, now - 30
     )
-    server._note_service_round(
+    services._note_service_round(
         {"timestamp": "second", "targets": {"site": {"ok": False}}}, now - 10
     )
-    original = server.services_uptime
+    original = services.services_uptime
     release = threading.Event()
 
     async def run() -> None:
@@ -395,7 +400,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
             assert release.wait(5), "counting blocked the event loop"
             return original(*args)
 
-        monkeypatch.setattr(server, "services_uptime", blocked_count)
+        monkeypatch.setattr(services, "services_uptime", blocked_count)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=server.APP), base_url="http://dashboard"
         ) as client:
@@ -408,13 +413,13 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
                 assert not pending.done()
                 # Even an in-place edit of the latest result cannot change the
                 # captured snapshot. Published round dictionaries stay immutable.
-                server._services_latest["site"]["ok"] = True
+                services._services_latest["site"]["ok"] = True
                 # A distant round prunes the earlier rounds from the live deque.
-                server._note_service_round(
+                services._note_service_round(
                     {"timestamp": "third", "targets": {"site": {"ok": True}}},
                     now + 200 * 3600,
                 )
-                assert len(server._services_rounds) == 1
+                assert len(services._services_rounds) == 1
             finally:
                 release.set()
                 response = await asyncio.wait_for(pending, 5)
@@ -433,17 +438,20 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     from horatio import app as server
+    from horatio import services
 
     now = time.time()
     monkeypatch.setattr(
-        server, "HTTP_TARGETS", [server.HttpTarget("site", "http://site/", None, False)]
+        services,
+        "HTTP_TARGETS",
+        [services.HttpTarget("site", "http://site/", None, False)],
     )
     for age, ok in ((30, True), (10, False)):
-        server._note_service_round(
+        services._note_service_round(
             {"timestamp": str(now - age), "targets": {"site": {"ok": ok}}}, now - age
         )
-    archived = [(now - 200 * 3600, {"site": True}), *server._services_rounds]
-    original_bucket, original_dumps = server.bucket_services, json.dumps
+    archived = [(now - 200 * 3600, {"site": True}), *services._services_rounds]
+    original_bucket, original_dumps = services.bucket_services, json.dumps
     release = threading.Event()
     encoding_threads: list[int] = []
 
@@ -475,8 +483,8 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
                 hold()
             return original_bucket(*args)
 
-        monkeypatch.setattr(server, "_read_service_rounds", read_rounds)
-        monkeypatch.setattr(server, "bucket_services", bucket)
+        monkeypatch.setattr(services, "_read_service_rounds", read_rounds)
+        monkeypatch.setattr(services, "bucket_services", bucket)
         hours = 168 if source == "memory" else 240
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=server.APP), base_url="http://dashboard"
@@ -489,13 +497,13 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
                 response = await asyncio.wait_for(client.get("/api/version"), 2)
                 assert response.status_code == 200 and not pending.done()
                 # New checks prune the live window while the worker is paused.
-                server._note_service_round(
+                services._note_service_round(
                     {"timestamp": "later", "targets": {"site": {"ok": False}}},
                     now + 200 * 3600,
                 )
-                assert len(server._services_rounds) == 1
-                server.HTTP_TARGETS.append(
-                    server.HttpTarget("later", "http://later/", None, False)
+                assert len(services._services_rounds) == 1
+                services.HTTP_TARGETS.append(
+                    services.HttpTarget("later", "http://later/", None, False)
                 )
             finally:
                 release.set()
@@ -504,7 +512,9 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
         body = response.json()
         assert set(body["targets"]) == {"site"}
         assert (
-            len(body["targets"]["site"]) == body["count"] <= server.SERVICES_MAX_BUCKETS
+            len(body["targets"]["site"])
+            == body["count"]
+            <= services.SERVICES_MAX_BUCKETS
         )
         assert sum(up for up, _ in body["targets"]["site"]) == (
             2 if source == "disk" else 1
@@ -517,7 +527,7 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
 
 
 def test_uptime_is_fraction_of_checks_at_window_boundaries() -> None:
-    from horatio import app as server
+    from horatio import services
 
     now = 1_000_000.0
     rounds = [
@@ -527,6 +537,6 @@ def test_uptime_is_fraction_of_checks_at_window_boundaries() -> None:
         (now, {"other": True}),
         (now + 0.01, {"site": True}),
     ]
-    result = server.services_uptime(rounds, ["site", "never"], now, (1,))
+    result = services.services_uptime(rounds, ["site", "never"], now, (1,))
     assert result["site"]["1"] == {"up": 1, "checks": 2}
     assert result["never"]["1"] == {"up": 0, "checks": 0}

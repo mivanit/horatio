@@ -14,13 +14,14 @@ def test_future_snapshot_cannot_supply_fresh_alarms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     monkeypatch.setattr(server.time, "time", lambda: 1000)
     path = tmp_path / "snapshot.json"
     path.write_text(
         json.dumps({"schema": 1, "ts": 1200, "alarm_items": [], "checked": ["smart"]})
     )
-    snapshot = server._get_storage_health(str(path))
+    snapshot = system._get_storage_health(str(path))
     assert snapshot["status"] == "error" and "future" in snapshot["detail"]
     assert server._collector_alarms(snapshot) is None
 
@@ -45,15 +46,15 @@ def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> No
 
 
 def test_gpu_identity_survives_index_change() -> None:
-    from horatio import app as server
+    from horatio import system
 
-    first = server.build_gpu_records(
+    first = system.build_gpu_records(
         [{"index": 0, "uuid": "GPU-a", "util_percent": 10}], []
     )
-    moved = server.build_gpu_records(
+    moved = system.build_gpu_records(
         [{"index": 1, "uuid": "GPU-a", "util_percent": 20}], []
     )
-    replaced = server.build_gpu_records(
+    replaced = system.build_gpu_records(
         [{"index": 0, "uuid": "GPU-b", "util_percent": 30}], []
     )
     assert first[0]["id"] == moved[0]["id"] != replaced[0]["id"]
@@ -63,6 +64,7 @@ def test_history_storage_counts_archives_without_changing_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     files = {
         "history.jsonl": b"abc",
@@ -76,7 +78,7 @@ def test_history_storage_counts_archives_without_changing_files(
     logs.mkdir()
     for name, data in files.items():
         (logs / name).write_bytes(data)
-    monkeypatch.setattr(server, "LOGS_DIR", logs)
+    monkeypatch.setattr(core, "LOGS_DIR", logs)
     assert server._history_storage() == {"bytes": 11, "files": 3}
     assert {p.name: p.read_bytes() for p in logs.iterdir()} == files
 
@@ -85,11 +87,12 @@ def test_service_history_keeps_startup_uncertainty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import services
 
     monkeypatch.setattr(server.time, "time", lambda: 10000)
-    monkeypatch.setattr(server, "_services_uncertain_before", 8000)
-    wide = json.loads(bytes(asyncio.run(server.services_history(1)).body))
-    recent = json.loads(bytes(asyncio.run(server.services_history(0.1)).body))
+    monkeypatch.setattr(services, "_services_uncertain_before", 8000)
+    wide = json.loads(bytes(asyncio.run(services.services_history(1)).body))
+    recent = json.loads(bytes(asyncio.run(services.services_history(0.1)).body))
     assert wide["truncated"] and wide["cutoff"] == 6400
     assert not recent["truncated"] and recent["cutoff"] == 9640
 
@@ -116,6 +119,7 @@ def test_service_startup_read_failure_reaches_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import services
 
     def fail_read(cutoff: float) -> tuple[list[Any], bool]:
         raise OSError("fixture read failure")
@@ -124,10 +128,10 @@ def test_service_startup_read_failure_reaches_history(
         raise asyncio.CancelledError
 
     monkeypatch.setattr(server.time, "time", lambda: 10000)
-    monkeypatch.setattr(server, "_read_service_rounds", fail_read)
-    monkeypatch.setattr(server, "run_service_round", stop_round)
+    monkeypatch.setattr(services, "_read_service_rounds", fail_read)
+    monkeypatch.setattr(services, "run_service_round", stop_round)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(server.services_checker())
-    assert server._services_uncertain_before == 10000
-    body = json.loads(bytes(asyncio.run(server.services_history(1)).body))
+        asyncio.run(services.services_checker())
+    assert services._services_uncertain_before == 10000
+    body = json.loads(bytes(asyncio.run(services.services_history(1)).body))
     assert body["truncated"] and body["cutoff"] == 6400

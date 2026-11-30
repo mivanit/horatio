@@ -15,24 +15,23 @@ def test_null_metrics_unit() -> None:
     P40's) as null, and `round(None)` once crashed the whole recorder every cycle.
     """
     from horatio import app as server
+    from horatio import core, system
 
     inf: float = float("inf")
     nan: float = float("nan")
 
     # _num: numbers pass through; None/str/bool/non-finite -> None
-    assert server._num(3.5) == 3.5, "_num(3.5) -> 3.5"
-    assert server._num(0) == 0.0, "_num(0) -> 0.0 (real zero kept)"
-    assert server._num(None) is None, "_num(None) -> None"
-    assert server._num("x") is None, "_num(str) -> None"
-    assert server._num(True) is None, "_num(bool) -> None (no 1/0 masquerade)"
-    assert server._num(inf) is None and server._num(nan) is None, (
-        "_num(inf/nan) -> None"
-    )
+    assert core._num(3.5) == 3.5, "_num(3.5) -> 3.5"
+    assert core._num(0) == 0.0, "_num(0) -> 0.0 (real zero kept)"
+    assert core._num(None) is None, "_num(None) -> None"
+    assert core._num("x") is None, "_num(str) -> None"
+    assert core._num(True) is None, "_num(bool) -> None (no 1/0 masquerade)"
+    assert core._num(inf) is None and core._num(nan) is None, "_num(inf/nan) -> None"
 
     # _round: preserves None, never raises on None (the original crash)
-    assert server._round(None, 1) is None, "_round(None, 1) -> None (no crash)"
-    assert server._round(3.14159, 1) == 3.1, "_round(3.14159, 1) -> 3.1"
-    assert server._round("x", 1) is None, "_round(str, 1) -> None"
+    assert core._round(None, 1) is None, "_round(None, 1) -> None (no crash)"
+    assert core._round(3.14159, 1) == 3.1, "_round(3.14159, 1) -> 3.1"
+    assert core._round("x", 1) is None, "_round(str, 1) -> None"
 
     # compute_stats: drops None/non-finite; empty -> all None (not fake 0)
     assert server.compute_stats([]) == {"avg": None, "min": None, "max": None}, (
@@ -84,7 +83,7 @@ def test_null_metrics_unit() -> None:
     )
 
     # _parse_gpu_stats: real line + one with [N/A] fields (field -> None, row kept)
-    stats: list[dict[str, Any]] = server._parse_gpu_stats(
+    stats: list[dict[str, Any]] = system._parse_gpu_stats(
         "0, 42, 1024, 24576, 50, 120.5\n1, [N/A], [N/A], 24576, [N/A], [N/A]"
     )
     assert (
@@ -112,7 +111,7 @@ def test_null_metrics_unit() -> None:
     # _parse_gpu_stats: the full 9-column line (mem temp + thermal slowdown
     # counters). The P40 reports memory temp "N/A" (no brackets) and its sw
     # counter "[N/A]"; the V100 reads all of them.
-    stats = server._parse_gpu_stats(
+    stats = system._parse_gpu_stats(
         "0, 0, 0, 24576, 22, 9.94, N/A, [N/A], 0\n"
         "1, 97, 30000, 32768, 79, 199.5, 86, 2391391956, 0"
     )
@@ -126,7 +125,7 @@ def test_null_metrics_unit() -> None:
         and (stats[1]["throttle_sw_thermal_us"] == 2391391956.0)
     ), f"_parse_gpu_stats: 9 columns, P40 memory N/A -> None: {describe(stats)}"
     # ... and into the history: counters in seconds, "GPU N mem" only when readable
-    recs: list[dict[str, Any]] = server.build_gpu_records(stats, [])
+    recs: list[dict[str, Any]] = system.build_gpu_records(stats, [])
     assert (
         recs[0]["throttle_sw_thermal_s"] is None
         and recs[0]["throttle_hw_thermal_s"] == 0.0
@@ -161,7 +160,7 @@ def test_null_metrics_unit() -> None:
             "temperature": None,
         }
     ]
-    recs = server.build_gpu_records(na_stats, [])
+    recs = system.build_gpu_records(na_stats, [])
     assert (
         len(recs) == 1
         and recs[0]["index"] == 0
@@ -174,7 +173,7 @@ def test_null_metrics_unit() -> None:
     )
 
     # build_gpu_records: real nvidia-smi stats -> computed util + memory
-    recs = server.build_gpu_records(
+    recs = system.build_gpu_records(
         [
             {
                 "index": 0,
@@ -194,7 +193,7 @@ def test_null_metrics_unit() -> None:
     ), f"build_gpu_records(nvidia-smi) -> computed util + memory: {describe(recs[0])}"
 
     # build_gpu_records: nvidia util missing -> falls back to Glances proc
-    recs = server.build_gpu_records(
+    recs = system.build_gpu_records(
         [
             {
                 "index": 0,
@@ -210,7 +209,7 @@ def test_null_metrics_unit() -> None:
     )
 
     # build_gpu_records: no nvidia-smi -> Glances util only, memory None
-    recs = server.build_gpu_records([], [{"gpu_id": "nvidia0", "proc": 30.0}])
+    recs = system.build_gpu_records([], [{"gpu_id": "nvidia0", "proc": 30.0}])
     assert recs[0]["util_percent"] == 30.0 and recs[0]["mem_total_gb"] is None, (
         f"build_gpu_records(Glances only) -> util from proc, memory None: {describe(recs[0])}"
     )
@@ -239,7 +238,7 @@ def test_null_metrics_unit() -> None:
 def test_visible_mounts_unit() -> None:
     """Mounts covered by another mount (the sandbox's tmpfs over /home) are not
     visible; a parent never hides its children, whatever the line order."""
-    from horatio import app as server
+    from horatio import system
 
     def line(mount_id: int, parent: int, mnt: str, fstype: str) -> str:
         return f"{mount_id} {parent} 8:1 / {mnt} rw - {fstype} /dev/x rw"
@@ -257,7 +256,7 @@ def test_visible_mounts_unit() -> None:
             line(44, 43, "/home/example/horatio", "ext4"),  # BindReadOnlyPaths=
         ]
     )
-    assert server._visible_mounts(mountinfo) == {
+    assert system._visible_mounts(mountinfo) == {
         "/sys": "sysfs",
         "/usr": "ext4",
         "/": "ext4",
@@ -272,6 +271,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
     from horatio import app as server
+    from horatio import system
 
     def fake_statvfs(path: str) -> os.statvfs_result:
         if path == "/gone":
@@ -288,7 +288,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
         {"mnt_point": "/boot/efi"},
         {"mnt_point": "/gone"},
     ]
-    server._add_inode_usage(rows)
+    system._add_inode_usage(rows)
     assert (rows[0]["inodes_used"], rows[0]["inodes_percent"]) == (250, 25.0), describe(
         rows[0]
     )
@@ -301,7 +301,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_gpu_stats_are_parsed_by_the_fields_the_query_named() -> None:
-    from horatio import app as server
+    from horatio import system
 
     fields: list[str] = [
         "index",
@@ -313,7 +313,7 @@ def test_gpu_stats_are_parsed_by_the_fields_the_query_named() -> None:
         "temperature.memory",
         "fan.speed",
     ]
-    stats: list[dict[str, Any]] = server._parse_gpu_stats(
+    stats: list[dict[str, Any]] = system._parse_gpu_stats(
         "0, 3, 500, 6144, 35, 9.84, N/A, 28\n1, 0, 0, 24576, 30, 50, N/A, [N/A]",
         fields,
     )
@@ -321,4 +321,4 @@ def test_gpu_stats_are_parsed_by_the_fields_the_query_named() -> None:
     assert [(s["index"], s["fan_percent"]) for s in stats] == [(0, 28.0), (1, None)]
     assert stats[0]["throttle_sw_thermal_us"] is None
     # A query without fan.speed gives no fan_percent key at all.
-    assert "fan_percent" not in server._parse_gpu_stats("0, 1, 2, 3, 4")[0]
+    assert "fan_percent" not in system._parse_gpu_stats("0, 1, 2, 3, 4")[0]

@@ -25,8 +25,9 @@ from tests.support import describe, history_line
 def test_history_settings_preserve_recording_schedule() -> None:
     """Only an interval change should interrupt the automatic recorder's wait."""
     from horatio import app as server
+    from horatio import core
 
-    server.PASSWORD_FILE.write_text(server._hash_password("test-password"))
+    core.PASSWORD_FILE.write_text(core._hash_password("test-password"))
 
     async def save(**settings: int | bool) -> server.Response:
         body: bytes = json.dumps({"password": "test-password", **settings}).encode()
@@ -83,9 +84,10 @@ def test_history_settings_rejects_non_string_password() -> None:
     """A non-string password is a 400 before the throttle: not a 500 from the
     KDF, and not a strike towards the client's lockout."""
     from horatio import app as server
+    from horatio import core
 
-    server.PASSWORD_FILE.write_text(server._hash_password("test-password"))
-    server._auth_failures.clear()
+    core.PASSWORD_FILE.write_text(core._hash_password("test-password"))
+    core._auth_failures.clear()
 
     async def save(password: object) -> server.Response:
         body: bytes = json.dumps({"password": password}).encode()
@@ -104,8 +106,8 @@ def test_history_settings_rejects_non_string_password() -> None:
         assert response.status_code == 400, (
             f"password {bad!r}: expected 400, got {response.status_code}"
         )
-    assert not server._auth_failures, (
-        f"malformed bodies must not count as failed guesses: {server._auth_failures}"
+    assert not core._auth_failures, (
+        f"malformed bodies must not count as failed guesses: {core._auth_failures}"
     )
 
 
@@ -114,6 +116,7 @@ def test_history_burst_pacing() -> None:
     ping runs alongside the wait for the next sample, which is paced from the
     burst's start. Scaled down 10x from the default 10 s / 5 samples / -W 2."""
     from horatio import app as server
+    from horatio import system
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -130,10 +133,10 @@ def test_history_burst_pacing() -> None:
 
         with (
             patch.object(server.httpx, "AsyncClient", FakeClient),
-            patch.object(server, "get_gpu_stats", return_value=[]),
-            patch.object(server, "_get_ip_info", return_value={}),
-            patch.object(server, "_run_ping", fake_ping),
-            patch.object(server, "PING_TARGETS", ["192.0.2.1"]),
+            patch.object(system, "get_gpu_stats", return_value=[]),
+            patch.object(system, "_get_ip_info", return_value={}),
+            patch.object(system, "_run_ping", fake_ping),
+            patch.object(system, "PING_TARGETS", ["192.0.2.1"]),
         ):
             state: Any = server.APP.state
             state.history_sample_duration = 1
@@ -171,22 +174,24 @@ def _window_result(
 ) -> tuple[list[dict[str, Any]], int, bool, float]:
     """Exercise the production window primitives with explicit algorithm budgets."""
     from horatio import app as server
+    from horatio import core
 
     cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
-    window = server._read_history_window(cutoff, since, initial_read_size, max_bytes)
+    window = core._read_history_window(cutoff, since, initial_read_size, max_bytes)
     return server._serve_history_window(window, cutoff, since)
 
 
 def test_read_history_unit() -> None:
     """Unit tests for production history window tail-reading (no server process needed)."""
     from horatio import app as server
+    from horatio import core
 
-    orig_history_file: Path = server.HISTORY_FILE
+    orig_history_file: Path = core.HISTORY_FILE
     try:
         tmp: str
         with tempfile.TemporaryDirectory() as tmp:
             hist: Path = Path(tmp) / "history.jsonl"
-            server.HISTORY_FILE = hist
+            core.HISTORY_FILE = hist
 
             def read(
                 hours: float, initial: int = 1024 * 1024, since: float | None = None
@@ -403,7 +408,7 @@ def test_read_history_unit() -> None:
                 f"cutoff = now - hours on a non-empty file: cutoff={res[3]} expected~{now - 24 * 3600}"
             )
     finally:
-        server.HISTORY_FILE = orig_history_file
+        core.HISTORY_FILE = orig_history_file
 
 
 def test_append_history_unit(app_dir: Path) -> None:
@@ -411,14 +416,15 @@ def test_append_history_unit(app_dir: Path) -> None:
     from unittest.mock import mock_open
 
     from horatio import app as server
+    from horatio import core
 
     tmp: str
     with (
         tempfile.TemporaryDirectory() as tmp,
-        patch.object(server, "LOGS_DIR", Path(tmp)),
-        patch.object(server, "HISTORY_FILE", Path(tmp) / "history.jsonl"),
+        patch.object(core, "LOGS_DIR", Path(tmp)),
+        patch.object(core, "HISTORY_FILE", Path(tmp) / "history.jsonl"),
     ):
-        hist: Path = server.HISTORY_FILE
+        hist: Path = core.HISTORY_FILE
         before: bytes = history_line(2, id="before").encode()
         complete: bytes = history_line(1, id="complete").encode().rstrip(b"\n")
         recovered: dict[str, Any] = json.loads(history_line(0.1, id="recovered"))
@@ -468,9 +474,10 @@ def test_append_history_unit(app_dir: Path) -> None:
 import errno, resource, signal, sys
 from pathlib import Path
 from horatio import app as server
-server.LOGS_DIR = Path(sys.argv[1])
-server.HISTORY_FILE = server.LOGS_DIR / "history.jsonl"
-limit = server.HISTORY_FILE.stat().st_size + 80
+from horatio import core
+core.LOGS_DIR = Path(sys.argv[1])
+core.HISTORY_FILE = core.LOGS_DIR / "history.jsonl"
+limit = core.HISTORY_FILE.stat().st_size + 80
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
 resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 try:
@@ -520,7 +527,7 @@ else:
                     "injected tail inspection failure"
                 )
             rejected: bool = False
-            with patch("horatio.app.open", opener, create=True):
+            with patch("horatio.core.open", opener, create=True):
                 try:
                     server.append_history_record(recovered)
                 except OSError:
@@ -547,15 +554,16 @@ def test_history_export_unit() -> None:
     import h11
 
     from horatio import app as server
+    from horatio import core
 
     tmp: str
     with (
         tempfile.TemporaryDirectory() as tmp,
-        patch.object(server, "LOGS_DIR", Path(tmp)),
-        patch.object(server, "HISTORY_FILE", Path(tmp) / "history.jsonl"),
-        patch.object(server, "PASSWORD_FILE", Path(tmp) / "password"),
+        patch.object(core, "LOGS_DIR", Path(tmp)),
+        patch.object(core, "HISTORY_FILE", Path(tmp) / "history.jsonl"),
+        patch.object(core, "PASSWORD_FILE", Path(tmp) / "password"),
     ):
-        server.PASSWORD_FILE.write_text(server._hash_password("export-test"))
+        core.PASSWORD_FILE.write_text(core._hash_password("export-test"))
         original: bytes = (
             history_line(1, id="existing").encode() * 3000 + b'{"partial":"\xe2\x82'
         )
@@ -573,7 +581,7 @@ def test_history_export_unit() -> None:
             expected: bytes | None = None,
             status: int = 200,
         ) -> None:
-            server.HISTORY_FILE.write_bytes(data)
+            core.HISTORY_FILE.write_bytes(data)
             scope: Scope = {
                 "type": "http",
                 "method": method,
@@ -645,7 +653,7 @@ def test_history_export_unit() -> None:
             assert (
                 response_status == status
                 and downloaded == wanted
-                and (server.HISTORY_FILE.read_bytes() == disk)
+                and (core.HISTORY_FILE.read_bytes() == disk)
             ), f"{label}: exact export, valid HTTP framing, history bytes preserved"
 
         async def run() -> None:
@@ -680,8 +688,9 @@ def test_history_max_hours_clamps_every_history_read() -> None:
     """history.max_hours bounds the window /api/history and its side fields read;
     a larger request is served as the largest allowed window, not refused."""
     from horatio import app as server
+    from horatio import core
 
-    assert server.HISTORY_MAX_HOURS == 8760, "config.example.json keeps the old cap"
+    assert core.HISTORY_MAX_HOURS == 8760, "config.example.json keeps the old cap"
     asked: list[float] = []
 
     def fake_read(
@@ -691,12 +700,12 @@ def test_history_max_hours_clamps_every_history_read() -> None:
         return [], 0, False, 0.0
 
     with (
-        patch.object(server, "HISTORY_MAX_HOURS", 48.0),
+        patch.object(core, "HISTORY_MAX_HOURS", 48.0),
         patch.object(server, "_read_history_cached", fake_read),
     ):
-        assert server._clamp_hours(8760) == 48.0
-        assert server._clamp_hours(0) == 0.1
-        assert server._clamp_hours(5) == 5
+        assert core._clamp_hours(8760) == 48.0
+        assert core._clamp_hours(0) == 0.1
+        assert core._clamp_hours(5) == 5
         asyncio.run(server.get_history(hours=8760))
         asyncio.run(server.get_history_field("temps", hours=1000))
     assert asked == [48.0, 48.0], f"history reads use the clamped window: {asked}"
@@ -718,9 +727,10 @@ def test_history_read_budget_comes_from_config(app_dir: Path) -> None:
         code = """
 import json
 from horatio import app as server
+from horatio import core
 result = server._read_history_cached(24)
 assert not isinstance(result, str)
-print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
+print(json.dumps([core.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
 """
         result = subprocess.run(
             [sys.executable, "-c", code],
@@ -739,6 +749,7 @@ def test_history_compatibility_views_preserve_stored_observations() -> None:
     import copy
 
     from horatio import app as server
+    from horatio import core
 
     now = datetime.now(timezone.utc)
     record = {
@@ -789,15 +800,15 @@ def test_history_compatibility_views_preserve_stored_observations() -> None:
             assert all("ip" not in row for row in data["records"])
         server.APP.state.glances_url = "http://fixture.invalid"
         server.APP.state.manual_record_min_interval = 0
-        server.LOGS_DIR.mkdir(exist_ok=True)
+        core.LOGS_DIR.mkdir(exist_ok=True)
         prefix = json.dumps(legacy).encode() + b"\n"
-        server.HISTORY_FILE.write_bytes(prefix)
+        core.HISTORY_FILE.write_bytes(prefix)
         with patch.object(server, "collect_history_sample", collect):
             response = await server.trigger_history_record()
         assert response.status_code == 200
         echo = json.loads(bytes(response.body))["record"]
         assert echo["drives"] == expected and "ip" not in echo
-        stored = server.HISTORY_FILE.read_bytes()
+        stored = core.HISTORY_FILE.read_bytes()
         assert stored.startswith(prefix)
         assert json.loads(stored[len(prefix) :]) == record
         assert "drives" not in json.loads(stored[len(prefix) :])
@@ -811,6 +822,7 @@ def test_history_window_cache_unit() -> None:
     full reads, since= top-ups and side fields, without changing the shared
     records; each doubling of the window reads only the bytes it did not hold."""
     from horatio import app as server
+    from horatio import core
 
     now: float = time.time()
 
@@ -820,21 +832,21 @@ def test_history_window_cache_unit() -> None:
             {"timestamp": stamp, "ip": {"lan": []}, "temps": {"a": 1}, "pad": "x" * pad}
         )
 
-    server.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    core.LOGS_DIR.mkdir(parents=True, exist_ok=True)
     # 40 records, 10 minutes apart, ~1 KiB each: the newest is 5 minutes old.
     lines: list[str] = [line(600 * (40 - i) - 300, 1000) for i in range(40)]
-    server.HISTORY_FILE.write_text("\n".join(lines) + "\n")
+    core.HISTORY_FILE.write_text("\n".join(lines) + "\n")
 
     parses: list[int] = []
-    real_parse: Callable[..., Any] = server._parse_history_lines
+    real_parse: Callable[..., Any] = core._parse_history_lines
 
     def counting_parse(data: bytes) -> Any:
         parses.append(len(data))
         return real_parse(data)
 
-    with patch.object(server, "_parse_history_lines", counting_parse):
+    with patch.object(core, "_parse_history_lines", counting_parse):
         # Growth: an 8 KiB window doubled until it holds 5 hours parses each byte once.
-        window: Any = server._read_history_window(now - 5 * 3600, None, 8192)
+        window: Any = core._read_history_window(now - 5 * 3600, None, 8192)
         assert len(parses) > 1, "the window had to grow"
         assert sum(parses) <= window.size, (
             f"bytes parsed once: {parses} of {window.size}"
@@ -872,15 +884,15 @@ def test_history_window_cache_unit() -> None:
         assert "ip" in full[0][0] and len(parses) == 1, "routes read the same window"
 
         # An appended record invalidates the window.
-        with open(server.HISTORY_FILE, "a") as f:
+        with open(core.HISTORY_FILE, "a") as f:
             f.write(line(0) + "\n")
-        os.utime(server.HISTORY_FILE, ns=(time.time_ns(), time.time_ns()))
+        os.utime(core.HISTORY_FILE, ns=(time.time_ns(), time.time_ns()))
         assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 2
 
         # A window over the cache limit is served but not kept.
         with patch.object(server, "HISTORY_CACHE_MAX_WINDOW", 1024):
             assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 2
-            os.utime(server.HISTORY_FILE, ns=(1, 1))
+            os.utime(core.HISTORY_FILE, ns=(1, 1))
             assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 3
             assert server._history_cache["window"] is None
             assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 4

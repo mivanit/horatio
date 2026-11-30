@@ -16,6 +16,7 @@ from tests.support import describe
 def test_process_history_unit() -> None:
     """build_process_records / aggregate_cpu_freq: pure record shaping."""
     from horatio import app as server
+    from horatio import processes, system
 
     def proc(pid: int, cpu: float, rss: int, name: str = "x") -> dict[str, Any]:
         return {
@@ -63,7 +64,7 @@ def test_process_history_unit() -> None:
             "gpu_util_percent": None,
         },
     ]
-    rows: list[dict[str, Any]] = server.build_process_records(procs, gpu, 2)
+    rows: list[dict[str, Any]] = processes.build_process_records(procs, gpu, 2)
     by_pid: dict[int, dict[str, Any]] = {r["pid"]: r for r in rows}
     assert (
         [r["pid"] for r in rows] == [P + 1, P + 4, P + 2, P + 3, P + 99]
@@ -84,7 +85,7 @@ def test_process_history_unit() -> None:
     )
     ghosts: dict[int, dict[str, Any]] = {
         r["pid"]: r
-        for r in server.build_process_records(
+        for r in processes.build_process_records(
             [proc(P + 96, 1.0, 1 << 20, "listed")],
             [
                 {
@@ -120,11 +121,11 @@ def test_process_history_unit() -> None:
         f"build_process_records: GPU-only rows keep utilization; 0 is omitted (listed or GPU-only): {describe(list(ghosts.values()))}"
     )
     assert (
-        server.build_process_records([], [], 5) == []
-        and server.build_process_records(procs[:1], [], 5)[0]["pid"] == P + 1
+        processes.build_process_records([], [], 5) == []
+        and processes.build_process_records(procs[:1], [], 5)[0]["pid"] == P + 1
     ), "build_process_records: empty and single"
     nomem: dict[str, Any] = {
-        r["pid"]: r for r in server.build_process_records(procs, [], 5)
+        r["pid"]: r for r in processes.build_process_records(procs, [], 5)
     }[P + 5]
     assert "rss_mb" not in nomem and nomem["cpu_percent"] == 0.0, (
         f"build_process_records: missing memory_info -> no rss_mb key, cpu 0.0 kept: {describe(nomem)}"
@@ -142,7 +143,8 @@ def test_process_history_unit() -> None:
     nodata: dict[str, Any] = proc(P + 8, 1.0, 1 << 20, "noio")
     nodata.update({"io_counters": [0, 0, 0, 0, 0], "time_since_update": 5.0})
     io: dict[int, dict[str, Any]] = {
-        r["pid"]: r for r in server.build_process_records([busy, quiet, nodata], [], 5)
+        r["pid"]: r
+        for r in processes.build_process_records([busy, quiet, nodata], [], 5)
     }
     assert (
         io[P + 6]["disk_read_kbps"] == 2048.0
@@ -153,7 +155,7 @@ def test_process_history_unit() -> None:
     ), (
         f"build_process_records: disk KB/s from io_counters, zero and unreadable omitted: {describe([io[P + 6], io[P + 7], io[P + 8]])}"
     )
-    pm: dict[tuple[int, int], tuple[float | None, float | None]] = server._parse_pmon(
+    pm: dict[tuple[int, int], tuple[float | None, float | None]] = system._parse_pmon(
         "# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command \n"
         "# Idx           #    C/G      %      %      %      %      %      %    name \n"
         "    0    1498409     C     97     75      -      -      -      -    python3        \n"
@@ -185,7 +187,7 @@ def test_process_history_unit() -> None:
         server.aggregate_cpu_freq([]) is None
         and server.aggregate_cpu_freq([None]) is None
     ), "aggregate_cpu_freq: nothing readable -> None"
-    me: dict[str, Any] = server.build_process_records(
+    me: dict[str, Any] = processes.build_process_records(
         [proc(os.getpid(), 1.0, 1 << 20, "me")], [], 1
     )[0]
     assert (
@@ -202,6 +204,7 @@ def test_history_process_sources_unit() -> None:
     from unittest.mock import Mock
 
     from horatio import app as server
+    from horatio import system
 
     pid: int = 2**31 - 1  # cannot be a live process on Linux
     gpu_rows: list[dict[str, int | str]] = [
@@ -268,13 +271,13 @@ def test_history_process_sources_unit() -> None:
             ),
             patch.object(server.httpx, "AsyncClient", Client),
             patch.multiple(
-                server,
+                system,
                 _read_cpu_freqs=Mock(return_value=[]),
                 _get_ip_info=Mock(return_value={}),
                 get_gpu_stats=Mock(return_value=[]),
                 _get_storage_health=Mock(return_value={"status": "missing"}),
             ),
-            patch.object(server, "_get_gpu_processes", return_value=gpu_rows) as gpu,
+            patch.object(system, "_get_gpu_processes", return_value=gpu_rows) as gpu,
         ):
             label: str
             status: int

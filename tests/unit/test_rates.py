@@ -17,11 +17,12 @@ from tests.support import describe, history_line
 def test_rate_clamp_unit() -> None:
     """Rate caps: _cfg_num, _clamp_rate, clamp_record_rates, and the read path."""
     from horatio import app as server
+    from horatio import core
 
     # _cfg_num: ints and floats in range pass (as float); bool, strings, 0 and
     # non-finite fall back to the default with a warning.
     def num(v: object) -> float:
-        return server._cfg_num({"k": v}, "k", 7.0, 1, 1e9, "t")
+        return core._cfg_num({"k": v}, "k", 7.0, 1, 1e9, "t")
 
     assert num(1250) == 1250.0 and isinstance(num(1250), float), "_cfg_num int -> float"
     assert num(1250.5) == 1250.5, "_cfg_num float passes"
@@ -31,30 +32,30 @@ def test_rate_clamp_unit() -> None:
     assert num(float("inf")) == 7.0 and num(float("nan")) == 7.0, (
         "_cfg_num rejects inf/nan"
     )
-    assert server._cfg_num({}, "k", 7.0, 1, 1000000000.0, "t") == 7.0, (
+    assert core._cfg_num({}, "k", 7.0, 1, 1000000000.0, "t") == 7.0, (
         "_cfg_num missing -> default"
     )
 
     # _read_limits: the "limits" section, not thresholds; defaults otherwise.
-    assert server._read_limits(
+    assert core._read_limits(
         {"limits": {"network_mbps": 100, "disk_io_mbps": 2000.5}}
     ) == (100.0, 2000.5), "_read_limits reads config.json limits"
-    assert server._read_limits(
+    assert core._read_limits(
         {"thresholds": {"network_mbps": 3, "disk_io_mbps": 50}}
     ) == (1250.0, 15000.0), "_read_limits ignores thresholds (same key names)"
-    assert server._read_limits({}) == (1250.0, 15000.0), (
+    assert core._read_limits({}) == (1250.0, 15000.0), (
         "_read_limits defaults without limits"
     )
     assert (
-        server._read_limits({"limits": "fast"}) == (1250.0, 15000.0)
-        and server._read_limits({"limits": {"network_mbps": 0}})[0] == 1250.0
+        core._read_limits({"limits": "fast"}) == (1250.0, 15000.0)
+        and core._read_limits({"limits": {"network_mbps": 0}})[0] == 1250.0
     ), "_read_limits: non-object section or bad value -> defaults"
 
-    assert server._clamp_rate(-3.0, 10.0) == 0.0, "_clamp_rate floors at 0"
-    assert server._clamp_rate(1000000000.0, 10.0) == 10.0, "_clamp_rate caps"
-    assert server._clamp_rate(4.5, 10.0) == 4.5, "_clamp_rate passes sane values"
+    assert core._clamp_rate(-3.0, 10.0) == 0.0, "_clamp_rate floors at 0"
+    assert core._clamp_rate(1000000000.0, 10.0) == 10.0, "_clamp_rate caps"
+    assert core._clamp_rate(4.5, 10.0) == 4.5, "_clamp_rate passes sane values"
 
-    rc: server._RateCaps = server._RateCaps()
+    rc: core._RateCaps = core._RateCaps()
     vals: list[float | None] = [
         rc.sample(v * 1e6, 10.0, ("network.in_mbps", "eth0"))
         for v in (4.0, 50.0, -1.0, 99.0)
@@ -94,30 +95,31 @@ def test_rate_clamp_unit() -> None:
         "2026-10-23T12:00:00.5000009+00:00",
         "2026-10-23T17:30:00.5+05:30",
     ):
-        assert server._parse_since(text) == ref, f"_parse_since({text!r})"
+        assert core._parse_since(text) == ref, f"_parse_since({text!r})"
     assert (
-        server._parse_since("2026-10-23T12:00:00.1234567Z")
+        core._parse_since("2026-10-23T12:00:00.1234567Z")
         == datetime(2026, 10, 23, 12, 0, 0, 123456, tzinfo=timezone.utc).timestamp()
     )
-    assert server._parse_since(None) is None and server._parse_since("") is None, (
+    assert core._parse_since(None) is None and core._parse_since("") is None, (
         "_parse_since absent -> None"
     )
-    bad: float | None | server.Response = server._parse_since("garbage")
+    bad: float | None | server.Response = core._parse_since("garbage")
     assert getattr(bad, "status_code", None) == 400, "_parse_since junk -> 400"
 
     # Caps pinned here so the expectations don't depend on this box's config.json.
-    orig_caps: tuple[float, float] = (server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS)
-    server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = 1250.0, 15000.0
+    orig_caps: tuple[float, float] = (core.MAX_NETWORK_MBPS, core.MAX_DISK_IO_MBPS)
+    core.MAX_NETWORK_MBPS, core.MAX_DISK_IO_MBPS = 1250.0, 15000.0
     try:
         _rate_clamp_record_checks()
         _collect_sample_cap_checks()
     finally:
-        server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = orig_caps
+        core.MAX_NETWORK_MBPS, core.MAX_DISK_IO_MBPS = orig_caps
 
 
 def _rate_clamp_record_checks() -> None:
     """clamp_record_rates and the read path, at the default caps."""
     from horatio import app as server
+    from horatio import core
 
     net_cap: float
     dio_cap: float
@@ -145,7 +147,7 @@ def _rate_clamp_record_checks() -> None:
         },
         "cpu": {"avg": 1e9},
     }
-    server.clamp_record_rates(legacy)
+    core.clamp_record_rates(legacy)
     assert (
         legacy["network"]["in_mbps"] == clamped
         and legacy["network"]["out_mbps"] == clamped
@@ -180,7 +182,7 @@ def _rate_clamp_record_checks() -> None:
             ],
         },
     }
-    server.clamp_record_rates(new)
+    core.clamp_record_rates(new)
     assert (
         new["network"]["in_mbps"] == big
         and new["network"]["out_mbps"] == big
@@ -189,16 +191,16 @@ def _rate_clamp_record_checks() -> None:
     assert new["disk_io"]["drives"][0]["read_mbps"] == spike, (
         "per-device-capped record: served as recorded (drives too)"
     )
-    server.clamp_record_rates({"network": None, "disk_io": 5})
-    server.clamp_record_rates({})
+    core.clamp_record_rates({"network": None, "disk_io": 5})
+    core.clamp_record_rates({})
 
     # The read path serves clamped values for legacy records and never rewrites.
-    orig_history_file: Path = server.HISTORY_FILE
+    orig_history_file: Path = core.HISTORY_FILE
     try:
         tmp: str
         with tempfile.TemporaryDirectory() as tmp:
             hist: Path = Path(tmp) / "history.jsonl"
-            server.HISTORY_FILE = hist
+            core.HISTORY_FILE = hist
             hist.write_text(
                 history_line(
                     1,
@@ -230,7 +232,7 @@ def _rate_clamp_record_checks() -> None:
                 "reading never rewrites the file"
             )
     finally:
-        server.HISTORY_FILE = orig_history_file
+        core.HISTORY_FILE = orig_history_file
 
 
 def _collect_sample_cap_checks() -> None:
@@ -240,15 +242,15 @@ def _collect_sample_cap_checks() -> None:
     other interfaces do not lose the record, and the record lists what hit a cap; the log line is for recorded samples
     only. Caps are lowered so the numbers are easy to read."""
     from horatio import app as server
-    from horatio import storage
+    from horatio import core, storage, system
 
-    server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = 100.0, 200.0
+    core.MAX_NETWORK_MBPS, core.MAX_DISK_IO_MBPS = 100.0, 200.0
 
     # The fake drives aren't mounted on this machine; keep them.
     def keep_all(rows: list[dict[str, Any]], mountinfo: str) -> list[dict[str, Any]]:
         return rows
 
-    setattr(server, "_drop_hidden_mounts", keep_all)
+    setattr(system, "_drop_hidden_mounts", keep_all)
     M: float = 1e6  # MB/s -> bytes/s
     calls: dict[str, int] = {"network": 0, "diskio": 0}
     # Per sample (3 samples), MB/s. eth0 spikes in (sample 2) and out (sample 3);
@@ -385,12 +387,12 @@ def _collect_sample_cap_checks() -> None:
             self.messages.append(record.getMessage())
 
     cap_log: Capture = Capture()
-    server.logger.addHandler(cap_log)
+    core.logger.addHandler(cap_log)
     with (
         patch.object(server.httpx, "AsyncClient", FakeClient),
-        patch.object(server, "get_gpu_stats", return_value=[]),
+        patch.object(system, "get_gpu_stats", return_value=[]),
         patch.object(
-            server,
+            system,
             "_disk_inventory",
             return_value=storage.Inventory(
                 {
@@ -402,12 +404,12 @@ def _collect_sample_cap_checks() -> None:
             ),
         ),
         patch.object(
-            server,
+            core,
             "DISK_IO_CONFIG",
             storage.settings({"labels": {"sda": "/", "sdb": "/data"}}),
         ),
-        patch.object(server, "_network_hardware", return_value={"eth0", "eth1"}),
-        patch.object(server, "_get_ip_info", return_value={}),
+        patch.object(system, "_network_hardware", return_value={"eth0", "eth1"}),
+        patch.object(system, "_get_ip_info", return_value={}),
     ):
         try:
             k: str
@@ -429,7 +431,7 @@ def _collect_sample_cap_checks() -> None:
                 m for m in cap_log.messages if m.startswith("Rate cap hit")
             ]
         finally:
-            server.logger.removeHandler(cap_log)
+            core.logger.removeHandler(cap_log)
             for k, v in orig_state.items():
                 setattr(server.APP.state, k, v)
 

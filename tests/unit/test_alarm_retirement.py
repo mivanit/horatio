@@ -34,15 +34,16 @@ def request(body: Any) -> Request:
 @pytest.fixture
 def payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     from horatio import app as server
+    from horatio import core, system
 
-    monkeypatch.setattr(server, "PBKDF2_ITERATIONS", 1000)
+    monkeypatch.setattr(core, "PBKDF2_ITERATIONS", 1000)
     monkeypatch.setattr(
         server, "server_findings", lambda refresh=False: {"alarm_items": []}
     )
     monkeypatch.setattr(
-        server, "_get_storage_health", lambda *args: {"status": "missing"}
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
     )
-    server.PASSWORD_FILE.write_text(server._hash_password("correct"))
+    core.PASSWORD_FILE.write_text(core._hash_password("correct"))
     memory: dict[str, Any] = {}
     events = server.observe_alarms(
         memory, "dashboard", [{"key": KEY, "text": "old fan stopped"}], [], STAMP
@@ -97,6 +98,7 @@ def test_removed_collector_retirement_requires_fresh_removal_evidence(
     blocker: str | None,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     units = tmp_path / "units"
     units.mkdir()
@@ -121,7 +123,7 @@ def test_removed_collector_retirement_requires_fresh_removal_evidence(
         (units / "horatio-collect.service").write_text("installed")
     elif blocker == "snapshot":
         monkeypatch.setattr(
-            server, "_get_storage_health", lambda *args: {"status": "error"}
+            system, "_get_storage_health", lambda *args: {"status": "error"}
         )
     elif blocker == "occurrence":
         body["since"] = STAMP - 1
@@ -168,12 +170,13 @@ def test_retirement_requires_password_and_uses_throttle(
     payload: dict[str, Any],
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     wrong = payload | {"password": "incorrect"}
-    for _ in range(server.AUTH_MAX_FAILS):
+    for _ in range(core.AUTH_MAX_FAILS):
         assert asyncio.run(server.retire_alarm(request(wrong))).status_code == 403
     assert asyncio.run(server.retire_alarm(request(payload))).status_code == 429
-    server.PASSWORD_FILE.unlink()
+    core.PASSWORD_FILE.unlink()
     assert asyncio.run(server.retire_alarm(request(payload))).status_code == 503
     assert KEY in server._alarm_memory["dashboard"]["alarms"]
     assert [event["event"] for event in server._read_events()] == ["raised"]
@@ -219,6 +222,7 @@ def test_new_active_observation_blocks_stale_retirement(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, source: str, field: str
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     server._alarm_memory[source] = server._alarm_memory["dashboard"]
     # The source has confirmed recurrence, but the tracker has not run yet.
@@ -230,7 +234,7 @@ def test_new_active_observation_blocks_stale_retirement(
         )
     }
     monkeypatch.setattr(server, "server_findings", lambda refresh=False: active)
-    monkeypatch.setattr(server, "_get_storage_health", lambda *args: active)
+    monkeypatch.setattr(system, "_get_storage_health", lambda *args: active)
     result = asyncio.run(server.retire_alarm(request(payload | {"source": source})))
     assert result.status_code == 409
     assert KEY in server._alarm_memory[source]["alarms"]
@@ -326,6 +330,7 @@ def test_tracker_observation_and_retirement_cannot_overwrite_each_other(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     reading = threading.Event()
     release = threading.Event()
@@ -340,7 +345,7 @@ def test_tracker_observation_and_retirement_cannot_overwrite_each_other(
         }
 
     monkeypatch.setattr(
-        server, "_get_storage_health", lambda *args: {"status": "missing"}
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
     )
     monkeypatch.setattr(server, "_server_findings_or_none", new_fault)
 
@@ -477,7 +482,7 @@ def pool_payload(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, Any]:
     from horatio import app as server
-    from horatio import zfs
+    from horatio import core, system, zfs
 
     key = "zfs/tank/missing"
     server.observe_alarms(
@@ -488,8 +493,8 @@ def pool_payload(
         STAMP,
     )
     server._save_alarm_memory(server._alarm_memory)
-    server.ZFS_SEEN_FILE.write_text('["tank", "other"]')
-    monkeypatch.setitem(server._CONFIG, "zfs_pools", [])
+    system.ZFS_SEEN_FILE.write_text('["tank", "other"]')
+    monkeypatch.setitem(core._CONFIG, "zfs_pools", [])
     monkeypatch.setattr(zfs, "zfs_member_labels", lambda **kwargs: set())
     monkeypatch.setattr(
         zfs,
@@ -509,14 +514,15 @@ def test_pool_retirement_uses_existing_action_and_preserves_recurrence(
     pool_payload: dict[str, Any],
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     before = server.EVENTS_FILE.read_bytes()
-    server._zfs_cache.update(at=1, data="old observation")
+    system._zfs_cache.update(at=1, data="old observation")
     response = asyncio.run(server.retire_alarm(request(pool_payload)))
     assert response.status_code == 200
-    assert json.loads(server.ZFS_SEEN_FILE.read_text()) == ["other"]
+    assert json.loads(system.ZFS_SEEN_FILE.read_text()) == ["other"]
     assert pool_payload["key"] not in server._alarm_memory["dashboard"]["alarms"]
-    assert server._zfs_cache["data"] is None
+    assert system._zfs_cache["data"] is None
     assert server.EVENTS_FILE.read_bytes().startswith(before)
     assert server._read_events()[-1]["reason"] == "pool_removed"
     events = server.observe_alarms(
@@ -536,10 +542,10 @@ def test_pool_retirement_rechecks_expectations(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
     from horatio import app as server
-    from horatio import zfs
+    from horatio import core, system, zfs
 
     if reason == "configured":
-        monkeypatch.setitem(server._CONFIG, "zfs_pools", ["tank"])
+        monkeypatch.setitem(core._CONFIG, "zfs_pools", ["tank"])
     elif reason == "labels":
         monkeypatch.setattr(zfs, "zfs_member_labels", lambda **kw: {"tank"})
     elif reason in ("imported", "unknown"):
@@ -562,10 +568,10 @@ def test_pool_retirement_rechecks_expectations(
         monkeypatch.setattr(zfs, "zfs_member_labels", failed)
     else:
         pool_payload["since"] = STAMP - 1
-    before = server.ZFS_SEEN_FILE.read_bytes()
+    before = system.ZFS_SEEN_FILE.read_bytes()
     response = asyncio.run(server.retire_alarm(request(pool_payload)))
     assert response.status_code in (409, 503)
-    assert server.ZFS_SEEN_FILE.read_bytes() == before
+    assert system.ZFS_SEEN_FILE.read_bytes() == before
     assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
 
 
@@ -574,6 +580,7 @@ def test_pool_retirement_reports_partial_failure_and_can_retry(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     operation = getattr(server, boundary)
 
@@ -584,7 +591,7 @@ def test_pool_retirement_reports_partial_failure_and_can_retry(
     response = asyncio.run(server.retire_alarm(request(pool_payload)))
     assert response.status_code == 503
     assert "expectation was removed" in json.loads(bytes(response.body))["error"]
-    assert "tank" not in json.loads(server.ZFS_SEEN_FILE.read_text())
+    assert "tank" not in json.loads(system.ZFS_SEEN_FILE.read_text())
     assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]
     monkeypatch.setattr(server, boundary, operation)
     assert asyncio.run(server.retire_alarm(request(pool_payload))).status_code == 200
@@ -595,16 +602,16 @@ def test_failed_pool_expectation_save_does_not_close_alarm(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
-    from horatio import zfs
+    from horatio import system, zfs
 
     def failed(*args: Any, **kwargs: Any) -> None:
         raise OSError("Cannot save remembered pools")
 
-    seen = server.ZFS_SEEN_FILE.read_bytes()
+    seen = system.ZFS_SEEN_FILE.read_bytes()
     events = server.EVENTS_FILE.read_bytes()
     monkeypatch.setattr(zfs, "_write_seen", failed)
     response = asyncio.run(server.retire_alarm(request(pool_payload)))
     assert response.status_code == 503
-    assert server.ZFS_SEEN_FILE.read_bytes() == seen
+    assert system.ZFS_SEEN_FILE.read_bytes() == seen
     assert server.EVENTS_FILE.read_bytes() == events
     assert pool_payload["key"] in server._alarm_memory["dashboard"]["alarms"]

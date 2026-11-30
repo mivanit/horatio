@@ -286,11 +286,12 @@ def test_server_applies_fan_rules_and_hints_in_one_place(
     import json
 
     from horatio import app as server
+    from horatio import core
 
     raw: list[dict[str, Any]] = [fan("f71889ed fan1", 0), fan("f71889ed fan2", 0)]
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [dict(r) for r in raw])
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: ["a hint"])
-    monkeypatch.setitem(server._CONFIG, "fans", {"f71889ed fan1": {"min_rpm": 300}})
+    monkeypatch.setitem(core._CONFIG, "fans", {"f71889ed fan1": {"min_rpm": 300}})
     rows: list[dict[str, Any]] = json.loads(
         bytes(asyncio.run(server.hw_sensors()).body)
     )

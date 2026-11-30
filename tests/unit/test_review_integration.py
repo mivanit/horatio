@@ -37,11 +37,12 @@ def test_hiding_a_fan_retires_its_rule_and_remembered_alarm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     identity = "@pci0000:00/0000:01:00.0/example/fan1"
-    monkeypatch.setattr(server, "TEMP_LABELS", {identity: "CPU fan"})
+    monkeypatch.setattr(core, "TEMP_LABELS", {identity: "CPU fan"})
     monkeypatch.setattr(server, "_SENSOR_HIDE", [re.compile("CPU fan")])
-    monkeypatch.setitem(server._CONFIG, "fans", {identity: {"min_rpm": 300}})
+    monkeypatch.setitem(core._CONFIG, "fans", {identity: {"min_rpm": 300}})
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
     monkeypatch.setattr(
         server.hwmon,
@@ -72,11 +73,12 @@ def test_hidden_missing_fan_recognizes_legacy_display_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
     identity = "@pci0000:00/0000:01:00.0/example/fan1"
-    monkeypatch.setattr(server, "TEMP_LABELS", {"example fan1": "CPU fan"})
+    monkeypatch.setattr(core, "TEMP_LABELS", {"example fan1": "CPU fan"})
     monkeypatch.setattr(server, "_SENSOR_HIDE", [re.compile("CPU fan")])
-    monkeypatch.setitem(server._CONFIG, "fans", {identity: {"min_rpm": 300}})
+    monkeypatch.setitem(core._CONFIG, "fans", {identity: {"min_rpm": 300}})
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [])
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
     key = f"fan/{identity}"
@@ -122,15 +124,15 @@ def test_apis_serve_pending_and_cached_checks_without_running_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
-    from horatio import hostcheck
+    from horatio import hostcheck, system
 
     def unexpected() -> Any:
         raise AssertionError("an HTTP request refreshed expensive checks")
 
     monkeypatch.setattr(server, "_host_findings", unexpected)
-    monkeypatch.setattr(server, "get_zfs", unexpected)
+    monkeypatch.setattr(system, "get_zfs", unexpected)
     monkeypatch.setattr(
-        server, "_get_storage_health", lambda *args: {"status": "missing"}
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
     )
     monkeypatch.setattr(server, "_read_events", lambda: [])
     monkeypatch.setattr(
@@ -146,13 +148,13 @@ def test_apis_serve_pending_and_cached_checks_without_running_tools(
     now = time.monotonic()
     alarm = {"key": "zfs/pool/state", "text": "pool degraded"}
     server._host_cache.update(at=now, data=hostcheck.Findings())
-    server._zfs_cache.update(
+    system._zfs_cache.update(
         at=now, data=(hostcheck.Findings([alarm]), {"status": "ok", "pools": []})
     )
     response = json.loads(bytes(asyncio.run(server.alarms()).body))
     assert response["sources"]["dashboard"]["status"] == "ok"
     assert response["active"][0]["key"] == alarm["key"]
-    server._zfs_cache["at"] = now - 4 * server.ZFS_CACHE_SEC
+    system._zfs_cache["at"] = now - 4 * system.ZFS_CACHE_SEC
     response = json.loads(bytes(asyncio.run(server.storage_health()).body))
     assert response["sensor_status"] == "stale" and response["zfs"]["status"] == "stale"
     assert response["sensor_alarms"] == [alarm["text"]]

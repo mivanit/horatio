@@ -34,6 +34,7 @@ def test_02b_missing_fan_without_min_rpm_stays_a_note() -> None:
 # ---- 3. a fan that stopped after spinning is shown at 0 ---------------------------
 def test_03_fan_seen_spinning_then_stopped_is_shown(monkeypatch: Any) -> None:
     from horatio import app as server
+    from horatio import core
 
     reads: list[list[dict[str, Any]]] = [
         [fan("f71889ed fan1", 1200), fan("f71889ed fan3", 0)],
@@ -41,7 +42,7 @@ def test_03_fan_seen_spinning_then_stopped_is_shown(monkeypatch: Any) -> None:
     ]
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: reads.pop(0))
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
-    monkeypatch.setitem(server._CONFIG, "fans", {})
+    monkeypatch.setitem(core._CONFIG, "fans", {})
     server.get_hw_sensors()
     server._hwmon_cache["at"] = -1e18
     rows = server.get_hw_sensors()["rows"]
@@ -63,11 +64,12 @@ def test_04_gpu_fan_does_not_suppress_super_io_hint(tmp_path: Path, chip: str) -
 # ---- 5. a rule under the sensor_labels name -------------------------------------
 def test_05_fan_rule_by_sensor_labels_alias(monkeypatch: Any) -> None:
     from horatio import app as server
+    from horatio import core
 
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [fan("f71889ed fan1", 0)])
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
-    monkeypatch.setattr(server, "TEMP_LABELS", {"f71889ed fan1": "CPU fan"})
-    monkeypatch.setitem(server._CONFIG, "fans", {"CPU fan": {"min_rpm": 300}})
+    monkeypatch.setattr(core, "TEMP_LABELS", {"f71889ed fan1": "CPU fan"})
+    monkeypatch.setitem(core._CONFIG, "fans", {"CPU fan": {"min_rpm": 300}})
     data = server.get_hw_sensors()
     assert [a["key"] for a in data["alarm_items"]] == ["fan/f71889ed fan1"], data
 
@@ -77,6 +79,7 @@ def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str
     import httpx
 
     from horatio import app as server
+    from horatio import system
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -87,15 +90,15 @@ def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str
             super().__init__(**k)
 
     def health(path: Any = None, stale: Any = None) -> dict[str, Any]:
-        return snapshot if path == server.SENSORS_PATH else {"status": "missing"}
+        return snapshot if path == system.SENSORS_PATH else {"status": "missing"}
 
     hw = {"rows": hw_rows, "alarms": [], "alarm_items": [], "checked": [], "notes": []}
     with (
         patch.object(server.httpx, "AsyncClient", FakeClient),
-        patch.object(server, "get_gpu_stats", return_value=[]),
-        patch.object(server, "_get_ip_info", return_value={}),
+        patch.object(system, "get_gpu_stats", return_value=[]),
+        patch.object(system, "_get_ip_info", return_value={}),
         patch.object(server, "get_hw_sensors", return_value=hw),
-        patch.object(server, "_get_storage_health", health),
+        patch.object(system, "_get_storage_health", health),
     ):
         st = server.APP.state
         st.ping_enabled = False
@@ -166,6 +169,7 @@ def test_09b_collector_power_rows_null() -> None:
 
 def test_09c_storage_health_drives_null() -> None:
     from horatio import app as server
+    from horatio import system
 
     def health(path: Any = None, stale: Any = None) -> dict[str, Any]:
         return (
@@ -182,10 +186,10 @@ def test_09c_storage_health_drives_null() -> None:
     hw = {"rows": [], "alarms": [], "alarm_items": [], "checked": [], "notes": []}
     with (
         patch.object(server.httpx, "AsyncClient", FakeClient),
-        patch.object(server, "get_gpu_stats", return_value=[]),
-        patch.object(server, "_get_ip_info", return_value={}),
+        patch.object(system, "get_gpu_stats", return_value=[]),
+        patch.object(system, "_get_ip_info", return_value={}),
         patch.object(server, "get_hw_sensors", return_value=hw),
-        patch.object(server, "_get_storage_health", health),
+        patch.object(system, "_get_storage_health", health),
     ):
         st = server.APP.state
         st.ping_enabled = False
@@ -402,6 +406,7 @@ def test_sensor_hide_leaves_sensors_out_by_name_or_alias(monkeypatch: Any) -> No
     import re
 
     from horatio import app as server
+    from horatio import core
 
     monkeypatch.setattr(
         server.hwmon,
@@ -413,19 +418,20 @@ def test_sensor_hide_leaves_sensors_out_by_name_or_alias(monkeypatch: Any) -> No
         ],
     )
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
-    monkeypatch.setattr(server, "TEMP_LABELS", {"f71889ed fan2": "Case fan 2"})
+    monkeypatch.setattr(core, "TEMP_LABELS", {"f71889ed fan2": "Case fan 2"})
     monkeypatch.setattr(
         server, "_SENSOR_HIDE", [re.compile("unknown"), re.compile("Case fan")]
     )
-    monkeypatch.setitem(server._CONFIG, "fans", {})
+    monkeypatch.setitem(core._CONFIG, "fans", {})
     rows = server.get_hw_sensors()["rows"]
     assert [r["label"] for r in rows] == ["f71889ed fan1"]
 
 
 def test_sensor_hide_skips_patterns_that_do_not_compile(monkeypatch: Any) -> None:
     from horatio import app as server
+    from horatio import core
 
-    monkeypatch.setitem(server._CONFIG, "sensor_hide", ["(", "nouveau", 3])
+    monkeypatch.setitem(core._CONFIG, "sensor_hide", ["(", "nouveau", 3])
     assert [p.pattern for p in server._sensor_hide_patterns()] == ["nouveau"]
 
 

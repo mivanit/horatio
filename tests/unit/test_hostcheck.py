@@ -197,6 +197,7 @@ def test_a_failing_nvidia_smi_is_logged_once_with_its_stdout(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     failed = subprocess.CompletedProcess(
         ["nvidia-smi"],
@@ -206,7 +207,7 @@ def test_a_failing_nvidia_smi_is_logged_once_with_its_stdout(
         "",
     )
     monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: failed)
-    assert server.get_gpu_stats() == [] and server.get_gpu_stats() == []
+    assert system.get_gpu_stats() == [] and system.get_gpu_stats() == []
     lines: list[str] = [
         r.getMessage() for r in caplog.records if "nvidia-smi" in r.getMessage()
     ]

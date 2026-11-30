@@ -27,13 +27,14 @@ def test_concurrent_interval_changes_leave_one_recorder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import core
 
-    server.PASSWORD_FILE.write_text("fixture")
+    core.PASSWORD_FILE.write_text("fixture")
 
     async def allowed(*args: Any) -> None:
         return None
 
-    monkeypatch.setattr(server, "_verify_password_throttled", allowed)
+    monkeypatch.setattr(core, "_verify_password_throttled", allowed)
     tasks: list[asyncio.Task[Any]] = []
 
     async def recorder() -> None:
@@ -88,6 +89,7 @@ def test_concurrent_interval_changes_leave_one_recorder(
 @pytest.mark.parametrize("failed", [True, False])
 def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
     from horatio import app as server
+    from horatio import processes, system
 
     replies = [
         subprocess.CompletedProcess(
@@ -99,14 +101,14 @@ def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
     ]
     with (
         patch.object(server.subprocess, "run", side_effect=replies),
-        patch.object(server, "_gpu_process_utilization", return_value={}),
+        patch.object(system, "_gpu_process_utilization", return_value={}),
         patch.object(
-            server,
+            processes,
             "get_sanitized_process_info",
             return_value={"name": "worker", "path": "worker"},
         ),
     ):
-        rows = server._get_gpu_processes()
+        rows = system._get_gpu_processes()
     assert [(row["pid"], row["gpu_index"]) for row in rows] == (
         [] if failed else [(123, 0)]
     )
@@ -116,7 +118,7 @@ def test_cached_host_findings_and_summary_share_one_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
-    from horatio import hostcheck
+    from horatio import hostcheck, system
 
     calls = 0
 
@@ -135,7 +137,7 @@ def test_cached_host_findings_and_summary_share_one_read(
         "get_hw_sensors",
         lambda: {"alarm_items": [], "checked": [], "notes": []},
     )
-    monkeypatch.setattr(server, "_get_storage_health", lambda: {"status": "missing"})
+    monkeypatch.setattr(system, "_get_storage_health", lambda: {"status": "missing"})
     monkeypatch.setattr(server, "_collector_expected", lambda *args: False)
     result = json.loads(bytes(asyncio.run(server.storage_health()).body))
     assert calls == 1
@@ -234,10 +236,11 @@ def test_sensor_api_exposes_optional_collector_expectation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     monkeypatch.setattr(
-        server, "_get_storage_health", lambda *args: {"status": "missing"}
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
     )
     result = json.loads(bytes(asyncio.run(server.sensors_snapshot()).body))
     assert result["status"] == "missing" and result["expected"] is False
@@ -247,6 +250,7 @@ def test_mail_cache_checks_permissions_with_unchanged_timestamps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import app as server
+    from horatio import system
 
     st = SimpleNamespace(
         st_mtime_ns=1,
@@ -264,15 +268,15 @@ def test_mail_cache_checks_permissions_with_unchanged_timestamps(
         reads.append(st.st_mode)
         return {"status": "ok", "count": len(reads)}
 
-    monkeypatch.setattr(server, "_get_mail", read)
+    monkeypatch.setattr(system, "_get_mail", read)
     with patch.object(server.os, "stat", return_value=st):
-        assert server._get_mail_cached()["count"] == 1
+        assert system._get_mail_cached()["count"] == 1
         for count, name in enumerate(
             ("st_mode", "st_uid", "st_gid", "st_dev"), start=2
         ):
             setattr(st, name, getattr(st, name) + 1)
-            assert server._get_mail_cached()["count"] == count
-            assert server._get_mail_cached()["count"] == count
+            assert system._get_mail_cached()["count"] == count
+            assert system._get_mail_cached()["count"] == count
 
 
 def test_spare_inventory_has_no_counters_but_active_spares_do() -> None:
