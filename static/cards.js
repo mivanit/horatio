@@ -69,7 +69,8 @@ function setupCardControls(card, closeAction) {
     // history") wrapped the toolbar to two rows. The name stays as the tooltip.
     button.setAttribute('aria-label', label === 'H' ? `${name} history` : label);
     if (label !== 'H' && !button.title) button.title = label;
-    button.innerHTML = cardIcon('history');
+    // Snapshot history gets its own icon so the two ZFS buttons differ without a tooltip.
+    button.innerHTML = cardIcon(button.dataset.historyMetric === 'zfs-snapshots' ? 'snapshots' : 'history');
     left.appendChild(button);
   });
   const close = card.querySelector('.history-close-btn') || document.createElement('button');
