@@ -7,10 +7,10 @@ import httpx
 
 
 def get(path: str) -> httpx.Response:
-    from horatio import app as server
+    from horatio import app
 
     async def request() -> httpx.Response:
-        transport: httpx.ASGITransport = httpx.ASGITransport(app=server.APP)
+        transport: httpx.ASGITransport = httpx.ASGITransport(app=app.APP)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
             return await c.get(path)
 

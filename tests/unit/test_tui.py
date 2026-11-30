@@ -13,15 +13,15 @@ def test_help_link_survives_narrow_terminal_clipping(
     width: int, style: str, color: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import tui
-    from horatio import app as server
+    from horatio import text
 
-    monkeypatch.setattr(server.socket, "gethostname", lambda: "long-hostname" * 5)
-    frame = server.render_text(
+    monkeypatch.setattr(text.socket, "gethostname", lambda: "long-hostname" * 5)
+    frame = text.render_text(
         [], title="Long dashboard title " * 5, width=width, style=style, color=color
     )
     header = frame.splitlines()[:3]
-    assert all(len(server._strip_ansi(line)) == width for line in header)
-    visible = server._strip_ansi(tui.clip(header[1], width))
+    assert all(len(text._strip_ansi(line)) == width for line in header)
+    visible = text._strip_ansi(tui.clip(header[1], width))
     assert "/help" in visible
     if style == "unicode":
         assert visible.startswith("│") and visible.endswith("│")
@@ -45,7 +45,7 @@ def test_narrow_terminal_requests_its_actual_width(
 def test_tui_unit() -> None:
     """tui.py: terminal detection, escape-safe clipping, URL building; server colour depths."""
     import tui
-    from horatio import app as server
+    from horatio import text
 
     tty: dict[str, str] = {"TERM": "xterm-256color"}
     assert tui.detect(tty, True, "UTF-8") == ("unicode", "256"), (
@@ -79,15 +79,15 @@ def test_tui_unit() -> None:
     assert url == "http://h:8080/text?view=both&width=120", (
         f"build_url drops unset params: {url}"
     )
-    assert server._paint("x", "cpu", "256").startswith("\x1b[38;5;"), "256-colour depth"
-    assert server._paint("x", "muted", "256") == "\x1b[38;5;244mx\x1b[0m", (
+    assert text._paint("x", "cpu", "256").startswith("\x1b[38;5;"), "256-colour depth"
+    assert text._paint("x", "muted", "256") == "\x1b[38;5;244mx\x1b[0m", (
         "greys use the 256 grey ramp"
     )
-    assert server._paint("x", "error", "16").startswith("\x1b[3") or server._paint(
+    assert text._paint("x", "error", "16").startswith("\x1b[3") or text._paint(
         "x", "error", "16"
     ).startswith("\x1b[9"), "16-colour depth"
     tall: str = "\n".join(str(i) for i in range(50)) + "\n"
-    fit: str = server._fit_height(tall, 10, False)
+    fit: str = text._fit_height(tall, 10, False)
     assert fit.count("\n") == 10 and "41 more lines" in fit, (
         f"height fit trims and says how much: {repr(fit[-40:])}"
     )

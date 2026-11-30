@@ -117,8 +117,7 @@ def test_history_read_failure_is_not_empty_history(
 def test_history_read_and_encoding_leave_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import alarm_state, alarms
-    from horatio import app as server
+    from horatio import alarm_state, alarms, core
 
     thread = threading.get_ident()
     calls = []
@@ -128,13 +127,13 @@ def test_history_read_and_encoding_leave_event_loop(
         calls.append((cutoff, now))
         return {"events": []}
 
-    original = server.json.dumps
+    original = core.json.dumps
 
     def encode(value: Any, **kwargs: Any) -> str:
         assert threading.get_ident() != thread
         return original(value, **kwargs)
 
     monkeypatch.setattr(alarm_state, "_read_alarm_history", read)
-    monkeypatch.setattr(server.json, "dumps", encode)
+    monkeypatch.setattr(core.json, "dumps", encode)
     assert asyncio.run(alarms.alarm_history(hours=2)).status_code == 200
     assert calls[0][1] - calls[0][0] == 7200

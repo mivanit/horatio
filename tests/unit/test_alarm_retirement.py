@@ -372,8 +372,7 @@ def test_tracker_observation_and_retirement_cannot_overwrite_each_other(
 def test_cancelled_tracker_finishes_save_before_retirement(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, cancellations: int
 ) -> None:
-    from horatio import alarm_state, alarms
-    from horatio import app as server
+    from horatio import alarm_state, alarms, core
 
     saving = threading.Event()
     release = threading.Event()
@@ -391,7 +390,7 @@ def test_cancelled_tracker_finishes_save_before_retirement(
         alarms, "_server_findings_or_none", lambda: {"alarm_items": [], "checked": []}
     )
     # Keep the held occurrence recent and force persistence this pass.
-    monkeypatch.setattr(server.time, "time", lambda: STAMP + 120)
+    monkeypatch.setattr(core.time, "time", lambda: STAMP + 120)
     alarms._alarm_memory_saved = 0
 
     async def interrupted() -> None:
@@ -422,8 +421,7 @@ def test_failed_save_does_not_replace_tracker_cancellation(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from horatio import alarm_state, alarms
-    from horatio import app as server
+    from horatio import alarm_state, alarms, core
 
     saving = threading.Event()
     release = threading.Event()
@@ -438,7 +436,7 @@ def test_failed_save_does_not_replace_tracker_cancellation(
     monkeypatch.setattr(
         alarms, "_server_findings_or_none", lambda: {"alarm_items": [], "checked": []}
     )
-    monkeypatch.setattr(server.time, "time", lambda: STAMP + 120)
+    monkeypatch.setattr(core.time, "time", lambda: STAMP + 120)
     alarms._alarm_memory_saved = 0
 
     async def interrupted() -> None:

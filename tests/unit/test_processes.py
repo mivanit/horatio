@@ -15,8 +15,7 @@ from tests.support import describe
 
 def test_process_history_unit() -> None:
     """build_process_records / aggregate_cpu_freq: pure record shaping."""
-    from horatio import app as server
-    from horatio import processes, system
+    from horatio import history, processes, system
 
     def proc(pid: int, cpu: float, rss: int, name: str = "x") -> dict[str, Any]:
         return {
@@ -170,7 +169,7 @@ def test_process_history_unit() -> None:
     }, (
         f"_parse_pmon: (gpu, pid) -> (sm, mem), '-' -> None, headers and junk skipped: {repr(pm)}"
     )
-    f: dict[str, float | None] | None = server.aggregate_cpu_freq(
+    f: dict[str, float | None] | None = history.aggregate_cpu_freq(
         [1200.0, 3600.0, None, 2400.0, "x"], {"min_mhz": 1200.0, "max_mhz": 3600.0}
     )
     assert f == {
@@ -184,8 +183,8 @@ def test_process_history_unit() -> None:
         f"aggregate_cpu_freq: pooled min/median/avg/max, junk dropped, limits carried: {describe(f)}"
     )
     assert (
-        server.aggregate_cpu_freq([]) is None
-        and server.aggregate_cpu_freq([None]) is None
+        history.aggregate_cpu_freq([]) is None
+        and history.aggregate_cpu_freq([None]) is None
     ), "aggregate_cpu_freq: nothing readable -> None"
     me: dict[str, Any] = processes.build_process_records(
         [proc(os.getpid(), 1.0, 1 << 20, "me")], [], 1
@@ -203,8 +202,7 @@ def test_history_process_sources_unit() -> None:
     """A missing Glances process list must not discard available GPU processes."""
     from unittest.mock import Mock
 
-    from horatio import app as server
-    from horatio import system
+    from horatio import app, history, system
 
     pid: int = 2**31 - 1  # cannot be a live process on Linux
     gpu_rows: list[dict[str, int | str]] = [
@@ -261,7 +259,7 @@ def test_history_process_sources_unit() -> None:
         gpu: unittest.mock.MagicMock | unittest.mock.AsyncMock
         with (
             patch.multiple(
-                server.APP.state,
+                app.APP.state,
                 create=True,
                 history_sample_duration=1,
                 history_sample_count=1,
@@ -269,7 +267,7 @@ def test_history_process_sources_unit() -> None:
                 history_process_count=10,
                 ping_enabled=False,
             ),
-            patch.object(server.httpx, "AsyncClient", Client),
+            patch.object(app.httpx, "AsyncClient", Client),
             patch.multiple(
                 system,
                 _read_cpu_freqs=Mock(return_value=[]),
@@ -289,7 +287,7 @@ def test_history_process_sources_unit() -> None:
             ):
                 process_reply = httpx.Response(status, json=data)
                 gpu.reset_mock()
-                record: dict[str, Any] = await server.collect_history_sample(
+                record: dict[str, Any] = await history.collect_history_sample(
                     "http://fixture"
                 )
                 rows: list[dict[str, Any]] = record.get("processes", [])
@@ -306,20 +304,20 @@ def test_history_process_sources_unit() -> None:
                     f"History: {label} Glances processes preserve GPU rows and other metrics"
                 )
 
-            server.APP.state.history_processes_enabled = False
+            app.APP.state.history_processes_enabled = False
             gpu.reset_mock()
             requests.clear()
-            record = await server.collect_history_sample("http://fixture")
+            record = await history.collect_history_sample("http://fixture")
             assert (
                 gpu.call_count == 0
                 and "processes" not in record
                 and ("processlist" not in requests)
             ), "History: disabled process recording skips both process sources"
 
-            server.APP.state.history_processes_enabled = True
+            app.APP.state.history_processes_enabled = True
             process_reply = httpx.Response(200, json=cpu_rows)
             gpu.side_effect = FileNotFoundError("nvidia-smi")
-            record = await server.collect_history_sample("http://fixture")
+            record = await history.collect_history_sample("http://fixture")
             rows = record.get("processes", [])
             assert (
                 len(rows) == 1

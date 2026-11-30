@@ -14,8 +14,7 @@ def test_null_metrics_unit() -> None:
     Regression guard: Glances can report a datacenter GPU's metrics (e.g. a Tesla
     P40's) as null, and `round(None)` once crashed the whole recorder every cycle.
     """
-    from horatio import app as server
-    from horatio import core, system
+    from horatio import core, history, system
 
     inf: float = float("inf")
     nan: float = float("nan")
@@ -34,15 +33,15 @@ def test_null_metrics_unit() -> None:
     assert core._round("x", 1) is None, "_round(str, 1) -> None"
 
     # compute_stats: drops None/non-finite; empty -> all None (not fake 0)
-    assert server.compute_stats([]) == {"avg": None, "min": None, "max": None}, (
+    assert history.compute_stats([]) == {"avg": None, "min": None, "max": None}, (
         "compute_stats([]) -> all None (empty window is unknown, not 0)"
     )
-    assert server.compute_stats([None, None]) == {
+    assert history.compute_stats([None, None]) == {
         "avg": None,
         "min": None,
         "max": None,
     }, "compute_stats([None, None]) -> all None (no crash on None samples)"
-    assert server.compute_stats([0.0, None, 2.0]) == {
+    assert history.compute_stats([0.0, None, 2.0]) == {
         "avg": 1.0,
         "min": 0.0,
         "max": 2.0,
@@ -50,35 +49,35 @@ def test_null_metrics_unit() -> None:
 
     # aggregate_cpu_cores: each core averaged over the burst, then min/median/max
     # across those per-core averages; None samples dropped; empty -> None (omitted).
-    assert server.aggregate_cpu_cores(
+    assert history.aggregate_cpu_cores(
         {0: [10.0, 10.0], 1: [50.0, 50.0], 2: [90.0, 90.0]}
     ) == {"min": 10.0, "median": 50.0, "max": 90.0}, (
         "aggregate_cpu_cores: 3 steady cores -> min/median/max across cores"
     )
-    assert server.aggregate_cpu_cores({0: [20.0, None], 1: [None, 60.0]}) == {
+    assert history.aggregate_cpu_cores({0: [20.0, None], 1: [None, 60.0]}) == {
         "min": 20.0,
         "median": 40.0,
         "max": 60.0,
     }, "aggregate_cpu_cores: drops None samples within a core's burst"
-    assert server.aggregate_cpu_cores({0: [None], 1: []}) is None, (
+    assert history.aggregate_cpu_cores({0: [None], 1: []}) is None, (
         "aggregate_cpu_cores: no finite samples -> None (key omitted)"
     )
 
     # missing_core_metrics: a key present but all-null still counts as missing,
     # since a Glances brownout writes {"avg": None, ...} rather than omitting it.
     assert (
-        server.missing_core_metrics({"cpu": {"avg": 5.0}, "memory": {"percent": 40.0}})
+        history.missing_core_metrics({"cpu": {"avg": 5.0}, "memory": {"percent": 40.0}})
         == []
     ), "missing_core_metrics: full record -> nothing missing"
-    assert server.missing_core_metrics({"memory": {"percent": 40.0}}) == ["cpu"], (
+    assert history.missing_core_metrics({"memory": {"percent": 40.0}}) == ["cpu"], (
         "missing_core_metrics: absent cpu key -> missing"
     )
-    assert server.missing_core_metrics(
+    assert history.missing_core_metrics(
         {"cpu": {"avg": None, "min": None, "max": None}, "memory": {"percent": 1.0}}
     ) == ["cpu"], (
         "missing_core_metrics: cpu present but all-null -> missing (brownout case)"
     )
-    assert server.missing_core_metrics({}) == ["cpu", "memory"], (
+    assert history.missing_core_metrics({}) == ["cpu", "memory"], (
         "missing_core_metrics: empty record -> both missing"
     )
 
@@ -220,7 +219,7 @@ def test_null_metrics_unit() -> None:
         assert row["label"] == "GPU 0" and row["value"] == value
 
     # aggregate_ping: loss fraction + stats; full outage -> null stats, loss 1.0
-    pings: dict[str, Any] = server.aggregate_ping(
+    pings: dict[str, Any] = history.aggregate_ping(
         {"8.8.8.8": [], "1.1.1.1": [10.0, 20.0], "9.9.9.9": [30.0, 30.0, 30.0]},
         {"8.8.8.8": 5, "1.1.1.1": 5, "9.9.9.9": 5},
     )
@@ -270,8 +269,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Inode usage from statvfs: math, no-inode-table filesystems, vanished mounts."""
     import os
 
-    from horatio import app as server
-    from horatio import system
+    from horatio import core, system
 
     def fake_statvfs(path: str) -> os.statvfs_result:
         if path == "/gone":
@@ -282,7 +280,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
             (4096, 4096, 1, 1, 1, files, 750 if files else 0, 0, 0, 255)
         )
 
-    monkeypatch.setattr(server.os, "statvfs", fake_statvfs)
+    monkeypatch.setattr(core.os, "statvfs", fake_statvfs)
     rows: list[dict[str, Any]] = [
         {"mnt_point": "/"},
         {"mnt_point": "/boot/efi"},

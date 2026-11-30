@@ -194,8 +194,7 @@ def test_selection_and_labels_cannot_change_accounting_layer() -> None:
 
 
 def test_same_iteration_totals_coverage_and_topology_changes() -> None:
-    from horatio import app as server
-    from horatio import core, storage, system
+    from horatio import core, history, storage, system
 
     with patch.object(system, "_disk_inventory", return_value=inventory()):
         samples = [
@@ -206,13 +205,13 @@ def test_same_iteration_totals_coverage_and_topology_changes() -> None:
                 [row("sda", read=None), row("sdb", read=20e6)],
             )
         ]
-    result = storage.aggregate(samples, server.compute_stats)
+    result = storage.aggregate(samples, history.compute_stats)
     assert result["read_mbps"] == {"avg": 10, "min": 10, "max": 10}
     assert result["read_samples"] == 2 and result["samples"] == 3
     assert not result["read_complete"]
     assert result["drives"][1]["read_samples"] == 3
     samples[-1]["drives"].pop()
-    changed = storage.aggregate(samples, server.compute_stats)
+    changed = storage.aggregate(samples, history.compute_stats)
     assert changed["topology_changed"] and changed["read_mbps"]["avg"] is None
 
 
@@ -221,8 +220,7 @@ def test_live_endpoint_and_recorder_share_accounting(
 ) -> None:
     import json
 
-    from horatio import app as server
-    from horatio import system
+    from horatio import app, history, system
 
     rows = [
         row("sda", read=1e6, write=2e6),
@@ -243,7 +241,7 @@ def test_live_endpoint_and_recorder_share_accounting(
             super().__init__(**kwargs)
 
     monkeypatch.setattr(system, "_disk_inventory", inventory)
-    monkeypatch.setattr(server.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(app.httpx, "AsyncClient", FakeClient)
     monkeypatch.setattr(system, "get_gpu_stats", lambda: [])
     monkeypatch.setattr(system, "_get_ip_info", lambda: {})
     for key, value in {
@@ -254,9 +252,9 @@ def test_live_endpoint_and_recorder_share_accounting(
         "history_process_count": 10,
         "ping_enabled": False,
     }.items():
-        monkeypatch.setattr(server.APP.state, key, value, raising=False)
+        monkeypatch.setattr(app.APP.state, key, value, raising=False)
     live = json.loads(bytes(asyncio.run(system.disk_io_snapshot()).body))
-    recorded = asyncio.run(server.collect_history_sample("http://glances.invalid"))[
+    recorded = asyncio.run(history.collect_history_sample("http://glances.invalid"))[
         "disk_io"
     ]
     assert recorded["write_mbps"]["avg"] == live["write_mbps"] == 4
@@ -268,16 +266,15 @@ def test_live_endpoint_and_recorder_share_accounting(
 def test_filesystem_sources_preserve_zfs_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import core, system
 
     for name in ("tank", "tank/immich/library"):
         assert (
-            server.storage.filesystem_source({"device_name": name, "fs_type": "zfs"})
+            core.storage.filesystem_source({"device_name": name, "fs_type": "zfs"})
             == name
         )
     assert (
-        server.storage.filesystem_source(
+        core.storage.filesystem_source(
             {"device_name": "server:share", "fs_type": "nfs"}
         )
         == "server:share"
@@ -286,7 +283,7 @@ def test_filesystem_sources_preserve_zfs_names(
     target.touch()
     alias = tmp_path / "alias"
     alias.symlink_to(target)
-    assert server.storage.filesystem_source(
+    assert core.storage.filesystem_source(
         {"device_name": str(alias), "fs_type": "ext4"}
     ) == str(target)
 
@@ -311,7 +308,7 @@ def test_filesystem_sources_preserve_zfs_names(
     ]
     assert [
         d["device_name"]
-        for d in system._shape_fs(filesystems, server.storage.DatasetRates())
+        for d in system._shape_fs(filesystems, core.storage.DatasetRates())
     ] == [
         "tank",
         "tank/library",

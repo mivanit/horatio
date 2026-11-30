@@ -172,8 +172,7 @@ def test_partial_and_malformed_readings_are_incomplete() -> None:
 
 
 def test_aggregate_totals_interfaces_and_changes() -> None:
-    from horatio import app as server
-    from horatio import netio
+    from horatio import history, netio
 
     config = netio.settings({})
 
@@ -189,7 +188,7 @@ def test_aggregate_totals_interfaces_and_changes() -> None:
         ),
         observe(None, {"eth0", "eth1"}),  # one failed read is a gap, not a change
     ]
-    result = netio.aggregate(samples, server.compute_stats)
+    result = netio.aggregate(samples, history.compute_stats)
     assert result["accounting_basis"] == "physical_interfaces_v1"
     assert result["in_mbps"] == {"avg": 2, "min": 1, "max": 3}
     assert result["issues"] == ["Network readings unavailable"]
@@ -199,10 +198,10 @@ def test_aggregate_totals_interfaces_and_changes() -> None:
         ("veth9", False),  # carried traffic; idle docker0 is left out
     ]
     assert result["interfaces"][2]["in_mbps"] == {"avg": 7, "min": 7, "max": 7}
-    assert "issues" not in netio.aggregate(samples[:2], server.compute_stats)
+    assert "issues" not in netio.aggregate(samples[:2], history.compute_stats)
 
     samples.append(observe([row("eth0", 1 * M), row("eth1")], {"eth0"}))
-    changed = netio.aggregate(samples, server.compute_stats)
+    changed = netio.aggregate(samples, history.compute_stats)
     assert changed["in_mbps"] == {"avg": None, "min": None, "max": None}
     assert "Counted interfaces changed during the sample" in changed["issues"]
     assert changed["interfaces"][0]["in_mbps"]["max"] == 3, "interfaces keep theirs"
@@ -211,8 +210,7 @@ def test_aggregate_totals_interfaces_and_changes() -> None:
 def test_live_endpoint_and_recorder_share_accounting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import app, history, system
 
     rows = [
         row("eth0", 2 * M, 1 * M),
@@ -231,7 +229,7 @@ def test_live_endpoint_and_recorder_share_accounting(
             super().__init__(**kwargs)
 
     monkeypatch.setattr(system, "_network_hardware", lambda: {"eth0"})
-    monkeypatch.setattr(server.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(app.httpx, "AsyncClient", FakeClient)
     monkeypatch.setattr(system, "get_gpu_stats", lambda: [])
     monkeypatch.setattr(system, "_get_ip_info", lambda: {})
     for key, value in {
@@ -242,9 +240,9 @@ def test_live_endpoint_and_recorder_share_accounting(
         "history_process_count": 10,
         "ping_enabled": False,
     }.items():
-        monkeypatch.setattr(server.APP.state, key, value, raising=False)
+        monkeypatch.setattr(app.APP.state, key, value, raising=False)
     live = json.loads(bytes(asyncio.run(system.network_io_snapshot()).body))
-    record = asyncio.run(server.collect_history_sample("http://glances.invalid"))
+    record = asyncio.run(history.collect_history_sample("http://glances.invalid"))
     recorded = record["network"]
     assert recorded["in_mbps"]["avg"] == live["in_mbps"] == 2
     assert recorded["out_mbps"]["avg"] == live["out_mbps"] == 1

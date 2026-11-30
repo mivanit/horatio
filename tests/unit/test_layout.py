@@ -2,10 +2,31 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+from tests.support import ROOT
+
+# The application's files, lowest first: each may import only the ones before it
+# (docs/development.md, "Where server code goes").
+IMPORT_ORDER: tuple[str, ...] = (
+    "core",
+    "processes",
+    "system",
+    "services",
+    "alarm_state",
+    "alarms",
+    "history",
+    "text",
+    "app",
+)
+# These take inputs and return data; they import none of the files above.
+LIBRARIES: frozenset[str] = frozenset(
+    {"hostcheck", "hwmon", "measurements", "netio", "storage", "zfs"}
+)
 
 
 def test_source_layout_preserves_root_state_from_another_working_directory(
@@ -67,9 +88,9 @@ def test_glances_proxy_is_the_last_api_route() -> None:
     be answered by Glances instead."""
     from fastapi.routing import iter_route_contexts
 
-    from horatio import app as server
+    from horatio import app
 
-    paths = [route.path for route in iter_route_contexts(server.APP.routes)]
+    paths = [route.path for route in iter_route_contexts(app.APP.routes)]
     api = [path for path in paths if path is not None and path.startswith("/api/")]
     assert len(api) > 20, api
     assert api[-1] == "/api/{path:path}", api[-5:]
@@ -81,3 +102,32 @@ def test_application_state_is_the_shared_state() -> None:
     from horatio import app, core
 
     assert app.APP.state is core.state
+
+
+def test_package_files_import_only_downward() -> None:
+    """A file of the package imports only files earlier in IMPORT_ORDER. Two
+    files that import each other work or fail depending on which loads first,
+    and nothing else would report a new upward import."""
+    package = ROOT / "python" / "horatio"
+    files = {path.stem for path in package.glob("*.py")} - {"__init__", "__main__"}
+    assert files == set(IMPORT_ORDER) | LIBRARIES, (
+        "a new file needs a place in IMPORT_ORDER or LIBRARIES"
+    )
+    for name in sorted(files):
+        imported: set[str] = set()
+        for node in ast.walk(ast.parse((package / f"{name}.py").read_text())):
+            if isinstance(node, ast.ImportFrom) and node.module == "horatio":
+                imported.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.startswith("horatio."):
+                    imported.add(node.module.split(".")[1])
+            elif isinstance(node, ast.Import):
+                imported.update(
+                    alias.name.split(".")[1]
+                    for alias in node.names
+                    if alias.name.startswith("horatio.")
+                )
+        allowed: set[str] = set(LIBRARIES) - {name}
+        if name in IMPORT_ORDER:
+            allowed.update(IMPORT_ORDER[: IMPORT_ORDER.index(name)])
+        assert imported <= allowed, f"{name}.py imports {sorted(imported - allowed)}"

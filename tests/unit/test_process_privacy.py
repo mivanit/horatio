@@ -189,8 +189,7 @@ class TestProcessPrivacy:
     ) -> None:
         # nethogs -l prints the whole command line as the program; a process that
         # exited before /proc is read must not fall back to its arguments.
-        from horatio import app as server
-        from horatio import processes
+        from horatio import core, processes
 
         gone: int = 2**22 + 1  # above the kernel's pid_max ceiling: never in /proc
         stdout: str = (
@@ -202,7 +201,7 @@ class TestProcessPrivacy:
             "_run_nethogs",
             lambda cycles, timeout: subprocess.CompletedProcess([], 0, stdout, ""),
         ):
-            resp: server.Response = asyncio.run(processes.network_processes(1))
+            resp: core.Response = asyncio.run(processes.network_processes(1))
         body: bytes | memoryview = resp.body
         assert SECRET not in bytes(body).decode()
         rows: dict[int, dict[str, Any]] = {r["pid"]: r for r in json.loads(bytes(body))}

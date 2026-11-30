@@ -13,10 +13,9 @@ import pytest
 def test_future_snapshot_cannot_supply_fresh_alarms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import alarm_state, system
-    from horatio import app as server
+    from horatio import alarm_state, core, system
 
-    monkeypatch.setattr(server.time, "time", lambda: 1000)
+    monkeypatch.setattr(core.time, "time", lambda: 1000)
     path = tmp_path / "snapshot.json"
     path.write_text(
         json.dumps({"schema": 1, "ts": 1200, "alarm_items": [], "checked": ["smart"]})
@@ -63,8 +62,7 @@ def test_gpu_identity_survives_index_change() -> None:
 def test_history_storage_counts_archives_without_changing_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from horatio import app as server
-    from horatio import core
+    from horatio import core, history
 
     files = {
         "history.jsonl": b"abc",
@@ -79,17 +77,16 @@ def test_history_storage_counts_archives_without_changing_files(
     for name, data in files.items():
         (logs / name).write_bytes(data)
     monkeypatch.setattr(core, "LOGS_DIR", logs)
-    assert server._history_storage() == {"bytes": 11, "files": 3}
+    assert history._history_storage() == {"bytes": 11, "files": 3}
     assert {p.name: p.read_bytes() for p in logs.iterdir()} == files
 
 
 def test_service_history_keeps_startup_uncertainty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import services
+    from horatio import core, services
 
-    monkeypatch.setattr(server.time, "time", lambda: 10000)
+    monkeypatch.setattr(core.time, "time", lambda: 10000)
     monkeypatch.setattr(services, "_services_uncertain_before", 8000)
     wide = json.loads(bytes(asyncio.run(services.services_history(1)).body))
     recent = json.loads(bytes(asyncio.run(services.services_history(0.1)).body))
@@ -118,8 +115,7 @@ def test_partial_pool_checks_are_explicit_without_old_faults(broken: str) -> Non
 def test_service_startup_read_failure_reaches_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import services
+    from horatio import core, services
 
     def fail_read(cutoff: float) -> tuple[list[Any], bool]:
         raise OSError("fixture read failure")
@@ -127,7 +123,7 @@ def test_service_startup_read_failure_reaches_history(
     async def stop_round(*args: Any) -> None:
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(server.time, "time", lambda: 10000)
+    monkeypatch.setattr(core.time, "time", lambda: 10000)
     monkeypatch.setattr(services, "_read_service_rounds", fail_read)
     monkeypatch.setattr(services, "run_service_round", stop_round)
     with pytest.raises(asyncio.CancelledError):

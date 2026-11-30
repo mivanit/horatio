@@ -330,7 +330,7 @@ def test_endpoints_without_targets() -> None:
 
 
 def test_text_report_services_line() -> None:
-    from horatio import app as server
+    from horatio import text
 
     record: dict[str, Any] = {"timestamp": datetime.now(timezone.utc).isoformat()}
     services: list[dict[str, Any]] = [
@@ -340,7 +340,7 @@ def test_text_report_services_line() -> None:
     ]
     now: datetime = datetime.now(timezone.utc)
     lines: list[str] = [
-        line for _, line in server._render_latest(record, False, now, services=services)
+        line for _, line in text._render_latest(record, False, now, services=services)
     ]
     line: str = next(line for line in lines if line.startswith("Services"))
     assert "* pages UP 99.9%" in line
@@ -349,7 +349,7 @@ def test_text_report_services_line() -> None:
     # not the red of a failure.
     painted: str = next(
         line
-        for _, line in server._render_latest(
+        for _, line in text._render_latest(
             record, False, now, color=True, services=services
         )
         if "Services" in line
@@ -359,11 +359,11 @@ def test_text_report_services_line() -> None:
     assert dot_new.rsplit("\x1b[", 1)[1] != dot_down.rsplit("\x1b[", 1)[1]
     assert not any(
         line.startswith("Services")
-        for _, line in server._render_latest(record, False, now)
+        for _, line in text._render_latest(record, False, now)
     ), "no targets: no line"
     narrow: list[str] = [
         line
-        for _, line in server._render_latest(
+        for _, line in text._render_latest(
             record, False, now, width=30, services=services
         )
     ]
@@ -376,8 +376,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A worker counts the captured checks while new checks arrive on the loop."""
-    from horatio import app as server
-    from horatio import services
+    from horatio import app, services
 
     now = time.time()
     target = services.HttpTarget("site", "http://site/", None, False)
@@ -402,7 +401,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
 
         monkeypatch.setattr(services, "services_uptime", blocked_count)
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=server.APP), base_url="http://dashboard"
+            transport=httpx.ASGITransport(app=app.APP), base_url="http://dashboard"
         ) as client:
             pending = asyncio.create_task(client.get("/api/services"))
             try:
@@ -437,8 +436,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
 def test_service_history_stays_responsive_and_uses_captured_rounds(
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    from horatio import app as server
-    from horatio import services
+    from horatio import app, services
 
     now = time.time()
     monkeypatch.setattr(
@@ -460,7 +458,7 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
             encoding_threads.append(threading.get_ident())
         return original_dumps(value, *args, **kwargs)
 
-    monkeypatch.setattr(server.json, "dumps", encode)
+    monkeypatch.setattr(app.json, "dumps", encode)
 
     async def run() -> None:
         entered = asyncio.Event()
@@ -487,7 +485,7 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
         monkeypatch.setattr(services, "bucket_services", bucket)
         hours = 168 if source == "memory" else 240
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=server.APP), base_url="http://dashboard"
+            transport=httpx.ASGITransport(app=app.APP), base_url="http://dashboard"
         ) as client:
             pending = asyncio.create_task(
                 client.get(f"/api/services/history?hours={hours}")

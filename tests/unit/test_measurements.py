@@ -207,8 +207,7 @@ def test_smart_history_preserves_inventory_identity_with_duplicate_serials() -> 
 def test_history_projection_and_text_preserve_descriptors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import core
+    from horatio import core, history, text
     from horatio import measurements as m
 
     temp = m.reading("bmc", "temps", "probe", "Board", 45, "C", warning=40)
@@ -219,12 +218,12 @@ def test_history_projection_and_text_preserve_descriptors(
     }
     before = json.dumps(record, sort_keys=True)
 
-    async def history(*args: Any) -> Any:
+    async def recorded(*args: Any) -> Any:
         return [record], 0, False, 1.0
 
-    monkeypatch.setattr(server, "_history_result", history)
-    main = json.loads(bytes(asyncio.run(server.get_history()).body))["records"][0]
-    side = json.loads(bytes(asyncio.run(server.get_history_field("temps")).body))[
+    monkeypatch.setattr(history, "_history_result", recorded)
+    main = json.loads(bytes(asyncio.run(history.get_history()).body))["records"][0]
+    side = json.loads(bytes(asyncio.run(history.get_history_field("temps")).body))[
         "records"
     ][0]
     assert "temps" not in main and "temps" not in main["sensor_meta"]
@@ -234,10 +233,10 @@ def test_history_projection_and_text_preserve_descriptors(
     )
     assert side["sensor_schema"] == 1
     assert json.dumps(record, sort_keys=True) == before
-    assert server._worst_temp(record, 60) == 65
+    assert text._worst_temp(record, 60) == 65
     monkeypatch.setitem(core.TEMP_THRESHOLDS, temp["id"], 50)
-    assert server._worst_temp(record, 60) == 55
-    lines = server._render_latest(record, False, datetime.now(timezone.utc))
+    assert text._worst_temp(record, 60) == 55
+    lines = text._render_latest(record, False, datetime.now(timezone.utc))
     rendered = "\n".join(line for _, line in lines)
     assert (
         "Measured total: 200 W" in rendered and "System Power (bmc): 200 W" in rendered
@@ -270,8 +269,7 @@ def test_recorder_uses_same_normalization_as_api() -> None:
 def test_gpu_proxy_descriptors_and_response_length(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import core
+    from horatio import app, core
 
     raw = [
         {"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45},
@@ -286,10 +284,10 @@ def test_gpu_proxy_descriptors_and_response_length(
         ) as upstream:
             monkeypatch.setattr(core, "_glances_client_shared", upstream)
             monkeypatch.setattr(
-                server.APP.state, "glances_url", "http://fixture", raising=False
+                app.APP.state, "glances_url", "http://fixture", raising=False
             )
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=server.APP),
+                transport=httpx.ASGITransport(app=app.APP),
                 base_url="http://dashboard",
             ) as client:
                 response = await client.get(

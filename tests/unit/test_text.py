@@ -7,8 +7,8 @@ from typing import Any
 
 
 def test_text_view_unit() -> None:
-    """server.render_text: ascii stays 7-bit, unicode draws bars, empty and gappy input."""
-    from horatio import app as server
+    """text.render_text: ascii stays 7-bit, unicode draws bars, empty and gappy input."""
+    from horatio import text
 
     now: datetime = datetime.now(timezone.utc)
     recs: list[dict[str, Any]] = [
@@ -23,7 +23,7 @@ def test_text_view_unit() -> None:
         for k in range(4)
     ]
     recs[1] = {"timestamp": recs[1]["timestamp"]}  # a record missing every metric
-    ascii_out: str = server.render_text(recs, style="ascii", title="box")
+    ascii_out: str = text.render_text(recs, style="ascii", title="box")
     assert ascii_out.isascii(), "ascii output is 7-bit"
     assert "GPU 0" in ascii_out and "  memory" in ascii_out and ("DOWN" in ascii_out), (
         "latest shows GPU util + memory and down ping"
@@ -31,58 +31,54 @@ def test_text_view_unit() -> None:
     assert ascii_out.count("\n") > 10 and "History" in ascii_out, (
         "history table rendered"
     )
-    uni: str = server.render_text(recs, style="unicode", view="latest", title="box")
+    uni: str = text.render_text(recs, style="unicode", view="latest", title="box")
     assert "█" in uni and "History" not in uni, (
         "unicode latest-only has bars, no history"
     )
-    hist: str = server.render_text(
+    hist: str = text.render_text(
         recs, style="ascii", view="history", rows=2, table=True
     )
     assert "Snapshot" not in hist and hist.count(" | ") == 3, (
         f"history-only, rows capped: {repr(hist.count(' | '))}"
     )
-    newest_time: datetime | None = server._record_time(recs[-1])
+    newest_time: datetime | None = text._record_time(recs[-1])
     assert newest_time is not None
     newest_stamp: str = newest_time.strftime("%m-%d %H:%M:%S")
-    one: str = server.render_text(
-        recs, style="ascii", view="history", rows=1, table=True
-    )
+    one: str = text.render_text(recs, style="ascii", view="history", rows=1, table=True)
     one_rows: list[str] = [line for line in one.splitlines() if " | " in line][1:]
     assert len(one_rows) == 1 and one_rows[0].startswith(newest_stamp), (
         "a one-row history table shows the newest record"
     )
-    roomy: str = server.render_text(
+    roomy: str = text.render_text(
         recs, style="ascii", view="history", rows=24, table=True
     )
     roomy_rows: list[str] = [line for line in roomy.splitlines() if " | " in line][1:]
     assert len(roomy_rows) == len(recs) and roomy_rows[-1].startswith(newest_stamp), (
         "a history table with spare rows includes every record"
     )
-    assert "No history records" in server.render_text([]), "empty history"
-    colored: str = server.render_text(recs, style="unicode", color=True)
+    assert "No history records" in text.render_text([]), "empty history"
+    colored: str = text.render_text(recs, style="unicode", color=True)
     assert "\x1b[38;2;59;130;246m" in colored, "colour mode uses the frontend CPU blue"
     assert "\x1b[" not in uni, "no escapes unless colour is on"
-    assert " | " not in server.render_text(recs, style="ascii"), (
-        "no table unless table=1"
-    )
-    wide: str = server.render_text(recs, width=180)
-    assert max((len(server._strip_ansi(x)) for x in wide.splitlines())) <= 180 and any(
+    assert " | " not in text.render_text(recs, style="ascii"), "no table unless table=1"
+    wide: str = text.render_text(recs, width=180)
+    assert max((len(text._strip_ansi(x)) for x in wide.splitlines())) <= 180 and any(
         ("Snapshot" in x and "History" in x for x in wide.splitlines())
     ), "width=180 puts snapshot and history side by side within the width"
-    narrow: str = server.render_text(recs, width=80)
+    narrow: str = text.render_text(recs, width=80)
     assert max((len(x) for x in narrow.splitlines())) <= 80, (
         "width=80 stays within 80 columns"
     )
-    assert server._sparkline([72.2, 74.0], lo=0, hi=100) == "▆▆", (
+    assert text._sparkline([72.2, 74.0], lo=0, hi=100) == "▆▆", (
         "percent rows use a fixed 0-100 scale"
     )
-    assert server._sparkline([0.0, 0.0], lo=0, hi=100) != server._sparkline(
+    assert text._sparkline([0.0, 0.0], lo=0, hi=100) != text._sparkline(
         [100.0, 100.0], lo=0, hi=100
     ), "flat 0% and flat 100% look different"
     assert (
-        server.auto_history_hours(80, "both", True, 600) == 3.0
-        and server.auto_history_hours(80, "both", True, 60) == 1.0
-        and (1.0 < server.auto_history_hours(80, "both", True, 120) < 3.0)
+        text.auto_history_hours(80, "both", True, 600) == 3.0
+        and text.auto_history_hours(80, "both", True, 60) == 1.0
+        and (1.0 < text.auto_history_hours(80, "both", True, 120) < 3.0)
     ), "auto history window stays in 1-3 h and scales with the record interval"
     # Use the host's local timezone just as the real /text route does. The
     # timezone attached by astimezone() has only the offset at that instant.
@@ -97,7 +93,7 @@ def test_text_view_unit() -> None:
             (datetime(2026, 11, 1, 17, tzinfo=timezone.utc), "01:00"),
         ]:
             foot: list[str]
-            _, _, foot, _ = server._render_history(
+            _, _, foot, _ = text._render_history(
                 recs,
                 False,
                 12,
@@ -121,37 +117,35 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
     """temp_thresholds, under the sensor's name or its temp_labels name."""
     from unittest.mock import patch
 
-    from horatio import app as server
-    from horatio import core
+    from horatio import core, text
 
     record: dict[str, Any] = {"temps": {"loc1": 52.0, "Tctl": 45.0, "junk": None}}
-    assert server._worst_temp(record, 65) == 52.0
-    assert server._temp_key(server._worst_temp(record, 55), 55) == "temp_mid"
+    assert text._worst_temp(record, 65) == 52.0
+    assert text._temp_key(text._worst_temp(record, 55), 55) == "temp_mid"
     with (
         patch.dict(core.TEMP_LABELS, {"loc1": "I350 NIC"}),
         patch.dict(core.TEMP_THRESHOLDS, {"I350 NIC": 95}),
     ):
-        assert server._record_temp_limit({}, "loc1", 65) == 95
-        assert server._record_temp_limit({}, "Tctl", 65) == 65
+        assert text._record_temp_limit({}, "loc1", 65) == 95
+        assert text._record_temp_limit({}, "Tctl", 65) == 65
         # loc1 is 43 under its own limit, Tctl 20 under the global one.
-        assert server._worst_temp(record, 65) == 45.0
-        assert server._temp_key(server._worst_temp(record, 55), 55) == "temp_mid", (
+        assert text._worst_temp(record, 65) == 45.0
+        assert text._temp_key(text._worst_temp(record, 55), 55) == "temp_mid", (
             "Tctl at 45 is within 10 of 55; loc1 no longer decides"
         )
         hot: dict[str, Any] = {"temps": {"loc1": 96.0, "Tctl": 30.0}}
-        assert server._temp_key(server._worst_temp(hot, 65), 65) == "error"
+        assert text._temp_key(text._worst_temp(hot, 65), 65) == "error"
     with patch.dict(core.TEMP_THRESHOLDS, {"loc1": 95}):
-        assert server._record_temp_limit({}, "loc1", 65) == 95, (
+        assert text._record_temp_limit({}, "loc1", 65) == 95, (
             "the sensor's own name works too"
         )
-    assert server._worst_temp({}, 65) is None
+    assert text._worst_temp({}, 65) is None
 
 
 def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
     from unittest.mock import patch
 
-    from horatio import app as server
-    from horatio import core
+    from horatio import core, text
 
     record: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -160,31 +154,31 @@ def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
     }
 
     def gpu_row() -> str:
-        out: str = server.render_text(
+        out: str = text.render_text(
             [record], view="latest", color=True, thresholds={"temp_celsius": 60}
         )
         return next(line for line in out.splitlines() if "GPU 0" in line)
 
-    hot: str = server._paint("70°C", "error", True)
+    hot: str = text._paint("70°C", "error", True)
     assert hot in gpu_row(), "over the global limit"
     with patch.dict(core.TEMP_THRESHOLDS, {"GPU 0": 95}):
-        assert server._paint("70°C", "ok", True) in gpu_row(), "under its own limit"
+        assert text._paint("70°C", "ok", True) in gpu_row(), "under its own limit"
     with (
         patch.dict(core.TEMP_LABELS, {"GPU 0": "P40"}),
         patch.dict(core.TEMP_THRESHOLDS, {"P40": 75}),
     ):
-        assert server._paint("70°C", "temp_mid", True) in gpu_row()
+        assert text._paint("70°C", "temp_mid", True) in gpu_row()
 
 
 def test_zero_global_temperature_limit_is_valid() -> None:
-    from horatio import app as server
+    from horatio import text
 
-    assert server._default_temp_limit(0) == 0
-    assert server._default_temp_limit(None) == 60
-    assert server._default_temp_limit(float("nan")) == 60
-    assert server._temp_key(1, 0) == "error"
-    assert server._temp_key(-1, 0) == "temp_mid"
-    assert server._worst_temp({"temps": {"Board": 1}}, 0) == 1
-    row = server._HistRow("t", "Temperature", [1.0], ".0f", "temp", 0, "temp")
+    assert text._default_temp_limit(0) == 0
+    assert text._default_temp_limit(None) == 60
+    assert text._default_temp_limit(float("nan")) == 60
+    assert text._temp_key(1, 0) == "error"
+    assert text._temp_key(-1, 0) == "temp_mid"
+    assert text._worst_temp({"temps": {"Board": 1}}, 0) == 1
+    row = text._HistRow("t", "Temperature", [1.0], ".0f", "temp", 0, "temp")
     low, high = row.bounds()
     assert low < high and low <= 0 <= high

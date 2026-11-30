@@ -48,8 +48,7 @@ def test_system_info_unit() -> None:
     """CPU topology and address-family fallbacks, without hardware or network."""
     from unittest.mock import patch
 
-    from horatio import app as server
-    from horatio import system
+    from horatio import core, processes, system
 
     # Core IDs repeat across sockets and SMT siblings; field order is arbitrary.
     multi: str = "\n\n".join(
@@ -71,8 +70,8 @@ def test_system_info_unit() -> None:
         ("missing core IDs", no_topology, 2, 2),
     ):
         with (
-            patch.object(server.Path, "exists", return_value=True),
-            patch.object(server.Path, "read_text", side_effect=[cpuinfo, "32M\n"]),
+            patch.object(core.Path, "exists", return_value=True),
+            patch.object(core.Path, "read_text", side_effect=[cpuinfo, "32M\n"]),
         ):
             info: dict[str, Any] = system._get_cpu_info()
         assert (
@@ -117,11 +116,11 @@ def test_system_info_unit() -> None:
         client: unittest.mock.MagicMock | unittest.mock.AsyncMock
         with (
             patch.object(
-                server.subprocess,
+                processes.subprocess,
                 "run",
                 return_value=subprocess.CompletedProcess([], 1, "", ""),
             ),
-            patch.object(server.httpx, "Client") as client,
+            patch.object(processes.httpx, "Client") as client,
         ):
             client.return_value.__enter__.return_value.get.side_effect = [
                 httpx.Response(200, text=value) if isinstance(value, str) else value
@@ -283,14 +282,13 @@ def test_glances_client_shared_unit() -> None:
     (no lifespan) each use gets its own client, closed afterwards."""
     import asyncio
 
-    from horatio import app as server
     from horatio import core
 
     async def scenario() -> None:
         async with core._glances_client() as own:
             assert not own.is_closed
         assert own.is_closed
-        shared = server.httpx.AsyncClient()
+        shared = core.httpx.AsyncClient()
         core._glances_client_shared = shared
         try:
             async with core._glances_client() as first:

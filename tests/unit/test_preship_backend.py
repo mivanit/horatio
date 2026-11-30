@@ -26,8 +26,7 @@ def collector_marker(
 def test_concurrent_interval_changes_leave_one_recorder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import core
+    from horatio import app, core, history
 
     core.PASSWORD_FILE.write_text("fixture")
 
@@ -43,7 +42,7 @@ def test_concurrent_interval_changes_leave_one_recorder(
         tasks.append(task)
         await asyncio.Future()
 
-    monkeypatch.setattr(server, "history_recorder", recorder)
+    monkeypatch.setattr(history, "history_recorder", recorder)
 
     def request(interval: int) -> Request:
         async def receive() -> Any:
@@ -56,7 +55,7 @@ def test_concurrent_interval_changes_leave_one_recorder(
         return Request({"type": "http", "client": ("127.0.0.1", 1234)}, receive)
 
     async def run() -> None:
-        state = server.APP.state
+        state = app.APP.state
         for name, value in {
             "history_record_interval": 600,
             "history_sample_duration": 10,
@@ -71,8 +70,8 @@ def test_concurrent_interval_changes_leave_one_recorder(
         await asyncio.sleep(0)
         try:
             responses = await asyncio.gather(
-                server.update_history_settings(request(700)),
-                server.update_history_settings(request(800)),
+                history.update_history_settings(request(700)),
+                history.update_history_settings(request(800)),
             )
             await asyncio.sleep(0)
             assert [response.status_code for response in responses] == [200, 200]
@@ -88,7 +87,6 @@ def test_concurrent_interval_changes_leave_one_recorder(
 
 @pytest.mark.parametrize("failed", [True, False])
 def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
-    from horatio import app as server
     from horatio import processes, system
 
     replies = [
@@ -100,7 +98,7 @@ def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
         ),
     ]
     with (
-        patch.object(server.subprocess, "run", side_effect=replies),
+        patch.object(processes.subprocess, "run", side_effect=replies),
         patch.object(system, "_gpu_process_utilization", return_value={}),
         patch.object(
             processes,
@@ -256,8 +254,7 @@ def test_sensor_api_exposes_optional_collector_expectation(
 def test_mail_cache_checks_permissions_with_unchanged_timestamps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from horatio import app as server
-    from horatio import system
+    from horatio import core, system
 
     st = SimpleNamespace(
         st_mtime_ns=1,
@@ -276,7 +273,7 @@ def test_mail_cache_checks_permissions_with_unchanged_timestamps(
         return {"status": "ok", "count": len(reads)}
 
     monkeypatch.setattr(system, "_get_mail", read)
-    with patch.object(server.os, "stat", return_value=st):
+    with patch.object(core.os, "stat", return_value=st):
         assert system._get_mail_cached()["count"] == 1
         for count, name in enumerate(
             ("st_mode", "st_uid", "st_gid", "st_dev"), start=2

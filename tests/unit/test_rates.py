@@ -16,7 +16,6 @@ from tests.support import describe, history_line
 
 def test_rate_clamp_unit() -> None:
     """Rate caps: _cfg_num, _clamp_rate, clamp_record_rates, and the read path."""
-    from horatio import app as server
     from horatio import core
 
     # _cfg_num: ints and floats in range pass (as float); bool, strings, 0 and
@@ -103,7 +102,7 @@ def test_rate_clamp_unit() -> None:
     assert core._parse_since(None) is None and core._parse_since("") is None, (
         "_parse_since absent -> None"
     )
-    bad: float | None | server.Response = core._parse_since("garbage")
+    bad: float | None | core.Response = core._parse_since("garbage")
     assert getattr(bad, "status_code", None) == 400, "_parse_since junk -> 400"
 
     # Caps pinned here so the expectations don't depend on this box's config.json.
@@ -118,8 +117,7 @@ def test_rate_clamp_unit() -> None:
 
 def _rate_clamp_record_checks() -> None:
     """clamp_record_rates and the read path, at the default caps."""
-    from horatio import app as server
-    from horatio import core
+    from horatio import core, history
 
     net_cap: float
     dio_cap: float
@@ -215,7 +213,7 @@ def _rate_clamp_record_checks() -> None:
                 )
             )
             result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                server._read_history_cached(24)
+                history._read_history_cached(24)
             )
             assert not isinstance(result, str), result
             served: dict[str, Any] = result[0][0]
@@ -241,8 +239,7 @@ def _collect_sample_cap_checks() -> None:
     totals are uncapped sums of the counted (hardware) interfaces, bad rates on
     other interfaces do not lose the record, and the record lists what hit a cap; the log line is for recorded samples
     only. Caps are lowered so the numbers are easy to read."""
-    from horatio import app as server
-    from horatio import core, storage, system
+    from horatio import app, core, history, storage, system
 
     core.MAX_NETWORK_MBPS, core.MAX_DISK_IO_MBPS = 100.0, 200.0
 
@@ -370,7 +367,7 @@ def _collect_sample_cap_checks() -> None:
         "ping_enabled",
     )
     orig_state: dict[str, Any] = {
-        k: getattr(server.APP.state, k, None) for k in state_keys
+        k: getattr(app.APP.state, k, None) for k in state_keys
     }
 
     class FakeClient(httpx.AsyncClient):
@@ -389,7 +386,7 @@ def _collect_sample_cap_checks() -> None:
     cap_log: Capture = Capture()
     core.logger.addHandler(cap_log)
     with (
-        patch.object(server.httpx, "AsyncClient", FakeClient),
+        patch.object(app.httpx, "AsyncClient", FakeClient),
         patch.object(system, "get_gpu_stats", return_value=[]),
         patch.object(
             system,
@@ -415,9 +412,9 @@ def _collect_sample_cap_checks() -> None:
             k: str
             v: Any
             for k, v in zip(state_keys, (0, 3, False, 10, False)):
-                setattr(server.APP.state, k, v)
+                setattr(app.APP.state, k, v)
             rec: dict[str, Any] = asyncio.run(
-                server.collect_history_sample("http://glances.invalid")
+                history.collect_history_sample("http://glances.invalid")
             )
             recorded_log: list[str] = [
                 m for m in cap_log.messages if m.startswith("Rate cap hit")
@@ -425,7 +422,7 @@ def _collect_sample_cap_checks() -> None:
             cap_log.messages.clear()
             calls.update(network=1, diskio=1)  # the live sample is the spiky one
             live: dict[str, Any] = asyncio.run(
-                server.collect_history_sample("http://glances.invalid", live=True)
+                history.collect_history_sample("http://glances.invalid", live=True)
             )
             live_log: list[str] = [
                 m for m in cap_log.messages if m.startswith("Rate cap hit")
@@ -433,7 +430,7 @@ def _collect_sample_cap_checks() -> None:
         finally:
             core.logger.removeHandler(cap_log)
             for k, v in orig_state.items():
-                setattr(server.APP.state, k, v)
+                setattr(app.APP.state, k, v)
 
     # in totals: 1+80, 100+80, 2+80  (eth0 capped; docker0 and wlan0 not counted)
     assert rec.get("network", {}).get("in_mbps") == {

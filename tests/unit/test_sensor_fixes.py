@@ -78,8 +78,7 @@ def test_05_fan_rule_by_sensor_labels_alias(monkeypatch: Any) -> None:
 def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
-    from horatio import alarm_state, system
-    from horatio import app as server
+    from horatio import alarm_state, app, history, system
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -94,20 +93,20 @@ def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str
 
     hw = {"rows": hw_rows, "alarms": [], "alarm_items": [], "checked": [], "notes": []}
     with (
-        patch.object(server.httpx, "AsyncClient", FakeClient),
+        patch.object(app.httpx, "AsyncClient", FakeClient),
         patch.object(system, "get_gpu_stats", return_value=[]),
         patch.object(system, "_get_ip_info", return_value={}),
         patch.object(alarm_state, "get_hw_sensors", return_value=hw),
         patch.object(system, "_get_storage_health", health),
     ):
-        st = server.APP.state
+        st = app.APP.state
         st.ping_enabled = False
         st.history_processes_enabled = False
         st.history_process_count = 10
         st.history_sample_duration = 0
         st.history_sample_count = 1
         return asyncio.run(
-            server.collect_history_sample("http://glances.invalid", live=True)
+            history.collect_history_sample("http://glances.invalid", live=True)
         )
 
 
@@ -168,8 +167,7 @@ def test_09b_collector_power_rows_null() -> None:
 
 
 def test_09c_storage_health_drives_null() -> None:
-    from horatio import alarm_state, system
-    from horatio import app as server
+    from horatio import alarm_state, app, history, system
 
     def health(path: Any = None, stale: Any = None) -> dict[str, Any]:
         return (
@@ -185,20 +183,20 @@ def test_09c_storage_health_drives_null() -> None:
 
     hw = {"rows": [], "alarms": [], "alarm_items": [], "checked": [], "notes": []}
     with (
-        patch.object(server.httpx, "AsyncClient", FakeClient),
+        patch.object(app.httpx, "AsyncClient", FakeClient),
         patch.object(system, "get_gpu_stats", return_value=[]),
         patch.object(system, "_get_ip_info", return_value={}),
         patch.object(alarm_state, "get_hw_sensors", return_value=hw),
         patch.object(system, "_get_storage_health", health),
     ):
-        st = server.APP.state
+        st = app.APP.state
         st.ping_enabled = False
         st.history_processes_enabled = False
         st.history_process_count = 10
         st.history_sample_duration = 0
         st.history_sample_count = 1
         record = asyncio.run(
-            server.collect_history_sample("http://glances.invalid", live=True)
+            history.collect_history_sample("http://glances.invalid", live=True)
         )
     assert "timestamp" in record
 
