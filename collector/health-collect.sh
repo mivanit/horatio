@@ -639,8 +639,8 @@ def self_tests(s, rc, name, did, identity=None):
     if empty:
         info.append(f"{name}: current self-test log empty; retaining observed long-test success" if success else f"{name}: no self-test on record")
     in_progress = any(r["result"] == "in-progress" for r in rows)
-    if isinstance(ata, dict):
-        current = ((s.get("ata_smart_data") or {}).get("self_test") or {}).get("status") or {}
+    if isinstance(s.get("ata_smart_data"), dict):
+        current = (s["ata_smart_data"].get("self_test") or {}).get("status") or {}
         status = current.get("value")
         if isinstance(status, int) and not isinstance(status, bool) and 0 <= status <= 255:
             in_progress = status >> 4 == 15

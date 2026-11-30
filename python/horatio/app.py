@@ -44,6 +44,7 @@ from horatio import (
     core,
     history,
     measurements,
+    plugincards,
     processes,
     services,
     system,
@@ -253,6 +254,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     services.SERVICES_CHECK_INTERVAL,
                 )
 
+            if plugincards.ENTRIES:
+                tasks.append(asyncio.create_task(plugincards.plugin_cards_runner()))
+                core.logger.info(
+                    "Plugin cards enabled (%d entries)", len(plugincards.ENTRIES)
+                )
+
             # Give Glances time to start
             await asyncio.sleep(2)
 
@@ -442,6 +449,7 @@ async def list_endpoints() -> Response:
         "/history/record",
         "/history/field/temps",
         "/history/field/processes",
+        "/history/field/plugin_cards",
         "/mail",
         "/storage-health",
         "/sensors",
@@ -451,6 +459,7 @@ async def list_endpoints() -> Response:
         "/alarms/review",
         "/services",
         "/services/history",
+        "/plugin-cards",
         "/version",
         "/list-endpoints",
     ]
@@ -465,6 +474,7 @@ async def list_endpoints() -> Response:
 APP.include_router(processes.router)
 APP.include_router(system.router)
 APP.include_router(services.router)
+APP.include_router(plugincards.router)
 APP.include_router(alarm_state.router)
 APP.include_router(alarms.router)
 APP.include_router(history.router)

@@ -29,3 +29,7 @@ themes/*
 !themes/high-contrast.css
 !themes/print.css
 !themes/phosphor.css
+# plugins/ ships only its README and examples/; scripts and token files at its top are the machine's own
+plugins/*
+!plugins/README.md
+!plugins/examples/

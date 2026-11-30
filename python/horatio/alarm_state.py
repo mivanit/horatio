@@ -1087,8 +1087,10 @@ def alarms_snapshot(
         last_known = [
             row for row in last_known if row.get("key") != "gpu/driver-mismatch"
         ]
+    # A down service is an alarm only when its target opts in ("alarm": true);
+    # the Services card shows every target either way.
     for target in services["targets"]:
-        if target["ok"] is False:
+        if target.get("alarm") is True and target["ok"] is False:
             row = {
                 "source": "services",
                 "key": f"service/{target['name']}",
@@ -1104,6 +1106,7 @@ def alarms_snapshot(
     sources["services"] = {
         "status": "stale" if services["stale"] else "ok",
         "targets": len(services["targets"]),
+        "alarms": sum(1 for t in services["targets"] if t.get("alarm") is True),
     }
     return {
         "schema": 1,

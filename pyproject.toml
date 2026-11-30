@@ -49,6 +49,7 @@ banned-from = [
     "horatio.processes",
     "horatio.system",
     "horatio.services",
+    "horatio.plugincards",
     "horatio.alarm_state",
     "horatio.alarms",
     "horatio.history",

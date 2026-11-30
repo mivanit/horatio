@@ -21,7 +21,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, Response
 from starlette.types import Send
 
-from horatio import alarm_state, core, measurements, netio, processes, storage, system
+from horatio import (
+    alarm_state,
+    core,
+    measurements,
+    netio,
+    plugincards,
+    processes,
+    storage,
+    system,
+)
 
 router: APIRouter = APIRouter()
 _last_manual_record_time: float = 0.0
@@ -527,6 +536,36 @@ def _apply_record_health(record: dict[str, Any]) -> None:
         )
 
 
+# One record saved at a time: the plugin-card readings a record carries are
+# marked as written only after its save, so two saves must not interleave.
+_history_store_lock: asyncio.Lock | None = None
+
+
+async def _store_history_record(record: dict[str, Any]) -> None:
+    """Add the plugin_cards block, append the record, then mark its plugin
+    readings as written and update the recording health. A failed save leaves
+    the readings for the next record."""
+    global _history_store_lock
+    if _history_store_lock is None:
+        _history_store_lock = asyncio.Lock()
+    async with _history_store_lock:
+        block: dict[str, Any] | None = None
+        marks: dict[str, int] = {}
+        e: Exception
+        try:
+            block, marks = plugincards.history_block()
+        except Exception as e:
+            collection: Any = record.setdefault("collection", {})
+            failures: Any = collection.setdefault("failed", {})
+            failures["plugin_cards"] = failures.get("plugin_cards", 0) + 1
+            core.logger.warning("History plugin_cards: %s", e)
+        if block is not None:
+            record["plugin_cards"] = block
+        await asyncio.to_thread(append_history_record, record)
+        plugincards.mark_recorded(marks)
+    _apply_record_health(record)
+
+
 async def history_recorder() -> None:
     """Background task that records metrics at the configured interval."""
     # Wait for initial interval before first recording
@@ -537,8 +576,7 @@ async def history_recorder() -> None:
         try:
             glances_url: str = core.state.glances_url
             record: dict[str, Any] = await collect_history_sample(glances_url)
-            await asyncio.to_thread(append_history_record, record)
-            _apply_record_health(record)
+            await _store_history_record(record)
         except Exception as e:
             # Surfaced to the frontend via /api/history's "recording" block so a
             # stalled recorder is visible instead of silently rotting for days.
@@ -598,8 +636,7 @@ async def record_initial_sample(glances_url: str) -> None:
             )
         core.logger.info("Recording initial history sample")
         initial_sample: dict[str, Any] = await collect_history_sample(glances_url)
-        await asyncio.to_thread(append_history_record, initial_sample)
-        _apply_record_health(initial_sample)
+        await _store_history_record(initial_sample)
     except Exception as e:
         core.state.history_last_error = str(e)
         core.logger.warning("Failed to record startup history: %s", e)
@@ -932,8 +969,7 @@ async def trigger_history_record() -> Response:
         _last_manual_record_time = now
         glances_url: str = core.state.glances_url
         record: dict[str, Any] = await collect_history_sample(glances_url)
-        await asyncio.to_thread(append_history_record, record)
-        _apply_record_health(record)
+        await _store_history_record(record)
         # Echo without `ip` (see get_history). Build a new dict rather than popping:
         # `record` is the object that was just written and must stay intact.
         echoed: dict[str, Any] = {

@@ -50,7 +50,9 @@ HISTORY_INITIAL_TAIL_READ: Final[int] = 1024 * 1024
 # Record fields /api/history leaves out because they dwarf the rest (a 72-core
 # box writes ~70 temps per record; the process rows are several KB): a card
 # that draws one asks for it alone via /api/history/field/<name>.
-HISTORY_SIDE_FIELDS: Final[frozenset[str]] = frozenset({"processes", "temps"})
+HISTORY_SIDE_FIELDS: Final[frozenset[str]] = frozenset(
+    {"processes", "temps", "plugin_cards"}
+)
 # One line per round of service checks (http_targets). Its own file: the checks
 # run every minute, history records every ten. Never rotated, like history.jsonl;
 # the name must not match scripts/history-merge.sh's history-*.jsonl.gz glob.

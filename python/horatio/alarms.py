@@ -2,7 +2,7 @@
 alarm_state.py, /api/alarms and its history, retiring and reviewing, and the
 file-drop inbox.
 
-May import: core, system, services, alarm_state.
+May import: core, system, services, plugincards, alarm_state.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any, TypeVar
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from horatio import alarm_state, core, services, system, zfs
+from horatio import alarm_state, core, plugincards, services, system, zfs
 
 router: APIRouter = APIRouter()
 
@@ -202,8 +202,9 @@ async def alarm_history(hours: float = 24) -> Response:
 @router.get("/api/alarms")
 async def alarms() -> Response:
     """Every active alarm in one list (both collector snapshots, the server's own
-    fan rules and host checks, and the service checks) with since when, plus the newest lines of
-    the event log. Always 200; ``sources`` says which could be read."""
+    fan rules and host checks, service checks marked "alarm", and plugin cards at
+    warning or critical) with since when, plus the newest lines of the event log.
+    Always 200; ``sources`` says which could be read."""
     state: dict[str, Any]
     sensors: dict[str, Any]
     hw: dict[str, Any]
@@ -256,6 +257,12 @@ async def alarms() -> Response:
             and body["sources"][row["source"]].get("expected") is False
         ):
             row["retirement"] = "collector"
+    # Plugin cards are listed like service checks: no event log, no retire/review.
+    plugin_rows: dict[str, Any] | None = plugincards.alarm_rows()
+    if plugin_rows is not None:
+        body["active"].extend(plugin_rows["active"])
+        body["last_known"].extend(plugin_rows["last_known"])
+        body["sources"]["plugin_cards"] = plugin_rows["source"]
     return Response(content=json.dumps(body), media_type="application/json")
 
 

@@ -26,10 +26,20 @@ jobs:
       matrix:
         target: [check-format, typing, test-python]
         python: ["3.13"]
+        # The tests also run on every other Python that requires-python allows.
         include:
           - target: test-python
             python: "3.10"
             name: test-python (Python 3.10)
+          - target: test-python
+            python: "3.11"
+            name: test-python (Python 3.11)
+          - target: test-python
+            python: "3.12"
+            name: test-python (Python 3.12)
+          - target: test-python
+            python: "3.14"
+            name: test-python (Python 3.14)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

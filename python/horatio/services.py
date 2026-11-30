@@ -39,6 +39,7 @@ class HttpTarget(NamedTuple):
     url: str
     status: int | None  # the exact status required; None = anything below 400
     insecure: bool  # skip TLS certificate verification
+    alarm: bool = False  # a failed check is listed in /api/alarms
 
 
 def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
@@ -53,7 +54,7 @@ def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
         sys.exit(
             f'{core.CONFIG_FILE}: http_targets must be a list of {{"name": "<label>", '
             f'"url": "http(s)://..."}} objects (optional "status": <code>, '
-            f'"insecure": true): {why}'
+            f'"insecure": true, "alarm": true): {why}'
         )
 
     if not isinstance(raw, list):
@@ -67,6 +68,7 @@ def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
         url: Any = entry.get("url")
         status: Any = entry.get("status")
         insecure: Any = entry.get("insecure", False)
+        alarm: Any = entry.get("alarm", False)
         if not isinstance(name, str) or not name.strip():
             bad(f"entry without a name: {json.dumps(entry)}")
         if not isinstance(url, str) or not re.match(r"https?://[^/\s]", url):
@@ -79,9 +81,11 @@ def _read_http_targets(cfg: dict[str, Any]) -> list[HttpTarget]:
             bad(f"{name!r} status must be an HTTP status code, got {status!r}")
         if not isinstance(insecure, bool):
             bad(f"{name!r} insecure must be true or false, got {insecure!r}")
+        if not isinstance(alarm, bool):
+            bad(f"{name!r} alarm must be true or false, got {alarm!r}")
         if any(t.name == name for t in targets):
             bad(f"two entries are named {name!r}")
-        targets.append(HttpTarget(name, url, status, insecure))
+        targets.append(HttpTarget(name, url, status, insecure, alarm))
     return targets
 
 
@@ -439,6 +443,7 @@ def _services_snapshot(
             {
                 "name": target.name,
                 "url": target.url,
+                "alarm": target.alarm,
                 "ok": latest.get("ok"),
                 "status": latest.get("status"),
                 "ms": latest.get("ms"),
