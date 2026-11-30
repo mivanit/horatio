@@ -11,6 +11,8 @@ const history = {
   diskWrite: Array(historyLength).fill(null),
   diskDriveReads: [],   // Array of arrays, one per drive (initialized when detected)
   diskDriveWrites: [],  // Array of arrays, one per drive (initialized when detected)
+  netIfaceIns: [],      // Array of arrays, one per network interface
+  netIfaceOuts: [],
   pings: [],            // Array of arrays, one per ping target (initialized from config)
   // True for unmeasured slots: initial/resized padding and disconnect/pause
   // gaps. A measured failure can then stay null without losing its outage band.
@@ -27,6 +29,9 @@ let diskDriveNames = [];  // Track drive names
 let diskDriveIds = [];    // Identity survives label changes
 let diskAccountingKey = null;
 let liveDiskObservation = null;
+let netIfaceIds = [];     // Accounting basis + interface name
+let netIfaceNames = [];
+let networkAccountingKey = null;
 
 // Endpoints can miss polls independently. Keep each series' sample times with
 // its values, so changing the polling interval cannot redate retained samples.
@@ -77,6 +82,8 @@ function resizeHistory(newLength) {
   history.gpuMems.forEach(resizeArray);
   history.diskDriveReads.forEach(resizeArray);
   history.diskDriveWrites.forEach(resizeArray);
+  history.netIfaceIns.forEach(resizeArray);
+  history.netIfaceOuts.forEach(resizeArray);
   updatePingLossBand();
 }
 
@@ -613,15 +620,15 @@ function updateGpuLegend(elementId, gpus) {
   container.innerHTML = html;
 }
 
-function updateDiskDrivesLegend(elementId, driveNames) {
+function updateDiskDrivesLegend(elementId, driveNames, suffixes = ['R', 'W']) {
   const container = document.getElementById(elementId);
   if (!container) return;
   let html = '';
   driveNames.forEach((name, i) => {
     const escaped = escapeHtml(name);
     const color = GPU_COLORS[i % GPU_COLORS.length];
-    html += `<span class="legend-item"><span class="legend-dot" style="background: ${color};"></span>${escaped} R</span>`;
-    html += `<span class="legend-item"><span class="legend-dot" style="background: ${color}; opacity: 0.5;"></span>${escaped} W</span>`;
+    html += `<span class="legend-item"><span class="legend-dot" style="background: ${color};"></span>${escaped} ${suffixes[0]}</span>`;
+    html += `<span class="legend-item"><span class="legend-dot" style="background: ${color}; opacity: 0.5;"></span>${escaped} ${suffixes[1]}</span>`;
   });
   container.innerHTML = html;
 }
@@ -638,6 +645,7 @@ const charts = {
   net: new Chart(document.getElementById('net-chart'), chartConfigDual(getCssColor('--color-download'), getCssColor('--color-upload'), history.netIn, history.netOut, '↓ In', '↑ Out')),
   disk: new Chart(document.getElementById('disk-chart'), chartConfigDual(getCssColor('--color-read'), getCssColor('--color-write'), history.diskRead, history.diskWrite, '↑ Read', '↓ Write')),
   diskDrives: new Chart(document.getElementById('disk-drives-chart'), diskDrivesChartConfig()),
+  netInterfaces: new Chart(document.getElementById('net-interfaces-chart'), diskDrivesChartConfig()),
   temps: new Chart(document.getElementById('temps-chart'), tempsChartConfig()),
   fans: new Chart(document.getElementById('fans-chart'), fansChartConfig()),
   ping: new Chart(document.getElementById('ping-chart'), pingChartConfig())

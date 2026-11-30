@@ -5,6 +5,17 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Network totals now cover traffic entering or leaving the machine: hardware
+  interfaces only, no longer every interface except loopback. Bridges, veths and
+  tunnels repeated traffic the network card had already counted, so an upload
+  into a Docker container showed "out" at about twice "in". Totals on such hosts
+  drop from this version; earlier history is kept as recorded and labelled as
+  the old sum. `network_io` (`include`, `exclude`, `labels`) changes the
+  selection. With no hardware interface visible the total is unavailable until
+  `network_io.include` names one. Python backend only.
+- Add a Network Interfaces card and history chart with one in/out pair per
+  interface, and `GET /api/network-io`. History records store per-interface rates.
+
 - Remember duplicate SMART serials across collector runs so a sleeping or removed
   disk cannot lend its saved test result to another disk. Scope their alarms by
   boot and device so a healthy duplicate cannot clear another disk's failure.

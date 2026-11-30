@@ -160,10 +160,23 @@
         <span class="value"><span class="color-download">↓</span><span id="net-in-value">--</span> <span class="color-upload">↑</span><span id="net-out-value">--</span> MB/s</span>
       </div>
       <div class="chart-container"><canvas id="net-chart"></canvas></div>
+      <div id="net-accounting-note" class="hw-note"></div>
       <div class="legend">
         <span class="legend-item"><span class="legend-dot bg-download"></span><span class="color-download">↓</span> In</span>
         <span class="legend-item"><span class="legend-dot bg-upload"></span><span class="color-upload">↑</span> Out</span>
       </div>
+    </div>
+
+    <!-- Every interface on its own, bridges and veths included; the Network card
+         adds up only the ones the server counts (/api/network-io). -->
+    <div class="card" data-card-id="network-interfaces">
+      <div class="drag-handle"></div>
+      <div class="card-header">
+        <h2>Network Interfaces</h2>
+        <button class="history-btn" data-history-metric="network-interfaces">H</button>
+      </div>
+      <div class="chart-container"><canvas id="net-interfaces-chart"></canvas></div>
+      <div id="net-interfaces-legend" class="legend"></div>
     </div>
 
     <div class="card" data-card-id="ping">

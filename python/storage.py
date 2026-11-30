@@ -30,26 +30,26 @@ class Inventory:
     errors: list[str]
 
 
-def settings(value: Any) -> dict[str, Any]:
+def settings(value: Any, section: str = "disk_io") -> dict[str, Any]:
     """Reject ambiguous configuration rather than silently change accounting."""
     if not isinstance(value, dict):
-        raise ValueError("disk_io must be an object")
+        raise ValueError(f"{section} must be an object")
     if set(value) - {"include", "exclude", "labels"}:
-        raise ValueError("disk_io accepts include, exclude, and labels only")
+        raise ValueError(f"{section} accepts include, exclude, and labels only")
     result: dict[str, Any] = {}
     for key, default in (("include", ["*"]), ("exclude", [])):
         selectors = value.get(key, default)
         if not isinstance(selectors, list) or any(
             not isinstance(s, str) or not s for s in selectors
         ):
-            raise ValueError(f"disk_io.{key} must be a list of nonempty patterns")
+            raise ValueError(f"{section}.{key} must be a list of nonempty patterns")
         result[key] = list(selectors)
     labels = value.get("labels", {})
     if not isinstance(labels, dict) or any(
         not isinstance(k, str) or not k or not isinstance(v, str) or not v.strip()
         for k, v in labels.items()
     ):
-        raise ValueError("disk_io.labels must map device names or IDs to labels")
+        raise ValueError(f"{section}.labels must map device names or IDs to labels")
     result["labels"] = dict(labels)
     return result
 

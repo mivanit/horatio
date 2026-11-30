@@ -78,6 +78,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 import hostcheck
 import hwmon
 import measurements
+import netio
 import storage
 import zfs
 from measurements import number as _num
@@ -212,6 +213,9 @@ try:
     DISK_IO_CONFIG: Final[dict[str, Any]] = storage.settings(_CONFIG.get("disk_io", {}))
     FILESYSTEM_CONFIG: Final[dict[str, Any]] = storage.settings(
         _CONFIG.get("filesystems", {})
+    )
+    NETWORK_IO_CONFIG: Final[dict[str, Any]] = netio.settings(
+        _CONFIG.get("network_io", {})
     )
     ZFS_STORAGE_CONFIG: Final[dict[str, Any]] = zfs.storage_settings(
         _CONFIG.get("zfs_storage", {})
@@ -1333,13 +1337,6 @@ def _shape_fs(
     return rows
 
 
-def _sum_known(values: list[float | None]) -> float | None:
-    """Sum of the known values; None when none is known, so a sample with no
-    readings is a gap in compute_stats rather than a fake 0."""
-    known: list[float] = [v for v in values if v is not None]
-    return sum(known) if known else None
-
-
 def _gb(value: object) -> float | None:
     value = _num(value)
     return round(value / (1024**3), 2) if value is not None else None
@@ -1757,8 +1754,8 @@ async def collect_history_sample(
     cpu_samples: list[object] = []
     # Per-core CPU usage across the burst, keyed by core index: {idx: [total, ...]}
     percpu_samples: dict[int, list[object]] = {}
-    net_in_samples: list[float | None] = []
-    net_out_samples: list[float | None] = []
+    # Normalized interface observations, one per iteration (including failures).
+    network_samples: list[dict[str, Any]] = []
     # Caps each interface / drive rate sample and remembers which went over
     # (see _RateCaps); summarised into the record's `rate_capped` note.
     caps: _RateCaps = _RateCaps()
@@ -1843,47 +1840,15 @@ async def collect_history_sample(
             except OSError as error:
                 failed("cpu_freq", error)
 
-            rates_in: list[float | None] = []
-            rates_out: list[float | None] = []
-            network_rows_valid = True
-            for iface in await fetch_metric("network", []):
-                if (
-                    not isinstance(iface, dict)
-                    or not isinstance(iface.get("interface_name"), str)
-                    or not iface["interface_name"]
-                ):
-                    network_rows_valid = False
+            network_sample = await asyncio.to_thread(
+                _network_sample, await fetch_metric("network", []), caps
+            )
+            network_samples.append(network_sample)
+            for issue in network_sample["issues"]:
+                if issue == netio.MALFORMED:
                     failed("network", "Invalid interface row")
-                    continue
-                name = iface["interface_name"]
-                if name.startswith("lo"):
-                    continue
-                rates_in.append(
-                    caps.sample(
-                        iface.get("bytes_recv_rate_per_sec"),
-                        MAX_NETWORK_MBPS,
-                        ("network.in_mbps", name),
-                    )
-                )
-                rates_out.append(
-                    caps.sample(
-                        iface.get("bytes_sent_rate_per_sec"),
-                        MAX_NETWORK_MBPS,
-                        ("network.out_mbps", name),
-                    )
-                )
-            net_in_samples.append(_sum_known(rates_in))
-            net_out_samples.append(_sum_known(rates_out))
-            network_complete["in"] += (
-                network_rows_valid
-                and bool(rates_in)
-                and all(v is not None for v in rates_in)
-            )
-            network_complete["out"] += (
-                network_rows_valid
-                and bool(rates_out)
-                and all(v is not None for v in rates_out)
-            )
+            network_complete["in"] += network_sample["in_complete"]
+            network_complete["out"] += network_sample["out_complete"]
             disk_data = await fetch_metric("diskio", [])
             disk_iter_samples.append(
                 await asyncio.to_thread(_disk_sample, disk_data, caps)
@@ -1944,8 +1909,12 @@ async def collect_history_sample(
             "burst_elapsed_sec": round(burst_elapsed, 3),
             "samples": sample_count,
             "cpu_samples": sum(_num(v) is not None for v in cpu_samples),
-            "network_in_samples": sum(v is not None for v in net_in_samples),
-            "network_out_samples": sum(v is not None for v in net_out_samples),
+            "network_in_samples": sum(
+                s["in_mbps"] is not None for s in network_samples
+            ),
+            "network_out_samples": sum(
+                s["out_mbps"] is not None for s in network_samples
+            ),
             "network_complete": network_complete,
             "failed": failures,
         },
@@ -1987,12 +1956,9 @@ async def collect_history_sample(
             "percent": _round(swap_data.get("percent"), 1),
         }
 
-    # Network I/O (with stats)
-    if net_in_samples or net_out_samples:
-        record["network"] = {
-            "in_mbps": compute_stats(net_in_samples),
-            "out_mbps": compute_stats(net_out_samples),
-        }
+    # Same accounting as /api/network-io: counted interfaces only in the totals.
+    if network_samples:
+        record["network"] = netio.aggregate(network_samples, compute_stats)
 
     # Same normalization/accounting as /api/disk-io, independent of mounts.
     record["disk_io"] = storage.aggregate(disk_iter_samples, compute_stats)
@@ -2697,6 +2663,22 @@ def _disk_sample(rows: Any, caps: _RateCaps) -> dict[str, Any]:
     )
     sample["observed_at"] = time.time()
     return sample
+
+
+def _network_hardware() -> set[str]:
+    return netio.read_hardware()
+
+
+def _network_sample(rows: Any, caps: _RateCaps) -> dict[str, Any]:
+    """Shared live/recorded interface observation; run off the event loop."""
+    return netio.sample(
+        rows,
+        _network_hardware(),
+        NETWORK_IO_CONFIG,
+        lambda value, interface, field: caps.sample(
+            value, MAX_NETWORK_MBPS, (f"network.{field}", interface)
+        ),
+    )
 
 
 def _clamp_stats(stats: Any, cap: float) -> None:
@@ -4473,6 +4455,25 @@ async def disk_io_snapshot() -> Response:
     sample["rate_capped"] = caps.note(
         {d["device"]: d["name"] for d in sample["drives"]}
     )
+    return Response(content=json.dumps(sample), media_type="application/json")
+
+
+@APP.get("/api/network-io")
+async def network_io_snapshot() -> Response:
+    """Off-machine totals and every interface's own rates; /4/network stays raw."""
+    rows: Any = None
+    async with _glances_client() as client:
+        try:
+            response = await client.get(
+                f"{APP.state.glances_url}/api/4/network", timeout=5.0
+            )
+            if response.status_code == 200:
+                rows = response.json()
+        except (httpx.HTTPError, ValueError):
+            pass
+    caps = _RateCaps()
+    sample = await asyncio.to_thread(_network_sample, rows, caps)
+    sample["rate_capped"] = caps.note({})
     return Response(content=json.dumps(sample), media_type="application/json")
 
 
@@ -6483,6 +6484,7 @@ async def list_endpoints() -> Response:
         "/gpu-processes",
         "/disk-processes",
         "/disk-io",
+        "/network-io",
         "/network-processes",
         "/processlist",
         "/history",
@@ -7792,8 +7794,10 @@ LIVE VIEW (tui.py)
     network interface and each drive is capped at config.json's
     limits.network_mbps / limits.disk_io_mbps (defaults 1250 and 15000, read at
     startup); the totals are their sums and are not capped. A record that hit a
-    cap lists it under rate_capped. Temperatures are Celsius. Ping is round-trip
-    ms; DOWN means every probe was lost.
+    cap lists it under rate_capped. The network total covers traffic entering
+    or leaving the machine: hardware interfaces only, not bridges, veths or
+    tunnels (config.json network_io changes the selection). Temperatures are
+    Celsius. Ping is round-trip ms; DOWN means every probe was lost.
   - Load: the bar is the 1-minute load divided by the CPU core count.
   - Sparklines are on a real time axis, window start (left) to now (right);
     a blank stretch means no records then (box off, recorder down). Each sparkline
@@ -7817,6 +7821,9 @@ JSON API (machine-readable; prefer these for exact values)
   GET /api/history/settings      recording interval and sampling settings
   GET /api/processlist           live process list (arguments stripped)
   GET /api/disk-io               normalized whole-device I/O, with completeness
+  GET /api/network-io            traffic entering or leaving the machine (hardware
+                                 interfaces, or config.json network_io), plus every
+                                 interface's own rates
   GET /api/gpu-info              live NVIDIA GPU details
   GET /api/gpu-processes         live processes holding GPU memory, with per-GPU
                                  gpu_util_percent / gpu_mem_util_percent (null: no sample)

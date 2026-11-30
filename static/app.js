@@ -400,7 +400,8 @@ function fillHistoryGaps(count) {
     pushHistory(history.pingGap, true, null);
 
     // GPU and per-drive disk arrays (dynamic)
-    [...history.gpus, ...history.gpuMems, ...history.diskDriveReads, ...history.diskDriveWrites].forEach(arr => {
+    [...history.gpus, ...history.gpuMems, ...history.diskDriveReads, ...history.diskDriveWrites,
+      ...history.netIfaceIns, ...history.netIfaceOuts].forEach(arr => {
       pushHistory(arr, null, null);
     });
   }
@@ -2408,6 +2409,18 @@ function diskDisplayName(drive) {
   const name = drive.name || drive.device || 'Unknown';
   return drive.device && name !== drive.device ? `${name} (${drive.device})` : name;
 }
+// A total that is unknown reads "--", never a stale or zero value.
+function showRate(id, value) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (value !== null) animateValue(el, value, '', 2);
+  else {
+    if (el.valueAnimation != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(el.valueAnimation);
+    el.valueAnimation = null;
+    el.textContent = '--';
+    delete el.dataset.value;
+  }
+}
 function renderDiskActivity(sample) {
   const io = sample?.accounting_basis === 'whole_devices_v1' ? sample : null;
   liveDiskObservation = io;
@@ -2424,17 +2437,8 @@ function renderDiskActivity(sample) {
   if (scope) diskAccountingKey = scope;
   pushHistory(history.diskRead, read);
   pushHistory(history.diskWrite, write);
-  [['disk-read-value', read], ['disk-write-value', write]].forEach(([id, value]) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (value !== null) animateValue(el, value, '', 2);
-    else {
-      if (el.valueAnimation != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(el.valueAnimation);
-      el.valueAnimation = null;
-      el.textContent = '--';
-      delete el.dataset.value;
-    }
-  });
+  showRate('disk-read-value', read);
+  showRate('disk-write-value', write);
   const useful = drives.some(d => finite(d.read_mbps) !== null || finite(d.write_mbps) !== null);
   updateCardNoData('disk', useful);
   updateCardWarning('disk', Math.max(read ?? 0, write ?? 0), thresholds.disk_io_mbps);
@@ -2483,7 +2487,89 @@ function renderDiskActivity(sample) {
   updateCardNoData('disk-drives', useful);
   renderDriveRates();
 }
+// Network accounting is the server's (/api/network-io): it says which interfaces
+// make up the total. Nothing is added up here.
+function networkSeriesKey(net, row) {
+  return JSON.stringify([net?.accounting_basis || 'legacy', row.interface || row.name]);
+}
+// What a total covers: its basis and the interfaces counted in it.
+function networkScopeKey(net) {
+  return JSON.stringify([net?.accounting_basis || 'legacy',
+    (net?.interfaces || []).filter(row => row.counted).map(row => row.interface).sort()]);
+}
+function networkDisplayName(row) {
+  const name = row.name || row.interface || 'Unknown';
+  return (row.interface && name !== row.interface ? `${name} (${row.interface})` : name)
+    + (row.counted ? '' : ' (not in total)');
+}
+function networkAccountingText(net) {
+  if (!net?.accounting_basis) return 'All interfaces summed; traffic crossing a bridge, veth or tunnel is counted again';
+  const counted = (net.interfaces || []).filter(row => row.counted).map(row => row.name || row.interface);
+  return counted.length ? `Total covers ${counted.join(', ')}; other interfaces are not added`
+    : 'No interface is counted; the total is unavailable';
+}
+function renderNetworkActivity(sample) {
+  const net = sample?.accounting_basis ? sample : null;
+  const interfaces = Array.isArray(net?.interfaces) ? net.interfaces : [];
+  const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const rateIn = net?.in_complete ? finite(net.in_mbps) : null;
+  const rateOut = net?.out_complete ? finite(net.out_mbps) : null;
+  const scope = net ? networkScopeKey(net) : null;
+  if (scope && networkAccountingKey && scope !== networkAccountingKey) {
+    // A different set of counted interfaces starts a new total.
+    pushHistory(history.netIn, null, Date.now() - 1);
+    pushHistory(history.netOut, null, Date.now() - 1);
+  }
+  if (scope) networkAccountingKey = scope;
+  pushHistory(history.netIn, rateIn);
+  pushHistory(history.netOut, rateOut);
+  showRate('net-in-value', rateIn);
+  showRate('net-out-value', rateOut);
+  const useful = interfaces.some(row => finite(row.in_mbps) !== null || finite(row.out_mbps) !== null);
+  updateCardNoData('network', useful);
+  updateCardWarning('network', Math.max(rateIn ?? 0, rateOut ?? 0), thresholds.network_mbps);
+  const note = document.getElementById('net-accounting-note');
+  if (note) {
+    note.textContent = (net ? networkAccountingText(net) : 'Readings unavailable') + '.'
+      + (net?.rate_capped?.length ? ' Rate cap applied.' : '');
+    note.title = (net?.issues || []).join('\n');
+  }
+  charts.net.update();
+
+  // Keep surviving interfaces' history through additions, removals and label edits.
+  if (net) {
+    const ids = interfaces.map(row => networkSeriesKey(net, row));
+    const names = interfaces.map(networkDisplayName);
+    if (JSON.stringify(ids) !== JSON.stringify(netIfaceIds) || JSON.stringify(names) !== JSON.stringify(netIfaceNames)) {
+      const old = new Map(netIfaceIds.map((id, i) => [id, [history.netIfaceIns[i], history.netIfaceOuts[i]]]));
+      history.netIfaceIns = ids.map(id => old.get(id)?.[0] || Array(historyLength).fill(null));
+      history.netIfaceOuts = ids.map(id => old.get(id)?.[1] || Array(historyLength).fill(null));
+      netIfaceIds = ids;
+      netIfaceNames = names;
+      charts.netInterfaces.data.datasets = interfaces.flatMap((row, i) => {
+        const color = GPU_COLORS[i % GPU_COLORS.length];
+        return ['In', 'Out'].map((direction, j) => ({
+          label: names[i] + ' ' + direction,
+          data: j ? history.netIfaceOuts[i] : history.netIfaceIns[i],
+          borderColor: color, backgroundColor: withAlpha(color, '20'),
+          fill: false, tension: 0, pointRadius: 0, pointHoverRadius: 4,
+          borderWidth: 2, borderDash: j ? [5, 5] : [], spanGaps: false,
+        }));
+      });
+      updateDiskDrivesLegend('net-interfaces-legend', names, ['↓', '↑']);
+    }
+  }
+  netIfaceIds.forEach((id, i) => {
+    const row = interfaces.find(candidate => networkSeriesKey(net, candidate) === id);
+    pushHistory(history.netIfaceIns[i], finite(row?.in_mbps));
+    pushHistory(history.netIfaceOuts[i], finite(row?.out_mbps));
+  });
+  charts.netInterfaces.update();
+  updateCardNoData('network-interfaces', useful);
+}
 async function fetchDataOnce() {
+  // Servers without /api/network-io (older ones) leave the summing to this page.
+  const networkAccounted = availableEndpoints !== null && availableEndpoints.has('/network-io');
   // Build fetch promises - skip cached endpoints
   const fetchPromises = [
     safeFetch(API_BASE + '/cpu', {}),
@@ -2491,7 +2577,7 @@ async function fetchDataOnce() {
     safeFetch(API_BASE + '/mem', {}),
     safeFetch(API_BASE + '/memswap', {}),
     safeFetch(API_BASE + '/gpu', []),
-    safeFetch(API_BASE + '/network', []),
+    networkAccounted ? safeFetch('/api/network-io', {}) : safeFetch(API_BASE + '/network', []),
     safeFetch('/api/disk-io', {}),
     safeFetch(API_BASE + '/sensors', []),
     safeFetch(API_BASE + '/load', {}),
@@ -2758,6 +2844,7 @@ async function fetchDataOnce() {
   });
 
   guard('network', () => {
+    if (networkAccounted) return renderNetworkActivity(network.ok ? network.data : null);
     // Network (sum all interfaces, use rate)
     const netInEl = document.getElementById('net-in-value');
     const netOutEl = document.getElementById('net-out-value');
@@ -3017,6 +3104,7 @@ function toggleConnection() {
     charts.gpuMem.update();
     charts.ping.update();
     charts.diskDrives.update();
+    charts.netInterfaces.update();
 
     // Resume polling
     isConnected = true;
@@ -3194,7 +3282,7 @@ pollSelectBtn.addEventListener('click', () => {
       pollSelectBtn.textContent = val + 's';
       lsSet('pollInterval', pollInterval);
 
-      const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.disk, charts.diskDrives, charts.ping];
+      const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.netInterfaces, charts.disk, charts.diskDrives, charts.ping];
       timeCharts.forEach(chart => chart.update());
 
       if (isConnected && pollingInterval) {
@@ -3239,7 +3327,7 @@ historyLengthBtn.addEventListener('click', () => {
 
       resizeHistory(val);
 
-      const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.disk, charts.diskDrives, charts.ping];
+      const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.netInterfaces, charts.disk, charts.diskDrives, charts.ping];
       timeCharts.forEach(chart => chart.update());
     },
     custom: { type: 'int', min: 10, max: 1000, placeholder: 'samples' },
@@ -3303,7 +3391,7 @@ historyLengthBtn.addEventListener('click', () => {
     lsRemove('historyLength');
     resizeHistory(DEFAULT_HISTORY_LENGTH);
 
-    const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.disk, charts.diskDrives, charts.ping];
+    const timeCharts = [charts.cpu, charts.cpuCoresSpread, charts.mem, charts.swap, charts.gpu, charts.gpuMem, charts.net, charts.netInterfaces, charts.disk, charts.diskDrives, charts.ping];
     timeCharts.forEach(chart => chart.update());
   }
 
@@ -3764,6 +3852,8 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       } : null;
     case 'disk-drives':
       return record.disk_io?.drives ?? null;  // array of {name, read_mbps, write_mbps}
+    case 'network-interfaces':
+      return record.network?.interfaces ?? null;  // array of {interface, name, counted, in_mbps, out_mbps}
     case 'processes':
       return record.processes ?? null;  // array of {pid, name, cpu_percent, rss_mb, ...}, only when logging is on
     case 'drive-usage':
@@ -3904,13 +3994,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Per-device charts (disk-drives, drive-usage)
     // Collect all device names across all records
     const deviceNames = new Set(), diskLabels = new Map();
-    const indexed = ['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
+    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
       const byId = new Map();
       if (Array.isArray(rows)) for (const row of rows) {
-        const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row) : row.id || row.mount;
+        const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row)
+          : metric === 'network-interfaces' ? networkSeriesKey(records[i].network, row) : row.id || row.mount;
         if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
-        if (['disk-drives', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
-          diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)') : row.name || row.mount || id);
+        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+          diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)')
+            : metric === 'network-interfaces' ? networkDisplayName(row) : row.name || row.mount || id);
           if (id) deviceNames.add(id);
         }
       }
@@ -3922,29 +4014,21 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     const devices = Array.from(deviceNames);
     const colors = GPU_COLORS; // Reuse GPU colors for variety
 
-    if (metric === 'disk-drives') {
-      // Two lines per drive (read/write)
+    if (metric === 'disk-drives' || metric === 'network-interfaces') {
+      // Two lines per drive (read/write) or per interface (in/out)
+      const pair = metric === 'disk-drives' ? [['Read', 'read'], ['Write', 'write']] : [['In', 'in'], ['Out', 'out']];
       datasets = [];
       devices.forEach((device, i) => {
         let label = diskLabels.get(device);
         if (labelCounts.get(label) > 1) label += ` [${i + 1}]`;
-        const readData = indexed.map(rows => rows.get(device)?.read_mbps?.avg ?? null);
-        const writeData = indexed.map(rows => rows.get(device)?.write_mbps?.avg ?? null);
-        datasets.push({
-          label: `${label} Read`,
-          sensorKey: JSON.stringify([device, 'read']),
-          data: readData,
+        pair.forEach(([word, direction], j) => datasets.push({
+          label: `${label} ${word}`,
+          sensorKey: JSON.stringify([device, direction]),
+          data: indexed.map(rows => rows.get(device)?.[direction + '_mbps']?.avg ?? null),
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
-        });
-        datasets.push({
-          label: `${label} Write`,
-          sensorKey: JSON.stringify([device, 'write']),
-          data: writeData,
-          borderColor: colors[i % colors.length],
-          backgroundColor: 'transparent',
-          borderDash: [5, 5],
-        });
+          ...(j ? { borderDash: [5, 5] } : {}),
+        }));
       });
     } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
@@ -4209,12 +4293,15 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   // would not show it. A neighbour across a gap (below) is no neighbour: the
   // segment to it is not drawn.
   const gapMs = historyGapMs(dashboardConfig.history?.max_gap_seconds);
-  const diskScopes = metric === 'disk' ? records.map(r => diskScopeKey(r.disk_io)) : null;
+  // A total is one line only while it means the same thing: same accounting
+  // basis, same devices or interfaces counted.
+  const scopes = metric === 'disk' ? records.map(r => diskScopeKey(r.disk_io))
+    : metric === 'network' ? records.map(r => networkScopeKey(r.network)) : null;
   if (records.length > HISTORY_MARKER_MAX) {
     for (const ds of datasets) {
       const radius = ds.pointRadius, values = ds.data;
       if (ds.type === 'bar' || typeof radius !== 'number' || !radius || !Array.isArray(values)) continue;
-      ds.pointRadius = point => (historyPointAlone(values, labels, point.dataIndex, gapMs, diskScopes) ? radius : 0);
+      ds.pointRadius = point => (historyPointAlone(values, labels, point.dataIndex, gapMs, scopes) ? radius : 0);
     }
   }
 
@@ -4250,7 +4337,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
             if (failed.length) notes.push('Collection incomplete: ' + failed.join(', '));
             if (metric === 'cpu' && record.collection) notes.push(`CPU samples: ${record.collection.cpu_samples}/${record.collection.samples}`);
             if (metric === 'network' && record.collection?.network_complete) notes.push(`Complete interface samples: in ${record.collection.network_complete.in}/${record.collection.samples}, out ${record.collection.network_complete.out}/${record.collection.samples}`);
-            const prefix = metric === 'network' ? 'network.' : ['disk', 'disk-drives'].includes(metric) ? 'disk_io.' : null;
+            const prefix = ['network', 'network-interfaces'].includes(metric) ? 'network.' : ['disk', 'disk-drives'].includes(metric) ? 'disk_io.' : null;
             const driveRate = metric === 'physical-drives' && ['read_mbps', 'write_mbps'].includes(selectedField?.key)
               ? 'disk_io.' + selectedField.key : null;
             for (const cap of record.rate_capped || []) {
@@ -4266,6 +4353,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
               if (!io?.accounting_basis) return 'Legacy disk accounting (mount-selected or fallback)';
               const coverage = metric === 'disk' && io.samples ? `; complete readings: read ${io.read_samples}/${io.samples}, write ${io.write_samples}/${io.samples}` : '';
               return 'Whole-device activity; mirror writes count each member' + coverage;
+            }
+            if (metric === 'network' || metric === 'network-interfaces') {
+              const net = records[items[0].dataIndex].network;
+              return net ? [networkAccountingText(net), ...(net.issues || [])].join('\n') : '';
             }
             if (metric !== 'power') return '';
             const record = records[items[0].dataIndex], key = powerTotalKey(record);
@@ -4340,7 +4431,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   // box or the recorder was off): leave the stretch empty instead of joining
   // its two ends. The points and their indexes are untouched.
   const skipGap = ctx => {
-    const changed = diskScopes && diskScopes[ctx.p0DataIndex] !== diskScopes[ctx.p1DataIndex];
+    const changed = scopes && scopes[ctx.p0DataIndex] !== scopes[ctx.p1DataIndex];
     return changed || ctx.p1.parsed.x - ctx.p0.parsed.x > gapMs ? 'transparent' : undefined;
   };
   datasets.forEach(ds => {

@@ -294,6 +294,52 @@ that basis and show coverage. Physical Drives and Filesystems have separate card
 speeds use independent objset counters where available; other filesystems
 report unsupported speeds. Pool capacity is shown separately in ZFS Pools.
 
+## Network accounting
+
+The Python dashboard and recorder report **traffic entering or leaving the
+machine**: the sum of its hardware network interfaces. Bridges, veths, tunnels,
+bonds and VLANs carry bytes a hardware interface has already counted, so they are
+left out of the total. Without this, an upload forwarded into a Docker container
+appears once as "in" on the network card and twice more as "out" on the bridge
+and the veth. Hardware is decided from `/sys/class/net`: an interface that does
+not resolve under `devices/virtual/net`. A VM's virtual network card counts as
+hardware for that guest.
+
+Every interface except `lo` keeps its own in/out rates on the **Network
+Interfaces** card and in history, marked "(not in total)" when it is not counted.
+
+Discovery is automatic. Optional `network_io` settings change the selection and
+rename labels; restart the server after changing them:
+
+```json
+"network_io": {
+  "include": ["eth0", "ppp0"],
+  "exclude": [],
+  "labels": {"eth0": "LAN"}
+}
+```
+
+`include` and `exclude` accept shell-style patterns matching interface names;
+exclusion wins. **A given `include` replaces the automatic choice** and may name any
+interface, hardware or not, so `["*"]` counts everything again. Leave `include` out
+to keep hardware-only counting and use `exclude` to drop one interface from it,
+for example a hardware interface that only repeats another's traffic. `labels`
+maps an exact interface name to a label. An excluded interface stays visible on
+the Network Interfaces card.
+
+If no interface is selected (no hardware interface is visible, as inside a
+container, or `include` matches nothing), the total is unavailable and the
+reason is shown; Horatio does not fall back to adding every interface. A missing
+reading on a counted interface makes that sample's total unavailable, not smaller.
+
+History records carry `accounting_basis: "physical_interfaces_v1"` and the
+per-interface rates. Old history is kept unchanged: records without the marker
+hold the earlier sum of every interface except loopback. The Network history
+chart leaves a break where the basis or the counted interfaces change, and its
+tooltip names what each total covers.
+
+The Lua backend still adds every interface except `lo`.
+
 ## Filesystems, pools, and self-test evidence
 
 The **Physical Drives** card shows hardware size, health, membership and physical
@@ -394,7 +440,8 @@ respectively. They guard against occasional absurd Glances rates. A sample above
 its cap counts as the cap, so a spike is shortened, not removed.
 
 Totals are sums of the capped interfaces or drives and are not capped themselves.
-Bridges, veths, and tunnels can count the same traffic more than once. Caps apply
+Which interfaces the network total adds is described under
+[network accounting](#network-accounting). Caps apply
 to live cards and to Python history and `/text`; they do not alter raw
 `/api/4/*` endpoints or Lua history.
 

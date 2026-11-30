@@ -420,7 +420,15 @@
       cpu_freq: { min: r1(Math.min(...freqs)), median: r1(median(freqs)), avg: r1(freqs.reduce((a, b) => a + b, 0) / freqs.length), max: r1(Math.max(...freqs)), min_mhz: 800, max_mhz: 4900 },
       memory: { used_gb: r2(s.memUsed / GiB), total_gb: r2(MEM_TOTAL / GiB), percent: r1(s.memUsed / MEM_TOTAL * 100) },
       swap: { used_gb: r2(s.swapUsed / GiB), total_gb: r2(SWAP_TOTAL / GiB), percent: r1(s.swapUsed / SWAP_TOTAL * 100) },
-      network: { in_mbps: stats(burst.map(b => b.netIn)), out_mbps: stats(burst.map(b => b.netOut)) },
+      network: {
+        accounting_basis: 'physical_interfaces_v1',
+        in_mbps: stats(burst.map(b => b.netIn)), out_mbps: stats(burst.map(b => b.netOut)),
+        interfaces: networkIO(s).interfaces.map((row, i) => ({
+          interface: row.interface, name: row.name, counted: row.counted,
+          in_mbps: stats(burst.map(b => networkIO(b).interfaces[i].in_mbps)),
+          out_mbps: stats(burst.map(b => networkIO(b).interfaces[i].out_mbps)),
+        })),
+      },
       disk_io: {
         accounting_basis: 'whole_devices_v1', samples: burst.length, topology_changed: false, issues: [],
         read_complete: true, write_complete: true, read_samples: burst.length, write_samples: burst.length,
@@ -659,13 +667,27 @@
   };
 
   const ENDPOINTS = [
-    '/disk-io', '/4/cpu', '/4/percpu', '/4/mem', '/4/memswap', '/4/gpu', '/4/network', '/4/diskio', '/4/sensors',
+    '/disk-io', '/network-io', '/4/cpu', '/4/percpu', '/4/mem', '/4/memswap', '/4/gpu', '/4/network', '/4/diskio', '/4/sensors',
     '/4/load', '/4/uptime', '/4/system', '/4/fs',
     '/cpu-info', '/gpu-info', '/ip-info', '/ping', '/gpu-processes', '/disk-processes', '/network-processes',
     '/processlist', '/history', '/history/settings', '/history/record', '/history/field/temps',
     '/history/field/processes', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
     '/services/history', '/version', '/list-endpoints',
   ];
+
+  // /network-io: the hardware interface is the total; the tunnel repeats traffic
+  // that already crossed it, so it is listed but not counted.
+  function networkIO(s) {
+    return {
+      accounting_basis: 'physical_interfaces_v1', issues: [], rate_capped: [],
+      in_complete: true, out_complete: true, in_mbps: s.netIn, out_mbps: s.netOut,
+      interfaces: [
+        { interface: 'enp5s0', name: 'enp5s0', counted: true, in_mbps: s.netIn, out_mbps: s.netOut },
+        { interface: 'tailscale0', name: 'tailscale0', counted: false,
+          in_mbps: 0.002 * noise('tsr', s.t, 10), out_mbps: 0.0015 * noise('tss', s.t, 10) },
+      ],
+    };
+  }
 
   // Path (after /api) -> (query, t) => body, served with status 200.
   const GET = {
@@ -686,6 +708,7 @@
     },
     '/4/diskio': (q, t) => diskioRows(state(t)),
     '/disk-io': (q, t) => ({ ...deviceDiskIO(state(t)), observed_at: t }),
+    '/network-io': (q, t) => networkIO(state(t)),
     '/4/sensors': (q, t) => {
       const s = state(t);
       return [

@@ -158,6 +158,7 @@ const cardStatus = {
   'gpu': { ok: true, lastSuccess: Date.now() },
   'gpu-mem': { ok: true, lastSuccess: Date.now() },
   'network': { ok: true, lastSuccess: Date.now() },
+  'network-interfaces': { ok: true, lastSuccess: Date.now() },
   'disk': { ok: true, lastSuccess: Date.now() },
   'temps': { ok: true, lastSuccess: Date.now() },
   'fans': { ok: true, lastSuccess: Date.now() },
@@ -515,6 +516,12 @@ const HISTORY_METRICS = {
     labels: ['1m', '5m', '15m']
   },
   swap: { name: 'Swap', color: getCssColor('--color-swap'), unit: '%', hasUnitToggle: true, altUnit: ' GB' },
+  'network-interfaces': {
+    name: 'Network Interfaces',
+    color: getCssColor('--color-download'),
+    unit: 'MB/s',
+    perDevice: true
+  },
   'disk-drives': {
     name: 'Physical Drive I/O',
     color: getCssColor('--color-read'),
@@ -596,6 +603,7 @@ const CARD_ENDPOINT_DEPS = {
   'gpu-info':     ['/gpu-info'],
   'disk':         ['/disk-io'],
   'disk-drives':  ['/disk-io'],
+  'network-interfaces': ['/network-io'],
   'zfs':          ['/storage-health'],
   'processes':    ['/processlist'],
   'mail':         ['/mail'],

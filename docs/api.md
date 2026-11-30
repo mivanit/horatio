@@ -26,6 +26,7 @@ not protect the other endpoints; see the [security model](operations.md#access-a
 | `GET /api/4/<plugin>` | Glances REST API for `cpu`, `percpu`, `mem`, `memswap`, `gpu`, `network`, `diskio`, `load`, `uptime`, `system`, and `fs`; other plugins return 404. The sensor and filesystem exceptions are below. |
 | `GET /api/4/fs` | Filesystem rows with `id`, `identity_scope`, `name`, `mounts`, space and independent `read_mbps`/`write_mbps` plus `io_status`; bind aliases collapse by resource identity. ZFS dataset names remain dataset names; only absolute device paths are resolved. |
 | `GET /api/disk-io` | Python whole-device activity, independent of mounts; see the contract below. |
+| `GET /api/network-io` | Python traffic entering or leaving the machine, plus every interface's own rates; see the contract below. |
 | `GET /api/processlist` | The process list used by the UI, with arguments stripped. |
 | `GET /api/list-endpoints` | Implemented API routes (relative to `/api`) and `backend: "python"`; a listed route does not imply its collector or data is available. |
 | `GET /api/version` | `{version, build}`: the running release and the commit `install.sh` installed on a git checkout (`null` otherwise). |
@@ -61,6 +62,26 @@ The Python `/api/4/gpu` proxy also adds temperature descriptors to Glances rows.
 New history stores GPU fan readings with explicit `%` units in the sensor schema
 described below. Older `gpu_fans` and `fan_labels` records remain readable. See
 [sensor configuration](configuration.md#sensors) for how GPU fans are displayed.
+
+### `GET /api/network-io`
+
+Returns `accounting_basis: "physical_interfaces_v1"`, `issues`, `rate_capped`, and
+`interfaces`: every interface except `lo`, each with `interface`, `name` (display
+label), `counted`, `in_mbps`, and `out_mbps` in decimal MB/s. `in_mbps` and
+`out_mbps` at the top level are the sums over counted interfaces, with
+`in_complete` and `out_complete`. An incomplete total is `null`, never a partial
+sum; per-interface rates remain available. Nothing counted, a failed read and a
+malformed row are reported in `issues` with HTTP 200. Raw `/api/4/network`
+remains the unmodified Glances response.
+
+Python history's `network` uses the same basis: `in_mbps` and `out_mbps` are
+`{avg,min,max}` over the complete observations of the burst, and `interfaces`
+holds the same statistics per interface. Counted interfaces are always listed;
+others only when they carried traffic. `issues` is present only when not empty,
+and `collection.network_complete` counts the complete observations per
+direction. Records without `accounting_basis` hold the earlier sum of every
+interface except loopback. See
+[network accounting](configuration.md#network-accounting) for selection.
 
 ### `GET /api/disk-io`
 
@@ -331,8 +352,8 @@ retains its configured-duration meaning. Total elapsed time includes late IP, GP
 snapshot, inventory and process reads, but excludes subsequent serialization and
 file writing. Burst timing ends after the sampled CPU/network/disk/ping rounds;
 the record timestamp keeps its existing position before the IP lookup.
-Network completeness covers interfaces
-returned by Glances, not proof that every host interface was discovered.
+Network completeness covers the counted interfaces
+Glances returned, not proof that every host interface was discovered.
 
 Per-GPU utilization/memory history includes `gpus[].id`: UUID when available,
 otherwise a boot/process-scoped index. Legacy records remain separate. Recorded
