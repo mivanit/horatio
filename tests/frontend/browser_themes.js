@@ -92,6 +92,17 @@ async function main() {
   };
   const media = features => command('Emulation.setEmulatedMedia', { features });
   const closePicker = () => evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
+  const press = async key => {
+    await command('Input.dispatchKeyEvent', { type: 'keyDown', key });
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key });
+    await settle();
+  };
+  const checkPickerBounds = async label => {
+    assert(await evaluate(`(() => {
+      const r = document.querySelector('.dropdown-picker').getBoundingClientRect();
+      return r.left >= 7 && r.top >= 7 && r.right <= innerWidth - 7 && r.bottom <= innerHeight - 7;
+    })()`), label + ': picker fits screen');
+  };
   capture = async name => {
     const { data } = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     fs.writeFileSync(path.join(artifacts, name + '.png'), Buffer.from(data, 'base64'));
@@ -139,7 +150,39 @@ async function main() {
     await waitFor("document.querySelectorAll('.dropdown-picker-item').length > 1", 'theme picker');
     const listed = await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].map(el => el.dataset.value)");
     assert.deepEqual([...listed].sort(), [...themes].sort(), theme + ': discover every shipped theme');
-    await closePicker();
+    await settle();
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.dropdown-picker-heading')].map(el => el.textContent)"),
+      ['Everyday', 'Retro', 'Cinematic', 'Accessibility'], theme + ': theme groups');
+    assert(await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].every(el => el.querySelectorAll('.theme-swatch').length === 4)"), theme + ': palette samples');
+    assert.equal(await evaluate("document.activeElement.dataset.value"), theme, theme + ': selected theme receives focus');
+    assert.equal(await evaluate("document.querySelectorAll('.dropdown-picker-item[aria-pressed=true]').length"), 1);
+    await checkPickerBounds(theme);
+    await capture(theme + '-picker');
+    await press('Home');
+    assert.equal(await evaluate("document.activeElement.dataset.value"), 'default');
+    await press('ArrowDown');
+    assert.equal(await evaluate("document.activeElement.dataset.value"), 'light');
+    await press('ArrowUp');
+    assert.equal(await evaluate("document.activeElement.dataset.value"), 'default');
+    await press('End');
+    assert.equal(await evaluate("document.activeElement.dataset.value"), 'print');
+    await press('Escape');
+    assert(await evaluate("!document.querySelector('.dropdown-picker') && document.activeElement.id === 'theme-select' && document.activeElement.getAttribute('aria-expanded') === 'false'"), theme + ': Escape restores trigger focus');
+    // A landscape phone has less height than the theme list. Keyboard users
+    // must still reach its final option without scrolling the whole page.
+    await viewport(568, 320);
+    await evaluate("document.getElementById('theme-select').click()");
+    await waitFor("document.querySelector('.dropdown-picker') !== null", 'short-screen picker');
+    await settle();
+    await checkPickerBounds(theme + ' short screen');
+    await press('End');
+    assert(await evaluate(`(() => {
+      const p = document.querySelector('.dropdown-picker'), r = p.getBoundingClientRect();
+      const selected = document.activeElement.getBoundingClientRect();
+      return p.scrollTop > 0 && selected.top >= r.top && selected.bottom <= r.bottom;
+    })()`), theme + ': final option scrolls into view');
+    await press('Escape');
+    await viewport(1480, 1100);
 
     await evaluate("createHistoryCard('cpu')");
     await waitFor("historyCards.get('cpu')?.chart?.data.datasets.some(ds => ds.data.some(Number.isFinite))", 'history values');

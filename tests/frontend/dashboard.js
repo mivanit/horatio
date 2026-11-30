@@ -2480,7 +2480,7 @@ async function testThemes() {
   evaluate(metadata, between(app, 'const THEME_CATALOG', 'const themeSelectBtn'));
   const ids = vm.runInContext('Object.keys(THEME_CATALOG)', metadata);
   for (const id of ids) {
-    const css = fs.readFileSync(path.join(ROOT, id === 'default' ? 'static/style.css' : `themes/${id}.css`), 'utf8');
+    const css = fs.readFileSync(path.join(__dirname, '..', '..', id === 'default' ? 'static/style.css' : `themes/${id}.css`), 'utf8');
     const expected = ['bg-card', 'text-primary', 'color-download', 'color-upload']
       .map(key => css.match(new RegExp('--' + key + ':\\s*([^;]+);'))[1].trim());
     assert.deepEqual(plain(metadata.themeOption(id).swatches), expected, id + ' swatches match CSS');
