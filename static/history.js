@@ -265,7 +265,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
         test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
       }, ...driveCapacityRows(d, record.filesystems, record.zfs).map(row => ({
         id: row.id, name: row.name, resource_used_gb: row.used_gb,
-        resource_size_gb: row.size_gb, resource_percent: row.percent,
+        resource_size_gb: row.size_gb, resource_percent: row.percent, capacity_note: row.capacity_note,
       }))]) ?? null;
     case 'physical-drive-fill':
       return record.physical_drives?.flatMap(d => driveCapacityRows(d, record.filesystems, record.zfs)) ?? null;
@@ -481,6 +481,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           sensorKey: device,
           label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
           data: data,
+          capacityNotes: indexed.map(rows => rows.get(device)?.capacity_note || ''),
           borderColor: colors[i % colors.length],
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
         };
@@ -768,6 +769,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(ctx.dataset.decimals ?? (ctx.dataset.unitSuffix ? 0 : selectedField?.decimals ?? 1))}${ctx.dataset.unitSuffix ?? displayUnit}`,
           afterLabel: (ctx) => {
             const notes = [];
+            if (ctx.dataset.capacityNotes?.[ctx.dataIndex]) notes.push(ctx.dataset.capacityNotes[ctx.dataIndex]);
             const row = metric === 'temps' ? sensorRecordEntries(records[ctx.dataIndex], metric).find(r => r.key === ctx.dataset.sensorKey) : ctx.dataset.sensorDetail;
             if (ctx.dataset.sensorKey && datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) {
               notes.push(row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · '));
@@ -883,7 +885,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   };
   datasets.forEach(ds => {
     // A dataset that decided its own joins (plugin cards) keeps them.
-    if (ds.type !== 'bar' && !ds.segment) ds.segment = { borderColor: skipGap, backgroundColor: skipGap };
+    if (ds.type !== 'bar' && !ds.segment) ds.segment = {
+      borderColor: skipGap, backgroundColor: skipGap,
+      borderDash: ctx => ds.capacityNotes?.[ctx.p0DataIndex] || ds.capacityNotes?.[ctx.p1DataIndex] ? [5, 5] : undefined,
+    };
   });
   return new Chart(ctx, { type: 'line', data: { labels, datasets }, options });
 }

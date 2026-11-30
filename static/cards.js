@@ -629,18 +629,21 @@ function renderDriveRates(data = getCache('storageHealth')) {
 }
 
 // These are explicitly associated filesystem/pool bars, never a disk-used total.
-function driveCapacityRows(drive, filesystems, zfs) {
-  if (drive.collector_only || drive.health_status !== 'ok') return [];
+function driveCapacityRows(drive, filesystems, zfs, filesystemsFresh = true) {
+  const membershipNote = drive.collector_only || drive.health_status !== 'ok'
+    ? 'Drive association unverified; using last known membership.' : '';
   const mounts = new Set((drive.holds || []).map(hold => hold.split(/ (?:->|→) /).at(-1)).filter(mount => mount.startsWith('/')));
   const rows = (filesystems || [])
     .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
     .map(fs => ({ id: JSON.stringify([drive.id, 'filesystem', fs.id || fs.mnt_point]), label: fs.mnt_point,
+      capacity_note: [membershipNote, filesystemsFresh ? '' : 'Capacity reading is stale.'].filter(Boolean).join(' '),
       percent: fs.percent, used_gb: Number.isFinite(fs.used) ? fs.used / 1024**3 : null,
       size_gb: Number.isFinite(fs.size) ? fs.size / 1024**3 : null }));
-  if (zfs?.status === 'ok') {
+  if (zfs) {
     for (const pool of zfs.pools || []) {
       if ((drive.zfs_pools || []).includes(pool.name)) rows.push({
         id: JSON.stringify([drive.id, 'pool', pool.id || pool.name]), label: `${pool.name} (pool)`,
+        capacity_note: [membershipNote, zfs.status === 'ok' ? '' : 'Capacity reading is stale.'].filter(Boolean).join(' '),
         percent: pool.percent, used_gb: Number.isFinite(pool.used_bytes) ? pool.used_bytes / 1024**3 : null,
         size_gb: Number.isFinite(pool.size_bytes) ? pool.size_bytes / 1024**3 : null,
       });
@@ -651,9 +654,9 @@ function driveCapacityRows(drive, filesystems, zfs) {
 
 function driveCapacityHTML(drive, health) {
   const gib = value => Number.isFinite(value) ? value.toFixed(1) : '--';
-  return driveCapacityRows(drive, getFreshCache('drives', 120000), health.zfs)
+  return driveCapacityRows(drive, getCache('drives'), health.zfs, !!getFreshCache('drives', 120000))
     .filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row =>
-    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}</span><span>${gib(row.used_gb)} / ${gib(row.size_gb)} GiB · ${row.percent.toFixed(1)}%</span></div>`
+    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}${row.capacity_note ? ` <span class="text-warning" title="${escapeHtml(row.capacity_note)}">(unverified)</span>` : ''}</span><span>${gib(row.used_gb)} / ${gib(row.size_gb)} GiB · ${row.percent.toFixed(1)}%</span></div>`
     + `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${row.percent}%;background:${getDriveUsageColor(row.percent)}"></div></div></div>`
   ).join('');
 }
