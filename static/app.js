@@ -353,6 +353,9 @@ historyLengthBtn.addEventListener('click', () => {
 
     // Shown cards go back to config.json's hidden_cards as well.
     resetCardVisibility();
+    cardWidthChoices = {};
+    lsRemove('cardWidths');
+    document.querySelectorAll('.grid .card').forEach(applyCardWidth);
   }
 
   // Reset layout button handler
@@ -565,6 +568,12 @@ async function refreshDataOnce(cacheKey) {
 
 // Set up refresh button handlers (delegated for dynamically added cards).
 document.addEventListener('click', e => {
+  const test = e.target.closest?.('.drive-test-toggle');
+  if (test) {
+    const panel = document.getElementById(test.getAttribute('aria-controls'));
+    panel.hidden = !panel.hidden;
+    test.setAttribute('aria-expanded', String(!panel.hidden));
+  }
   const btn = e.target.closest?.('.refresh-btn[data-refresh]');
   if (btn) { e.preventDefault(); refreshData(btn.dataset.refresh, btn); }
 });

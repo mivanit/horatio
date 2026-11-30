@@ -142,7 +142,22 @@ function testStorageCards() {
   context.renderDriveRates();
   assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
   assert(physicalHtml.includes('overdue') && physicalHtml.includes('aborted'));
-  assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
+  assert(physicalHtml.includes('class="drive-test-panel" hidden'), 'test details start collapsed');
+  context.dataCache.drives = { lastUpdate: Date.now(), data: [
+    { mnt_point: '/data', mounts: ['/data', '/alias'], fs_type: 'ext4', percent: 42 },
+    { mnt_point: '/other', fs_type: 'ext4', percent: 91 },
+  ] };
+  const attached = { ...physical, holds: ['md0 -> /data', '/alias'], zfs_pools: ['tank'] };
+  const capacity = { zfs: { status: 'ok', capacity_status: 'ok', pools: [{ name: 'tank', percent: 70 }, { name: 'other', percent: 99 }] } };
+  const bars = context.driveCapacityHTML(attached, capacity);
+  assert(bars.includes('/data · filesystem') && bars.includes('tank · shared pool'));
+  assert.equal((bars.match(/class="drive-capacity"/g) || []).length, 2, 'mount aliases do not duplicate bars and unrelated storage is excluded');
+  assert(!bars.includes('91.0%') && !bars.includes('99.0%'));
+  assert.equal(context.driveCapacityHTML({ ...attached, collector_only: true }, capacity), '');
+  assert.equal(context.driveCapacityHTML({ ...attached, health_status: 'stale' }, capacity), '');
+  context.dataCache.drives.lastUpdate = 1;
+  assert.equal(context.driveCapacityHTML(attached, { zfs: { status: 'stale' } }), '', 'stale capacities are omitted');
+
   context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, self_tests: { last_long: null, last_successful_long: { result: 'passed' }, age_powered_hours: 200, max_days: 7, overdue: true } }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('Observed long test'));
   const smart = { id: 'smart:A', source: 'smart', metric: 'temps', label: 'sda', unit: 'C', value: 52, warning: 50, critical: 60 };
@@ -176,6 +191,11 @@ function testStorageCards() {
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
   assert(fsHtml.includes('20 bytes referenced · 80 bytes available'));
   assert(fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
+  context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: null, write_mbps: null }]);
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('Filesystem I/O'), 'unknown filesystem I/O is omitted');
+  context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: 0, write_mbps: 0 }]);
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('↑0.00 ↓0.00 MB/s'), 'known idle remains visible');
+
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
     pools: [{ name: '<tank>', state: 'ONLINE', size_bytes: 100, used_bytes: 90, free_bytes: 10, percent: 90, capacity_severity: 'critical' }],
     snapshots: [{ dataset: 'tank/library', status: 'unavailable', age_seconds: null, max_age_hours: 2, grace_minutes: 15 }] });
@@ -3114,6 +3134,27 @@ function testFansHeader() {
 }
 
 
+function testCardWidthChoices() {
+  const context = vm.createContext({ lsGet: () => JSON.stringify({ cpu: true, 'history:cpu': false, 'plugin-demo.queue': false }) });
+  evaluate(context, between(app, 'let cardWidthChoices', '// The same two-row layout'));
+  const card = (dataset, defaultWide = false) => {
+    const classes = new Set(defaultWide ? ['card-full-width'] : []), attrs = {};
+    return { dataset, attrs, classList: {
+      contains: c => classes.has(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c),
+    }, querySelector: () => ({ setAttribute: (k, v) => { attrs[k] = v; } }) };
+  };
+  const cpu = card({ cardId: 'cpu' }), history = card({ historyMetric: 'cpu' }, true);
+  const alarms = card({ cardId: 'hardware' }, true), plugin = card({ cardId: 'plugin-demo.queue' }, true);
+  [cpu, history, alarms, plugin].forEach(context.applyCardWidth);
+  assert.equal(cpu.attrs['aria-pressed'], 'true');
+  assert.equal(history.attrs['aria-pressed'], 'false', 'live and history widths are independent');
+  assert.equal(alarms.attrs['aria-pressed'], 'true', 'untouched cards use their default');
+  assert(plugin.classList.contains('card-width-normal'), 'saved width overrides a plugin default');
+  evaluate(context, 'cardWidthChoices = {};');
+  context.applyCardWidth(history);
+  assert.equal(history.attrs['aria-pressed'], 'true', 'reset returns to the default');
+}
+
 function testCpuCoreOrder() {
   const context = liveContext(['cpu-cores-sort']);
   const chart = { data: { labels: [], datasets: [{}] }, options: { scales: { x: { ticks: {} } } }, update() {} };
@@ -3133,7 +3174,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

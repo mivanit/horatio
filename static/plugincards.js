@@ -153,6 +153,7 @@ function renderPluginCard(card) {
   const title = String(card.title || card.id);
   el.querySelector('h2').textContent = title;
   el.classList.toggle('card-full-width', card.wide === true);
+  applyCardWidth(el);
   const historyBtn = el.querySelector('.history-btn');
   if (historyBtn) historyBtn.title = `Show ${title} history`;
   if (HISTORY_METRICS[domId]) HISTORY_METRICS[domId].name = title;

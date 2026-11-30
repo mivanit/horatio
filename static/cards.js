@@ -5,12 +5,41 @@ const CARD_HELP = {
   mail: 'Newest local system-mail subjects. Read full messages with mail(1) on the server. Mail is separate from hardware alarms.',
   disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
   'disk-drives': 'Read and write rates for each selected physical device. Solid lines show reads; dashed lines show writes. Device identities are independent of mount points.',
-  'drive-health': 'SMART health and self-test evidence for each physical drive. Test ages are lower bounds in powered-on days, not calendar days. Horatio reports tests; it never starts them. Last-observed evidence is not a current reading.',
+  'drive-health': 'SMART health and self-test evidence for each physical drive. Test ages are lower bounds in powered-on days, not calendar days. Horatio reports tests; it never starts them. Click the status badge for test details. Last-observed evidence is not a current reading. Capacity bars show the associated filesystem or pool, not physical block allocation; shared storage is not a per-disk total.',
   power: 'The bar shows distinct CPU/GPU components and, when a whole-machine meter is available, its remaining unattributed power. Overlapping meters and PSU inputs are never added together. All meter readings are listed below.',
-  'drive-usage': 'Filesystem capacity and independently measured filesystem I/O. ZFS datasets share pool space; pool capacity is shown on ZFS Pools.',
+  'drive-usage': 'Filesystem capacity and independently measured filesystem I/O. Missing I/O means no independent rate is known. ZFS datasets share pool space; pool capacity is shown on ZFS Pools.',
   network: 'Traffic across the selected interfaces. Overlapping virtual interfaces are excluded from the total unless explicitly selected.',
   'cpu-cores': 'Utilization per logical CPU core. Toggle between core number and highest usage; labels and tooltips always identify the original core.',
 };
+
+// Small, consistently sized SVGs keep every control on the same baseline.
+function cardIcon(name) {
+  const paths = {
+    drag: '<circle cx="6" cy="4" r="1"/><circle cx="12" cy="4" r="1"/><circle cx="6" cy="9" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="6" cy="14" r="1"/><circle cx="12" cy="14" r="1"/>',
+    history: '<path d="M4 4v10M14 4v10M4 9h10"/>',
+    close: '<path d="m5 5 8 8M13 5l-8 8"/>',
+    info: '<circle cx="9" cy="9" r="7"/><path d="M9 8v5M9 5v.5"/>',
+    refresh: '<path d="M15 4v4h-4M3 14v-4h4M4 6a6 6 0 0 1 10-1l1 3M14 12a6 6 0 0 1-10 1l-1-3"/>',
+    width: '<rect x="2" y="4" width="14" height="10" rx="1"/><path d="m6 7-2 2 2 2m6-4 2 2-2 2"/>',
+  };
+  return `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+}
+
+let cardWidthChoices;
+try { cardWidthChoices = JSON.parse(lsGet('cardWidths')) || {}; } catch { cardWidthChoices = {}; }
+if (typeof cardWidthChoices !== 'object' || Array.isArray(cardWidthChoices)) cardWidthChoices = {};
+function applyCardWidth(card) {
+  const choice = cardWidthChoices[card.dataset.cardId || `history:${card.dataset.historyMetric}`];
+  card.classList.toggle('card-width-wide', choice === true);
+  card.classList.toggle('card-width-normal', choice === false);
+  const wide = typeof choice === 'boolean' ? choice : card.classList.contains('card-full-width');
+  const button = card.querySelector('.card-width-btn');
+  if (button) {
+    button.setAttribute('aria-pressed', String(wide));
+    button.title = wide ? 'Use one column' : 'Use full width';
+    button.setAttribute('aria-label', button.title);
+  }
+}
 
 // The same two-row layout for static, plugin and history cards. Move existing
 // controls so their listeners, IDs and availability rules remain intact.
@@ -25,19 +54,25 @@ function setupCardControls(card, closeAction) {
   left.className = 'card-controls-left'; right.className = 'card-controls-right';
   toolbar.append(left, right);
   const drag = card.querySelector('.drag-handle') || document.createElement('div');
-  drag.className = 'drag-handle'; drag.title = 'Drag to reorder';
+  drag.className = 'drag-handle'; drag.title = 'Drag to reorder'; drag.innerHTML = cardIcon('drag');
   left.appendChild(drag);
-  header.querySelectorAll('.history-btn').forEach(button => left.appendChild(button));
+  header.querySelectorAll('.history-btn').forEach(button => {
+    const label = button.textContent.trim();
+    button.setAttribute('aria-label', label === 'H' ? `${name} history` : label);
+    button.innerHTML = cardIcon('history') + (label === 'H' ? '' : `<span>${escapeHtml(label)}</span>`);
+    left.appendChild(button);
+  });
   const close = card.querySelector('.history-close-btn') || document.createElement('button');
   if (!close.classList.contains('history-close-btn')) {
     close.className = 'card-hide-btn'; close.textContent = '×';
     close.title = 'Hide card; show it again from Cards';
     close.addEventListener('click', closeAction);
   }
+  close.innerHTML = cardIcon('close');
   close.setAttribute('aria-label', `Close ${name}`);
   left.appendChild(close);
   const info = document.createElement('button');
-  info.className = 'card-info-btn'; info.textContent = 'ⓘ';
+  info.className = 'card-info-btn'; info.innerHTML = cardIcon('info');
   info.title = `About ${name}`; info.setAttribute('aria-label', info.title);
   info.setAttribute('aria-expanded', 'false');
   const panel = document.createElement('div');
@@ -47,15 +82,25 @@ function setupCardControls(card, closeAction) {
   const existingInfo = header.querySelector('.info-icon');
   const explanation = document.createElement('p');
   explanation.textContent = existingInfo?.title || CARD_HELP[card.dataset.cardId]
-    || (card.dataset.historyMetric ? 'Recorded observations. Change the time range and use the legend to select traces. Missing readings remain gaps.'
-      : 'Current readings. History opens recorded observations when available. Refresh requests the latest available data.');
-  existingInfo?.remove(); panel.appendChild(explanation);
+    || (card.dataset.historyMetric ? 'Missing readings remain gaps. Use the legend to select traces.' : '');
+  existingInfo?.remove();
+  if (explanation.textContent) panel.appendChild(explanation);
   card.querySelectorAll('.card-note').forEach(note => panel.appendChild(note));
   info.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
     info.setAttribute('aria-expanded', String(!panel.hidden));
   });
+  info.hidden = !panel.childElementCount;
   left.appendChild(info);
+  const width = document.createElement('button');
+  width.className = 'card-width-btn'; width.innerHTML = cardIcon('width');
+  width.addEventListener('click', () => {
+    const key = card.dataset.cardId || `history:${card.dataset.historyMetric}`;
+    cardWidthChoices[key] = width.getAttribute('aria-pressed') !== 'true';
+    lsSet('cardWidths', JSON.stringify(cardWidthChoices));
+    applyCardWidth(card);
+  });
+  left.appendChild(width);
   let cache = header.querySelector('.cache-info');
   if (!cache) {
     cache = document.createElement('div'); cache.className = 'cache-info';
@@ -77,10 +122,14 @@ function setupCardControls(card, closeAction) {
     const refreshAge = document.createElement('span'); refreshAge.className = 'cache-time';
     cache.prepend(refreshAge);
   }
-  cache.querySelector('button')?.setAttribute('aria-label', `Refresh ${name}`);
+  const refresh = cache.querySelector('button');
+  refresh.innerHTML = cardIcon('refresh');
+  refresh.setAttribute('aria-label', `Refresh ${name}`);
+  refresh.title = `Refresh ${name}`;
   right.appendChild(cache);
   card.insertBefore(toolbar, header);
   header.after(panel);
+  applyCardWidth(card);
 }
 
 let cpuCoreRows = [];
@@ -469,6 +518,8 @@ function renderDriveHealth(data) {
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
     const tests = d.self_tests;
+    if (tests?.overdue && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-bad', 'test overdue');
+    else if (tests?.in_progress && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-muted', 'test running');
     let testSummary = '';
     if (tests) {
       const last = tests.last_long || tests.last_successful_long;
@@ -491,15 +542,22 @@ function renderDriveHealth(data) {
         over ? `+${d.grown_defect_list - base} over baseline ${base}` : `baseline ${base ?? '?'}`})</span>`);
     }
     info.filter(i => i.startsWith(`${d.device}: `) && !i.endsWith(': standby'))
-      .forEach(i => sub.push(escapeHtml(i.slice(d.device.length + 2))));
+      .forEach(i => {
+        const note = escapeHtml(i.slice(d.device.length + 2));
+        if (/self.test|long test/i.test(i)) testSummary += `<div class="drive-tile-sub">${note}</div>`;
+        else sub.push(note);
+      });
     if (d.error) sub.push(escapeHtml(d.error));
+    const detailId = `drive-tests-${encodeURIComponent(d.id || d.device)}`;
+    const expanded = document.getElementById(detailId)?.hidden === false;
     return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
       `<div class="drive-tile-main">` +
         `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
         `<span class="drive-tile-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span>` +
-        `<span>${temp}</span><span>${usage}</span><span>${verdict}</span>` +
+        `<span>${temp}</span><span>${usage}</span><span><button class="drive-test-toggle" aria-controls="${detailId}" aria-expanded="${expanded}" title="SMART status and test details">${verdict}</button></span>` +
       `</div>` +
-      testSummary +
+      `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
+      driveCapacityHTML(d, data) +
       (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
       `</div>`;
   });
@@ -538,6 +596,24 @@ function renderDriveRates(data = getCache('storageHealth')) {
     const io = !d.collector_only && liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
     el.textContent = `↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s`;
   }
+}
+
+// These are explicitly associated filesystem/pool bars, never a disk-used total.
+function driveCapacityHTML(drive, health) {
+  if (drive.collector_only || drive.health_status !== 'ok') return '';
+  const mounts = new Set((drive.holds || []).map(hold => hold.split(/ (?:->|→) /).at(-1)).filter(mount => mount.startsWith('/')));
+  const rows = (getFreshCache('drives', 120000) || [])
+    .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
+    .map(fs => ({ label: `${fs.mnt_point} · filesystem`, percent: fs.percent }));
+  if (health.zfs?.status === 'ok' && health.zfs.capacity_status === 'ok') {
+    for (const pool of health.zfs.pools || []) {
+      if ((drive.zfs_pools || []).includes(pool.name)) rows.push({ label: `${pool.name} · shared pool`, percent: pool.percent });
+    }
+  }
+  return rows.filter(row => Number.isFinite(row.percent) && row.percent >= 0 && row.percent <= 100).map(row =>
+    `<div class="drive-capacity"><div class="drive-usage-header"><span>${escapeHtml(row.label)}</span><span>${row.percent.toFixed(1)}%</span></div>`
+    + `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${row.percent}%;background:${getDriveUsageColor(row.percent)}"></div></div></div>`
+  ).join('');
 }
 
 // Click-to-copy handler for IP addresses
@@ -621,9 +697,8 @@ function renderDrives(data) {
         ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
         <div class="drive-usage-percent">${percent == null ? 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</div>
         <div class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</div>
-        <div class="mail-muted">Filesystem I/O: ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
-          ? `<span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)`
-          : escapeHtml(drive.io_status || 'unsupported') + ' (no current independent reading)'}</div>
+        ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
+          ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)</div>` : ''}
       </div>`;
     }).join('');
     updateCardNoData('drive-usage', true);

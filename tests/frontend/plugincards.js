@@ -69,6 +69,7 @@ function makeContext({ savedOrder = null } = {}) {
     updateCardNoData: (id, ok) => { calls.noData[id] = ok; },
     updateCardCritical: (id, on) => { calls.critical[id] = !!on; },
     updateCardWarning: (id, value) => { calls.warning[id] = value > 0; },
+    applyCardWidth() {},
     applyCardVisibility: () => { calls.visibility++; },
     registerCard: el => calls.registered.push(el.dataset.cardId),
     unregisterCard: id => calls.unregistered.push(id),
@@ -148,6 +149,7 @@ function testResetUsesTheInitialPluginPosition() {
   c.applyPluginCards(response([okCard(), okCard({ id: 'nas.r' })]));
   assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes']);
   c.document.getElementById = () => ({});
+  c.document.querySelectorAll = () => c.grid.children;
   c.lsRemove = () => {};
   c.DEFAULT_HISTORY_LENGTH = 60;
   c.resizeHistory = () => {};

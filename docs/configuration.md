@@ -552,9 +552,17 @@ A plugin card's id is `plugin-<entry>.<card>` (for example `plugin-nas.queue`), 
 a plugin entry that has not run yet shows as `plugin-<entry>`.
 
 Each card has a controls row: drag dots, History (when available), close, and
-Info on the left; time since the last successful refresh and Refresh on the right.
+Info (when there is an explanation) and a full-width toggle on the left; time
+since the last successful refresh and Refresh on the right. Width choices are
+remembered per card in this browser; Reset Layout restores the defaults. Alarms
+is full width by default. Cards in the same grid row share a height.
 The title and current values occupy the row beneath it. Source snapshot ages
 remain separate from refresh age. Info contains explanations and raw power meters.
+
+Physical-drive status badges open SMART test details. Capacity bars on that card
+show associated filesystems or shared pools, labeled accordingly; they are not
+physical allocation totals. Bars require a current association and a known
+capacity reading. Unknown filesystem I/O is omitted from the Filesystems card.
 
 **CPU Cores** switches between **Core order** and **Highest usage**. The browser
 remembers the choice; labels and tooltips always identify the original core.

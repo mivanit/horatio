@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Card controls use aligned SVG icons and a saved full-width toggle; Alarms is
+  full width by default and cards share their grid row's height. Drive status
+  badges expand test details, with associated filesystem/pool capacity bars below.
+  Unknown filesystem I/O and generic Info filler are omitted.
+
 - `/text`, `/api/history` and `/api/history/field/temps` no longer fail on a
   hand-edited history line whose `sensor_meta` is null or not an object; the
   reading is shown without its metadata. `/text` now applies a `temp_thresholds`
