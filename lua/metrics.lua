@@ -541,7 +541,7 @@ function M.network_io(rows)
         result.issues[1] = "Network readings unavailable"
     elseif not counted_any then
         result.issues[1] = selection.include and "No interface matches network_io.include"
-            or "No default route; set network_io.include"
+            or "No default-route interface to count; set network_io.include"
     end
     -- No counted interface leaves the total unknown, never a sum of every row.
     result.in_complete, result.out_complete = counted_any, counted_any

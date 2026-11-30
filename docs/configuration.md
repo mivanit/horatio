@@ -400,9 +400,9 @@ main table, lowest metric). Its records carry
 `include` replaces the default-route choice. Set it when:
 
 - the uplink is IPv6-only, since no IPv4 default route exists;
-- the uplink is PPPoE or a VLAN and hardware flow offloading is on. The
-  default-route interface is then a sub-interface whose counters miss offloaded
-  traffic; name the physical port instead;
+- the uplink is PPPoE or a VLAN and flow offloading (software or hardware) is
+  on. The default-route interface is then a sub-interface whose counters miss
+  offloaded traffic; name the physical port instead;
 - the total should cover something else, such as the LAN bridge.
 
 Without a default route and without `include`, the total is unavailable; while an
@@ -555,7 +555,13 @@ Each card has a controls row: drag dots, History (when available), close, and
 Info (when there is an explanation) and a full-width toggle on the left; time
 since the last successful refresh and Refresh on the right. Width choices are
 remembered per card in this browser; Reset Layout restores the defaults. Alarms
-is full width by default. Cards in the same grid row share a height.
+is full width by default.
+
+The browser also remembers its open history cards (range, unit, mode, min/max and
+place among the cards), which ⓘ panels, drive test details and folded Alarms
+sections are open, the CPU Cores order and the process table's sort. Reset Layout
+returns all of these to the defaults and closes the history cards. History trace
+selections (legend clicks) are not saved. Cards in the same grid row share a height.
 The title and current values occupy the row beneath it. Source snapshot ages
 remain separate from refresh age. Info contains explanations and raw power meters.
 

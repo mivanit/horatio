@@ -9,6 +9,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   use 10-second steps below a minute, then whole minutes. Filesystem labels and
   percentages share a baseline; physical-drive rates align beside model/capacity.
 
+- The browser remembers more of the page across reloads: open history cards (with
+  their range, unit, mode and min/max choices, and their place among the cards),
+  which ⓘ panels, drive test details and folded Alarms sections are open, and the
+  process table's sort. Reset Layout clears all of it along with the card order,
+  visibility and widths, and closes the history cards.
+
 - Every card's ⓘ now has an explanation; plugin cards say which script makes them,
   how often it runs and where the failure report is. Plugin cards have no refresh
   button (the page cannot make a script run sooner), and their buttons are named

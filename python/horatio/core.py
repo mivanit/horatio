@@ -390,7 +390,12 @@ def _atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
     temporary: Path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     descriptor: int = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(descriptor, "wb") as output:
+        try:
+            output: BinaryIO = os.fdopen(descriptor, "wb")
+        except BaseException:
+            os.close(descriptor)  # fdopen owns it only once it returns
+            raise
+        with output:
             output.write(data)
             output.flush()
             os.fsync(output.fileno())
