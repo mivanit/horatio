@@ -353,6 +353,21 @@ def test_plugin_card_end_to_end(live_server: str) -> None:
         ("card/itest.probe", "warning")
     ]
     assert alarms["sources"]["plugin_cards"]["status"] == "ok"
+    # The plugin callback records an occurrence without waiting for the 30 s tracker.
+    while True:
+        events = httpx.get(
+            f"{live_server}/api/alarms/history?hours=1", timeout=30
+        ).json()["events"]
+        raised = [
+            e
+            for e in events
+            if e.get("source") == "plugin_cards" and e.get("event") == "raised"
+        ]
+        if raised or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    assert raised and raised[0]["key"] == "card/itest.probe"
+    assert raised[0]["initial_severity"] == "warning"
     text: str = httpx.get(f"{live_server}/text?style=simple", timeout=30).text
     assert text.isascii()
     assert "Probe" in text and "load ? limit" in text

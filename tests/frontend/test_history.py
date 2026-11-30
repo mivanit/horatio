@@ -66,6 +66,7 @@ let configBody = null;
             "async function refreshAllHistory",
             "document.getElementById('refresh-history-btn')?.addEventListener",
         )
+        + between(src, "function historyButtonMetrics", "function openCardHistory")
         + between(cfg_src, "// Ceilings (MB/s)", "// Read a CSS custom property")
         + between(cfg_src, "async function loadConfig", "// Update card warning state")
         + r"""

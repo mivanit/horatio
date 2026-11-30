@@ -493,8 +493,8 @@ def storage_check(
                     "",
                 )
             )
-        if "name,guid,used,available,referenced,quota,refquota" in args:
-            return 0, "tank/library\t9\t100\t800\t50\t0\t0\n", ""
+        if "name,guid,used,available,referenced,quota,refquota,usedbysnapshots" in args:
+            return 0, "tank/library\t9\t100\t800\t50\t0\t0\t20\n", ""
         if "filesystem,volume" in args:
             assert args[-2:] == ["-o", "name"]
             return (
@@ -546,6 +546,7 @@ def test_snapshot_policies_include_volumes_without_filesystem_space(
     )
     assert summary["datasets_status"] == "ok"
     assert [d["name"] for d in summary["datasets"]] == ["tank/library"]
+    assert summary["datasets"][0]["usedbysnapshots_bytes"] == 20
     statuses = {s["dataset"]: s["status"] for s in summary["snapshots"]}
     if failure == "targets":
         assert set(statuses.values()) == {"unavailable"}

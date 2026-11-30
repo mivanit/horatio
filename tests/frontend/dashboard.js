@@ -150,17 +150,18 @@ function testStorageCards() {
     'after a reload, the details this browser left open are open');
   context.panelOpen = () => false;
   context.dataCache.drives = { lastUpdate: Date.now(), data: [
-    { mnt_point: '/data', mounts: ['/data', '/alias'], fs_type: 'ext4', percent: 42 },
+    { id: 'fs:data', mnt_point: '/data', mounts: ['/data', '/alias'], fs_type: 'ext4', percent: 42, used: 42 * 1024**3, size: 100 * 1024**3 },
     { mnt_point: '/other', fs_type: 'ext4', percent: 91 },
   ] };
   const attached = { ...physical, holds: ['md0 -> /data', '/alias'], zfs_pools: ['tank'] };
-  const capacity = { zfs: { status: 'ok', capacity_status: 'ok', pools: [{ name: 'tank', percent: 70 }, { name: 'other', percent: 99 }] } };
+  const capacity = { zfs: { status: 'ok', capacity_status: 'partial', pools: [{ id: 'zpool:tank', name: 'tank', percent: 70, used_bytes: 70 * 1024**3, size_bytes: 100 * 1024**3 }, { name: 'other', percent: 99 }] } };
   const bars = context.driveCapacityHTML(attached, capacity);
-  assert(bars.includes('/data · filesystem') && bars.includes('tank · shared pool'));
+  assert(bars.includes('/data') && bars.includes('tank (pool)'));
+  assert(bars.includes('42.0 / 100.0 GiB') && bars.includes('70.0 / 100.0 GiB'));
   assert.equal((bars.match(/class="drive-capacity"/g) || []).length, 2, 'mount aliases do not duplicate bars and unrelated storage is excluded');
   assert(!bars.includes('91.0%') && !bars.includes('99.0%'));
   assert.equal(context.driveCapacityHTML({ ...attached, collector_only: true }, capacity), '');
-  assert.equal(context.driveCapacityHTML({ ...attached, health_status: 'stale' }, capacity), '');
+  assert.equal(context.driveCapacityHTML({ ...attached, health_status: 'stale' }, capacity), bars, 'fresh capacity does not depend on SMART freshness');
   context.dataCache.drives.lastUpdate = 1;
   assert.equal(context.driveCapacityHTML(attached, { zfs: { status: 'stale' } }), '', 'stale capacities are omitted');
 
@@ -193,10 +194,11 @@ function testStorageCards() {
   assert(context.elements.get('drive-health-content').innerHTML.includes('Last observed test'));
   assert(!critical['drive-health'] && warnings['drive-health'], 'old evidence is visible without being a current verdict');
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
-    used: 20, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
+    used: 20, dataset_used_bytes: 30, usedbysnapshots_bytes: 10, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
   assert(fsHtml.includes('20 bytes referenced') && fsHtml.includes('80 bytes available'));
-  assert(fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
+  assert(!fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
+  assert(fsHtml.includes('30 bytes used') && fsHtml.includes('available (shared)') && fsHtml.includes('10 bytes in snapshots'));
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: null, write_mbps: null }]);
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('Filesystem I/O'), 'unknown filesystem I/O is omitted');
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: 0, write_mbps: 0 }]);
@@ -282,6 +284,25 @@ function testDiskAccountingHistory() {
   assert.equal(renamed.data.datasets[0].sensorKey, reads[1].sensorKey, 'device selection keys survive renaming');
   assert.notEqual(renamed.data.datasets[0].sensorKey, renamed.data.datasets[1].sensorKey);
   assert.equal(context.extractHistoryValue({ zfs: { status: 'stale', pools: [{ percent: 90 }] } }, 'zfs').length, 0);
+  const dsRecord = { zfs: { status: 'ok', datasets_status: 'ok', datasets: [{
+    id: 'zfs:42', name: 'tank/library', used_bytes: 3 * 1024**3, referenced_bytes: 2 * 1024**3,
+    usedbysnapshots_bytes: 1024**3,
+  }] } };
+  const ds = context.extractHistoryValue(dsRecord, 'zfs-datasets')[0];
+  assert.equal(ds.name, 'tank/library');
+  assert.equal(ds.used_gb, 3); assert.equal(ds.referenced_gb, 2); assert.equal(ds.snapshots_gb, 1);
+  assert.equal(context.extractHistoryValue({ zfs: { ...dsRecord.zfs, status: 'stale' } }, 'zfs-datasets').length, 0);
+  const fillRecord = { physical_drives: [{ id: 'wwid:sdc', name: 'sdc', zfs_pools: ['tank'] }],
+    zfs: { status: 'ok', capacity_status: 'partial', pools: [{ id: 'zpool:42', name: 'tank', percent: 25,
+      used_bytes: 1024**3, size_bytes: 4 * 1024**3 }] } };
+  const fills = context.extractHistoryValue(fillRecord, 'physical-drive-fill');
+  assert.equal(fills.length, 1); assert.equal(fills[0].name, 'sdc · tank (pool)');
+  assert.equal(fills[0].used_gb, 1); assert.equal(fills[0].size_gb, 4); assert.equal(fills[0].percent, 25);
+  fillRecord.physical_drives[0].name = 'renamed';
+  assert.equal(context.extractHistoryValue(fillRecord, 'physical-drive-fill')[0].id, fills[0].id);
+  evaluate(context, between(config, 'function formatBytes', 'function formatNetworkRate'));
+  assert.equal(context.formatBytes(1024**3), '1.0 GiB');
+  assert.equal(context.formatBytes(1024**2), '1.0 MiB');
 
 }
 
@@ -782,7 +803,7 @@ function testGpuInfoUnavailableReadings() {
   assert(html().includes('GPU 0: NVIDIA A100'));
   assert(html().includes('Util: --%'));
   assert(html().includes('Temp: 55°C'));
-  assert(html().includes('Mem: 12.0 / 24.0 GB'));
+  assert(html().includes('Mem: 12.0 / 24.0 GiB'));
   context.gpu = { ok: true, data: [{ gpu_id: 'nvidia0', proc: null, mem: 50 }] };
   context.tickGpu();
   assert.equal(context.elements.get('gpu-mem-used-0').textContent, '12.0');
@@ -793,12 +814,12 @@ function testGpuInfoUnavailableReadings() {
       memory_used: unavailable, memory_total: unavailable }]);
     assert(html().includes('Util: --%'));
     assert(html().includes('Temp: --°C'));
-    assert(html().includes('Mem: -- / -- GB'));
+    assert(html().includes('Mem: -- / -- GiB'));
   }
   context.renderGpuInfo([{ ...info, utilization: 0, temperature: 0, memory_used: 0 }]);
   assert(html().includes('Util: 0%'));
   assert(html().includes('Temp: 0°C'));
-  assert(html().includes('Mem: 0.0 / 24.0 GB'), 'genuine zeros remain visible');
+  assert(html().includes('Mem: 0.0 / 24.0 GiB'), 'genuine zeros remain visible');
   assert.deepEqual(context.errors, []);
 }
 
@@ -1238,19 +1259,19 @@ function testPowerFromHwmonAndTotals() {
   const bar = () => context.elements.get('power-bar').innerHTML;
   const meters = () => context.elements.get('power-readings').innerHTML;
   assert(bar().includes('CPU (est.)') && meters().includes('independent reading'), 'distinct components share a bar; meter details remain available');
-  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W');
   assert.equal((bar().match(/class="power-bar"/g) || []).length, 1, 'one segmented power bar');
   assert(!bar().includes('class="power-psu"'), 'no PSU marker without a configured capacity');
   // The approved fallback warns on known CPU/GPU parts without inventing a total.
   context.thresholds.power_psu_watts = 430;
   context.thresholds.power_warn_fraction = 300 / 430;
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W');
   assert.equal(context.elements.get('power-value').className, 'value');
   context.sensors.data[0].value = 310;
   context.tickTemps();
   assert.equal(context.elements.get('power-value').className, 'value text-warning', 'known parts alone can exceed the configured PSU warning');
-  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
+  assert.equal(context.elements.get('power-value').textContent, '≥ 310 W');
   // A PSU rating equal to the bar's fixed scale sits at the right edge, inside
   // the clipped bar rather than just past it.
   context.thresholds.power_max_watts = 430;
@@ -1313,16 +1334,16 @@ function testPowerFromHwmonAndTotals() {
   snapshot.power_rows = [];
   context.sensors.data = context.sensors.data.filter(s => s.type !== 'power' || !s.total);
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable', 'without a measured total, total stays unavailable');
+  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W', 'known components are a lower bound, not a measured total');
   delete snapshot.power_rows;
   snapshot.power = [{ label: 'PS1 Input Power', value: 100, reading: '100 Watts' }];
   context.tickTemps();
-  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable', 'older collectors without role flags are conservative too');
-  // Only PSU input left: nothing can be drawn, and the card says so instead of
-  // an empty bar under a "measured components" caption.
+  assert.equal(context.elements.get('power-value').textContent, '≥ 64 W', 'unclassified PSU inputs do not inflate the known subtotal');
+  // Only PSU input left: keep the compact bar, but do not imply a known total.
   context.sensors.data = context.sensors.data.filter(s => s.type !== 'power');
   context.tickTemps();
-  assert(bar().includes('No per-part breakdown') && !bar().includes('class="power-bar"'), bar());
+  assert(bar().includes('class="power-bar"') && !bar().includes('No per-part breakdown'), bar());
+  assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
   assert(meters().includes('PS1 Input Power'), 'the individual reading remains on the card');
   context.sensors.data.find(s => s.type === 'fan_speed').id = '@platform/controller0/acme/fan1';
   context.tickTemps();
@@ -2752,6 +2773,9 @@ async function testHistoryCapabilities() {
     between(config, '// Endpoint discovery:', '// Helper to fetch with error tracking') +
     between(app, 'function showAllHistory', '// Hide all history cards') +
     between(app, 'function historyErrorHTML', '// Extract metric value'));
+  for (const metric of ['drive-usage', 'zfs', 'physical-drive-fill', 'zfs-datasets']) {
+    assert.equal(evaluate(context, `HISTORY_METRICS['${metric}'].fieldSelect[0].unit`), ' GiB', 'space charts default to absolute sizes');
+  }
   const metrics = ['cpu', 'cpu_cores', 'memory', 'network', 'temps', 'load', 'swap', 'drive-usage', 'ping'];
   const endpoints = ['/history', '/history/field/temps', '/4/cpu', '/4/percpu', '/4/mem', '/4/network',
     '/4/sensors', '/4/load', '/4/memswap', '/4/fs', '/ping'];
@@ -2920,12 +2944,13 @@ async function testAlarmHistory() {
     historyCards: cards, fetch: () => { recordings++; return Promise.resolve(); },
     createHistoryCard: metric => { opened.push(metric); cards.set(metric, {}); },
     removeHistoryCard: metric => { closed.push(metric); cards.delete(metric); }, saveHistoryCards() {} });
-  evaluate(clickContext, between(app, '// Set up history button handlers', '// Set up global history controls'));
+  clickContext.historyMetricAvailable = () => true;
+  evaluate(clickContext, between(app, 'function historyButtonMetrics', '// Set up global history controls'));
   // Match the actual rendered attributes: an unconditional closest() stub hid
   // the text button's mismatch with the old class-based delegation selector.
   const clickButton = markup => {
     const attrs = Object.fromEntries([...markup.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
-    const button = { dataset: { historyMetric: attrs['data-history-metric'] } };
+    const button = { dataset: { historyMetric: attrs['data-history-metric'], historyOptions: attrs['data-history-options'] } };
     handler({ target: { closest: selector => {
       const match = selector.match(/^(\w+)?(?:\.([\w-]+))?(?:\[([\w-]+)\])?$/);
       assert(match, `unsupported button selector: ${selector}`);
@@ -2947,6 +2972,30 @@ async function testAlarmHistory() {
   clickButton(index.match(/<button[^>]*data-history-metric="cpu"[^>]*>/)[0]);
   assert.equal(opened.at(-1), 'cpu');
   assert.equal(recordings, 1, 'numeric history keeps its record-on-open behavior');
+  let menu;
+  clickContext.createDropdownPicker = (_, options) => { menu = options; };
+  clickContext.HISTORY_METRICS = {
+    'drive-usage': {name: 'Filesystems'}, 'zfs-datasets': {name: 'ZFS Datasets'},
+    'physical-drive-fill': {name: 'Physical Drive Fill'}, 'physical-drives': {name: 'Physical Drives'},
+  };
+  const filesystemButton = index.match(/<button[^>]*data-history-metric="drive-usage"[^>]*>/)[0];
+  clickButton(filesystemButton);
+  assert.deepEqual(plain(menu.options).map(o => o.value), ['drive-usage', 'zfs-datasets']);
+  assert.equal(recordings, 1, 'opening the menu does not record history');
+  menu.onSelect('zfs-datasets');
+  assert.equal(opened.at(-1), 'zfs-datasets');
+  clickButton(filesystemButton);
+  assert.equal(menu.options[1].checked, true, 'open chart is checked');
+  menu.onSelect('zfs-datasets');
+  assert.equal(closed.at(-1), 'zfs-datasets');
+  clickButton(index.match(/<button[^>]*data-history-metric="physical-drive-fill"[^>]*>/)[0]);
+  assert.deepEqual(plain(menu.options).map(o => o.value), ['physical-drive-fill', 'physical-drives']);
+  menu.onSelect('physical-drive-fill');
+  assert.equal(opened.at(-1), 'physical-drive-fill');
+  clickContext.historyMetricAvailable = metric => metric === 'drive-usage';
+  clickButton(filesystemButton);
+  assert.equal(opened.at(-1), 'drive-usage', 'single supported metric opens directly on Lua');
+
 }
 
 async function testAlarmHistoryRefresh() {
@@ -3058,6 +3107,12 @@ function testModernAlarmPresentation() {
   assert(!context.alarmAction(heldPool, current).enabled);
   assert.equal(context.alarmAction({ source: 'state', key: 'fan/x', kind: 'held', since, unchecked_since: since + 1 }, current).label, 'Close unchecked alarm');
   current.sources.dashboard.status = 'ok';
+  current.latched = [{ source: 'plugin_cards', key: 'card/nas.jobs', text: 'Queue was full', since, cleared_at: since + 10 }];
+  context.renderHardware({});
+  assert(html().includes('Cleared, not closed') && html().includes('Close cleared alarm'));
+  const closure = context.alarmAction({ ...current.latched[0], kind: 'latched' }, current);
+  assert(closure.enabled && closure.action === 'retire');
+  current.latched = [];
   const removed = {source: 'state', key: 'journal/old', since, kind: 'last_known', retirement: 'collector'};
   assert(context.alarmAction(removed, current).enabled, 'confirmed collector removal uses retirement');
   current.sources.state.expected = true;

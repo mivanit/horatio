@@ -171,11 +171,15 @@ function testRowsReadEveryResponse() {
   const card = rows => okCard({ widgets: [{ type: 'rows', title: 'Workers', rows }] });
   c.applyPluginCards(response([card([{ label: 'Worker', text: 'idle', level: 'ok' }])]));
   const part = view(c, 'nas.q').parts[0];
+  assert(!body(c, 'nas.q').includes('text-success'), 'ok row text stays plain');
   c.applyPluginCards(response([card([{ label: 'New worker', text: 'busy', level: 'critical' }, { label: 'Queue', text: '12' }])]));
   assert.equal(view(c, 'nas.q').parts[0], part, 'content changes keep the same DOM part');
   assert(body(c, 'nas.q').includes('busy') && body(c, 'nas.q').includes('New worker'));
   assert(body(c, 'nas.q').includes('svc-down') && body(c, 'nas.q').includes('Queue'));
+  assert(body(c, 'nas.q').includes('svc-name text-error') && body(c, 'nas.q').includes('svc-state text-error'));
   assert(!body(c, 'nas.q').includes('idle'));
+  c.applyPluginCards(response([card([{ label: 'Worker', text: 'slow', level: 'warning' }])]));
+  assert(body(c, 'nas.q').includes('svc-name text-warning') && body(c, 'nas.q').includes('svc-state text-warning'));
   c.applyPluginCards(response([card([])]));
   assert(!body(c, 'nas.q').includes('New worker'), 'removed rows disappear');
 }

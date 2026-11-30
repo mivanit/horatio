@@ -68,6 +68,12 @@ def isolated_app(
     # The host checks read this machine's /run and NVIDIA driver; tests that want
     # them call hostcheck's functions with a fake tree instead.
     monkeypatch.setattr(hostcheck, "host_findings", hostcheck.Findings)
+
+    async def no_filesystem_probe() -> None:
+        pass
+
+    monkeypatch.setattr(system, "refresh_filesystem_capacity", no_filesystem_probe)
+    monkeypatch.setattr(system, "filesystem_capacity_findings", hostcheck.Findings)
     # Likewise zpool and lsblk; tests/unit/test_zfs.py calls zfs.zfs_findings itself.
     monkeypatch.setattr(
         system,
