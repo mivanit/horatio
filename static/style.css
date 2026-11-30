@@ -1446,20 +1446,13 @@ a.svc-label:hover { text-decoration: underline; }
   .grid { grid-template-columns: repeat(min(2, var(--grid-columns, 3)), minmax(0, 1fr)); width: 100%; }
 }
 @media (max-width: 900px) {
+  /* Set columns directly so the inline --grid-columns choice cannot shrink cards. */
   .grid { grid-template-columns: minmax(0, 1fr); width: 100%; }
   .card-toolbar .card-width-btn { display: none; }
 }
 
 /* Mobile/narrow viewport toolbar layout */
 @media (max-width: 600px) {
-  /* Collapse to a single full-width column regardless of the chosen count.
-     This sets grid-template-columns directly, so it wins over the inline
-     --grid-columns variable cards.js sets. */
-  .grid {
-    grid-template-columns: minmax(0, 1fr);  /* 1fr's minimum is its content: the wide tables */
-    width: 100%;
-  }
-
   .top-controls {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
@@ -1480,11 +1473,6 @@ a.svc-label:hover { text-decoration: underline; }
     grid-row: 3;
     justify-content: center;
     gap: 8px;
-  }
-
-  /* The grid is one column here, so there is no width to choose. */
-  .card-toolbar .card-width-btn {
-    display: none;
   }
 
   .history-controls-group {

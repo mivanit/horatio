@@ -77,9 +77,12 @@ and checks its SHA-256. For a fresh checkout, build the demo once with
 `HORATIO_CHARTJS=/tmp/horatio-demo/static/chart.umd.min.js`. The test itself never
 downloads dependencies or accesses real metrics.
 
-Every discovered theme is checked at desktop and phone widths, including live,
-history and plugin charts, picker entries, keyboard focus, overflow, and motion
-preferences. Classic frame geometry and Ripple's low-cost/reduced-transparency
+Every discovered theme is checked at 360, 420, 768, 1024 and 1480px widths,
+including live, history and plugin charts, actual stylesheet loading, picker
+entries, keyboard focus, overflow, warning/error states, and motion preferences.
+The grid uses one column through 900px and at most two through 1200px, preserving
+a saved one-column choice and restoring the requested count on larger screens.
+Classic frame geometry, its status field and focus ring, and Ripple's low-cost/reduced-transparency
 behavior have dedicated checks. Screenshots and a JSON report go under pytest's
 temporary test directory; `-s` prints its location. Screenshots aid review;
 assertions check behavior and geometry rather than comparing time-varying pixels.

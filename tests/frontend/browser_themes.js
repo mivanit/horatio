@@ -156,6 +156,16 @@ async function main() {
     for (const [width, height] of [[360, 740], [768, 1024], [1024, 900]]) {
       await viewport(width, height);
       checkLayout(await layout(), `${theme} ${width}px`);
+      if (width === 1024) {
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('.grid')).gridTemplateColumns.split(' ').length"), 2, theme + ': tablet caps columns at two');
+        assert(await evaluate(`(() => {
+          const grid = document.querySelector('.grid'), original = grid.style.getPropertyValue('--grid-columns');
+          grid.style.setProperty('--grid-columns', '1');
+          const count = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+          grid.style.setProperty('--grid-columns', original);
+          return count === 1;
+        })()`), theme + ': tablet preserves a one-column preference');
+      }
     }
     await viewport(420, 900);
 
