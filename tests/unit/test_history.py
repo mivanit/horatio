@@ -886,3 +886,21 @@ def test_history_window_cache_unit() -> None:
             assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 3
             assert server._history_cache["window"] is None
             assert len(server._read_history_cached(2)[0]) == 13 and len(parses) == 4
+
+
+def test_temperature_side_history_preserves_collection_coverage() -> None:
+    import server
+
+    record = {
+        "timestamp": "2026-11-29T00:00:00Z",
+        "temps": {"sensor": 40},
+        "sensor_schema": 1,
+        "sensor_meta": {"temps": {"sensor": {"label": "CPU"}}},
+        "collection": {"failed": {"smart": "unavailable"}, "samples": 2},
+    }
+    with patch.object(
+        server, "_read_history_cached", return_value=([record], 0, False, 0.0)
+    ):
+        body = json.loads(bytes(asyncio.run(server.get_history_field("temps")).body))
+    assert body["records"][0]["collection"] == record["collection"]
+    assert body["records"][0]["sensor_meta"] == record["sensor_meta"]

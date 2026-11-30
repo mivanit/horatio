@@ -133,7 +133,7 @@ package.loaded.nixio = nil
 check(#drives == 3, "long and short device names survive df parsing; tmpfs stays excluded")
 check(drives[1].device_name == "/dev/dm-0" and drives[1].mnt_point == "/mnt/data"
     and drives[1].size == 8589934592 and drives[1].used == 4294967296
-    and drives[1].percent == 50,
+    and drives[1].percent == 50 and drives[1].free == 4294967296,
     "long device retains identity, mount and exact 8 GiB capacity")
 check(drives[2].device_name == "/dev/mmcblk0p1" and drives[2].mnt_point == "/",
     "short device parsing is unchanged")

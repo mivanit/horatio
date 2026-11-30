@@ -333,9 +333,11 @@ def test_backup_late_and_never_fired(tmp_path: Path) -> None:
     # Up for an hour: only a Persistent=true timer would know its last trigger.
     state = collect(tmp_path / "new", never)[0]
     assert state["alarms"] == []
-    assert state["info"] == ["backup: b.timer has not fired since boot (1h ago)"]
+    assert state["info"] == ["backup: b.timer has no trigger since first observation"]
     state = collect(tmp_path / "old", {**never, "uptime": "180000.0 1.0\n"})[0]
-    assert state["alarms"] == ["backup: b.timer has no observed trigger for 30h"]
+    assert state["alarms"] == [], (
+        "installation on an old host starts its own grace period"
+    )
 
 
 def test_missing_sensors_snapshot(tmp_path: Path) -> None:
@@ -366,6 +368,8 @@ def test_failed_units_and_journal_errors(tmp_path: Path) -> None:
         "hours": 24,
         "count": 1,
         "distinct": ["service exit signal"],
+        "distinct_count": 1,
+        "distinct_truncated": False,
     }
 
 
@@ -1171,7 +1175,7 @@ def test_zfs_member_holds_are_pool_membership(tmp_path: Path) -> None:
 
 
 def test_backup_observation_survives_reboot(tmp_path: Path) -> None:
-    stamp = int(time.time()) - 31 * 3600
+    stamp = int(time.time())
     files: dict[str, str | None] = {
         "tmp/backup-timer.name": "b.timer",
         "tmp/backup-timer.txt": "",
@@ -1180,9 +1184,16 @@ def test_backup_observation_survives_reboot(tmp_path: Path) -> None:
     }
     first = collect(tmp_path, files)[0]
     assert not first["alarms"]
+    # Advance persisted observation evidence, without changing the process clock.
+    first["backup"]["first_observed"] -= 31 * 3600
     later = collect(
         tmp_path,
-        {**files, "tmp/capture-start": str(stamp + 31 * 3600), "uptime": "60 60"},
+        {
+            **files,
+            "out/state.json": json.dumps(first),
+            "boot_id": "boot-2",
+            "uptime": "60 60",
+        },
     )[0]
     assert "backup/never" in keys(later)
     assert later["backup"]["first_observed"] == first["backup"]["first_observed"]
@@ -1197,3 +1208,90 @@ def test_journal_evidence_beyond_initial_ui_limit(tmp_path: Path) -> None:
     assert len(state["alarm_items"]) == 12
     assert all(item.get("evidence") for item in state["alarm_items"])
     assert not state["alarm_hidden"]
+
+
+def test_successful_long_test_survives_rollover_and_sleep(tmp_path: Path) -> None:
+    report = {
+        "serial_number": "S1",
+        "model_name": "drive",
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 200},
+        "ata_smart_self_test_log": {
+            "standard": {
+                "count": 1,
+                "table": [
+                    {
+                        "type": {"value": 2},
+                        "status": {"value": 0},
+                        "lifetime_hours": 100,
+                    }
+                ],
+            }
+        },
+    }
+    first = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})[0]
+    success = first["drives"][0]["self_tests"]["last_successful_long"]
+    assert success["observed_at"] == first["ts"]
+    for rc in (3, 2):
+        sleeping = collect(tmp_path, {**smart(tmp_path, "sda", rc, {})})[0]
+        assert sleeping["smart_long_tests"] == first["smart_long_tests"]
+    report["ata_smart_self_test_log"]["standard"] = {"count": 0}
+    report["power_on_time"]["hours"] = 500
+    rolled = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})[0]
+    tests = rolled["drives"][0]["self_tests"]
+    assert tests["last_successful_long"] == success
+    assert tests["age_powered_hours"] == 400 and tests["overdue"]
+    assert covered(rolled, "smart/S1/long-test-overdue")
+    # A reset must not start producing a plausible age when the counter catches up.
+    for hours in (20, 600):
+        report["power_on_time"]["hours"] = hours
+        reset = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})[0]
+        assert reset["drives"][0]["self_tests"]["age_powered_hours"] is None
+    # Neither a different model with a reused serial nor duplicate serials can inherit.
+    report["model_name"] = "replacement"
+    changed = collect(tmp_path, {**smart(tmp_path, "sda", 0, report)})[0]
+    assert changed["drives"][0]["self_tests"]["last_successful_long"] is None
+    report["model_name"] = "drive"
+    duplicate = collect(
+        tmp_path,
+        {**smart(tmp_path, "sda", 0, report), **smart(tmp_path, "sdb", 0, report)},
+    )[0]
+    assert all(
+        d["self_tests"]["last_successful_long"] is None for d in duplicate["drives"]
+    )
+
+
+def test_backup_trigger_during_capture_is_not_future(tmp_path: Path) -> None:
+    now = int(time.time())
+    files = {
+        "tmp/capture-start": str(now - 90),
+        "tmp/backup-timer.name": "b.timer",
+        "tmp/backup-timer.txt": str(now - 5),
+    }
+    state = collect(tmp_path, {**files})[0]
+    assert state["backup"]["age_hours"] == 0
+    assert covered(state, "backup/overdue")
+    future = collect(tmp_path, {**files, "tmp/backup-timer.txt": str(now + 10)})[0]
+    assert future["backup"]["age_hours"] is None
+    assert not covered(future, "backup/overdue")
+
+
+def test_journal_diagnostics_are_bounded_without_losing_overflow_keys(
+    tmp_path: Path,
+) -> None:
+    messages = [
+        f"error {chr(65 + i // 26)}{chr(65 + i % 26)} " + "x" * 3000 for i in range(140)
+    ]
+    state = collect(
+        tmp_path,
+        {
+            "tmp/journal-err.txt": "".join(
+                journal_line("24T01:00:00", "app", m) for m in messages
+            )
+        },
+    )[0]
+    assert state["journal_errors"]["distinct_count"] == 140
+    assert state["journal_errors"]["distinct_truncated"]
+    assert len(state["journal_errors"]["distinct"]) == 128
+    assert all(len(m) <= 2000 for m in state["journal_errors"]["distinct"])
+    assert len(state["alarm_hidden"]) == 12

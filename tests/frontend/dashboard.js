@@ -58,7 +58,7 @@ function liveContext(ids) {
     updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCardWarning() {},
     console: { error: (...args) => errors.push(args.map(String).join(' ')) },
     performance: { now: () => 0 }, requestAnimationFrame: callback => callback(500),
-    dashboardConfig: {},
+    dashboardConfig: {}, escapeHtml: String,
   });
   evaluate(context,
     between(charts, '// Data stores', '// Generate time labels') +
@@ -142,6 +142,8 @@ function testStorageCards() {
   assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
   assert(physicalHtml.includes('OVERDUE') && physicalHtml.includes('aborted'));
   assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
+  context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, self_tests: { last_long: null, last_successful_long: { result: 'passed' }, age_powered_hours: 200, max_days: 7, overdue: true } }] });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('Last observed successful long test: passed'));
   const smart = { id: 'smart:A', source: 'smart', metric: 'temps', label: 'sda', unit: 'C', value: 52, warning: 50, critical: 60 };
   const withTemperature = { ...physical, temperature_c: 52 };
   const renderTemperature = (measurements, drive = withTemperature) => {
@@ -158,8 +160,16 @@ function testStorageCards() {
   assert(!renderTemperature([smart], { ...withTemperature, temperature_c: null }).includes('52 °C'), 'a replaced or stale drive cannot inherit the sensor temperature');
   assert(!renderTemperature([]).includes('52 °C'), 'an empty normalized source is authoritative');
   assert(renderTemperature(undefined).includes('class="text-bad">52 °C'), 'old-server fallback uses the same 50°C warning');
-  context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, health_status: 'missing', self_tests: null }] });
+  context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, passed: null, health_status: 'missing', self_tests: null }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('health missing'), 'hardware remains visible without the root collector');
+  context.renderDriveHealth({ status: 'missing', expected: true, physical_drives: [] });
+  assert(warnings['drive-health'], 'an expected collector with no snapshot still warns');
+  context.renderDriveHealth({ status: 'missing', expected: false, physical_drives: [{ ...physical, passed: null, health_status: 'missing', self_tests: null }] });
+  assert.equal(warnings['drive-health'], 0, 'an unconfigured collector is neutral');
+  context.renderDriveHealth({ status: 'stale', physical_drives: [{ ...physical, passed: false, health_status: 'stale' }] });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('last observed: FAILED'));
+  assert(context.elements.get('drive-health-content').innerHTML.includes('At last observation'));
+  assert(!critical['drive-health'] && warnings['drive-health'], 'old evidence is visible without being a current verdict');
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
     used: 20, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
@@ -235,6 +245,15 @@ function testDiskAccountingHistory() {
   const legacy = context.extractHistoryValue({ drives: [{ mount: '/a', used_gb: 4 }] }, 'drive-usage');
   assert.notEqual(legacy[0].id, extracted[0].id);
   assert.equal(context.extractHistoryValue({ filesystems: [] }, 'drive-usage').length, 0);
+  const partial = context.extractHistoryValue({ zfs: { capacity_status: 'partial', pools: [{ name: 'full', percent: 90, used_bytes: 1024**3 }, { name: 'bad', percent: null }] } }, 'zfs');
+  assert.equal(partial[0].percent, 90);
+  assert.equal(partial[0].used_gb, 1);
+  assert.equal(partial[1].percent, null);
+  const staleAge = context.extractHistoryValue({ physical_drives: [{ health_status: 'stale', self_tests: { age_powered_hours: 240 } }] }, 'physical-drives');
+  assert.equal(staleAge[0].test_age_days, null);
+  const renamed = context.createHistoryChart('canvas', 'disk-drives', [record(0, { ...current, drives: [device('wwid:A', 'New label')] })]);
+  assert.equal(renamed.data.datasets[0].sensorKey, reads[1].sensorKey, 'device selection keys survive renaming');
+  assert.notEqual(renamed.data.datasets[0].sensorKey, renamed.data.datasets[1].sensorKey);
   assert.equal(context.extractHistoryValue({ zfs: { status: 'stale', pools: [{ percent: 90 }] } }, 'zfs').length, 0);
 
 }
@@ -448,7 +467,7 @@ function testGpuRecovery() {
   context.updateGpuLegend = () => {};
   context.dataCache.gpuInfo = { data: [{ index: 0, memory_total: 24576 }] };
   evaluate(context, 'function tickGpu() {' + between(app, "  guard('gpu',", "  guard('network',") + '}');
-  const sample = () => { context.gpu = { ok: true, data: [{ proc: 50, mem: 25 }] }; context.tickGpu(); };
+  const sample = () => { context.gpu = { ok: true, data: [{ gpu_id: 'nvidia0', proc: 50, mem: 25 }] }; context.tickGpu(); };
   sample();
   assert.equal(context.elements.get('gpu-mem-used-0').textContent, '6.0');
   context.gpu = { ok: true, data: [] };
@@ -481,7 +500,7 @@ function testGpuUnavailableReadings() {
   context.updateCardWarning = (id, value, threshold) => { warnings[id] = context.statuses[id] && value > threshold; };
   context.dataCache.gpuInfo = { data: [{ index: 0, memory_total: 24576 }, { index: 1, memory_total: 81920 }] };
   evaluate(context, 'function tickGpu() {' + between(app, "  guard('gpu',", "  guard('network',") + '}');
-  const tick = data => { context.gpu = { ok: true, data }; context.tickGpu(); };
+  const tick = data => { context.gpu = { ok: true, data: data.map((g, i) => ({ gpu_id: `nvidia${i}`, ...g })) }; context.tickGpu(); };
   const label = id => context.elements.get(id).textContent;
   tick([{ proc: 95, mem: 90 }]);
   assert(warnings.gpu && warnings['gpu-mem']);
@@ -525,6 +544,17 @@ function testGpuUnavailableReadings() {
     assert.equal(label('gpu-mem-total-0'), '--');
     assert.equal(evaluate(context, 'history.gpuMems[0].at(-1)'), null);
   }
+  context.dataCache.gpuInfo.data = [{ index: 0, memory_total: 24576 }, { index: 1, memory_total: 81920 }];
+  tick([{ gpu_id: 'nvidia1', proc: 71, mem: 50 }]);
+  assert.equal(label('gpu-mem-total-0'), '80.0', 'GPU 1 alone does not borrow GPU 0 memory');
+  assert.equal(context.charts.gpu.data.datasets[0].label, 'GPU 1');
+  tick([{ gpu_id: 'nvidia0', proc: 10, mem: 50 }, { gpu_id: 'nvidia1', proc: 72, mem: 50 }]);
+  tick([{ gpu_id: 'nvidia1', proc: 73, mem: 50 }, { gpu_id: 'nvidia0', proc: 11, mem: 50 }]);
+  assert.deepEqual(plain(evaluate(context, 'history.gpus[0].slice(-3)')), [71, 72, 73]);
+  assert.deepEqual(plain(evaluate(context, 'history.gpus[1].slice(-2)')), [10, 11]);
+  assert.equal(label('gpu-mem-used-0'), '40.0');
+  tick([{ gpu_id: null, proc: 50, mem: 50 }]);
+  assert.equal(label('gpu-mem-total-0'), '--', 'an unidentified GPU cannot borrow another device memory total');
   assert.deepEqual(context.errors, []);
 }
 
@@ -547,7 +577,7 @@ function testGpuInfoUnavailableReadings() {
   assert(html().includes('Util: --%'));
   assert(html().includes('Temp: 55°C'));
   assert(html().includes('Mem: 12.0 / 24.0 GB'));
-  context.gpu = { ok: true, data: [{ proc: null, mem: 50 }] };
+  context.gpu = { ok: true, data: [{ gpu_id: 'nvidia0', proc: null, mem: 50 }] };
   context.tickGpu();
   assert.equal(context.elements.get('gpu-mem-used-0').textContent, '12.0');
   assert.equal(evaluate(context, 'history.gpuMems[0].at(-1)'), 12);
@@ -2723,8 +2753,18 @@ function testModernAlarmPresentation() {
   current.sources.state.expected = false;
   current.reviewed = [{ source: 'state', key: 'journal/x', text: 'Reviewed', since, evidence: ['a'] }];
   assert.equal(context.alarmAction({ ...current.reviewed[0], kind: 'reviewed' }, current), null);
+  current.sources.state = { status: 'ok', ts: since };
+  current.sources.sensors = { status: 'ok', ts: since };
+  current.active.push(...Array.from({length: 12}, (_, i) => ({ source: 'state', key: `journal/${i}`, text: `Journal ${i}`, since, evidence: ['a'] })));
+  current.active.push({ source: 'state', key: 'ecc/error', text: 'ECC fault', since });
+  context.renderHardware({});
+  assert(html().indexOf('ECC fault') < html().indexOf('<details data-more-issues'), 'non-journal faults remain outside overflow');
+  assert(html().includes('More journal issues (4)'));
   context.dataCache.alarms.lastUpdate = 0;
   context.renderHardware({});
+  assert(html().includes('Alarm refresh unavailable'));
+  assert(!html().includes('is horatio-collect.timer running?') && !html().includes('is horatio-sensors.timer running?'));
+  assert.equal(context.hardwareAlarms({}).state.status, 'ok', 'failed retrieval does not rewrite source observations');
   assert(!html().includes('Retire removed pool') && html().includes('Pool missing'), 'failed refresh keeps evidence but disables actions');
 }
 

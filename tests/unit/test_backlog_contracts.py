@@ -94,12 +94,40 @@ def test_service_history_keeps_startup_uncertainty(
     assert not recent["truncated"] and recent["cutoff"] == 9640
 
 
-def test_partial_pool_checks_are_explicit_without_old_faults() -> None:
+@pytest.mark.parametrize("broken", ["vdevs", "scan_stats"])
+def test_partial_pool_checks_are_explicit_without_old_faults(broken: str) -> None:
     import zfs
+    from tests.support import ROOT
 
-    found = zfs.pool_findings(
-        "tank", {"state": "ONLINE", "vdevs": {}, "scan_stats": "bad"}, 1000, 38
-    )
-    assert found.partial
-    assert not found.alarms
-    assert "zfs/tank/errors" not in found.checked
+    pool = json.loads((ROOT / "tests/fixtures/zfs/healthy.json").read_text())["pools"][
+        "tank"
+    ]
+    now = pool["scan_stats"]["end_time"] + 86400
+    healthy = zfs.pool_findings("tank", pool, now, 38)
+    assert not healthy.partial and not healthy.alarms
+    pool[broken] = {} if broken == "vdevs" else "bad"
+    found = zfs.pool_findings("tank", pool, now, 38)
+    assert found.partial and not found.alarms
+    assert ("zfs/tank/errors" in found.checked) == (broken != "vdevs")
+    assert ("zfs/tank/scrub-overdue" in found.checked) == (broken != "scan_stats")
+
+
+def test_service_startup_read_failure_reaches_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+
+    def fail_read(cutoff: float) -> tuple[list[Any], bool]:
+        raise OSError("fixture read failure")
+
+    async def stop_round(*args: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(server.time, "time", lambda: 10000)
+    monkeypatch.setattr(server, "_read_service_rounds", fail_read)
+    monkeypatch.setattr(server, "run_service_round", stop_round)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(server.services_checker())
+    assert server._services_uncertain_before == 10000
+    body = json.loads(bytes(asyncio.run(server.services_history(1)).body))
+    assert body["truncated"] and body["cutoff"] == 6400

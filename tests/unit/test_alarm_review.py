@@ -470,3 +470,16 @@ def test_concurrent_review_requests_record_one_operator_action(
 
     assert asyncio.run(both()) == [200, 409]
     assert [row["event"] for row in server._read_events()] == ["raised", "reviewed"]
+
+
+def test_changed_event_omits_bulk_evidence_but_keeps_current_evidence() -> None:
+    import server
+
+    item = {"key": "journal/x", "text": "error", "evidence": ["a"]}
+    known, raised = server.track_alarms({}, [item], ["journal"], 100, 1)
+    assert raised[0]["evidence"] == ["a"]
+    known, changed = server.track_alarms(
+        known, [item | {"evidence": ["a", "b"]}], ["journal"], 200, 1
+    )
+    assert changed[0]["event"] == "changed" and "evidence" not in changed[0]
+    assert known["journal/x"]["evidence"] == ["a", "b"]

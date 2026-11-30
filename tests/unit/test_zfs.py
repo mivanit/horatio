@@ -585,3 +585,38 @@ def test_cached_observations_do_not_advance_recovery() -> None:
     known, events = server.track_alarms(known, [], ["zfs/tank/capacity"], 9, 3)
     assert not known and events[0]["event"] == "cleared"
     assert events[0]["severity"] == "critical"
+
+
+def test_unavailable_pool_does_not_discard_other_capacity() -> None:
+    import zfs
+
+    def run(args: list[str]) -> tuple[int, str, str]:
+        if args[0] == "zpool":
+            return (
+                0,
+                "full\t42\t1000\t900\t100\t90\tONLINE\nbroken\t43\t-\t-\t-\t-\tUNAVAIL\nempty\t44\t1000\t0\t1000\t0\tONLINE\n",
+                "",
+            )
+        return 0, "", ""
+
+    found, result = zfs.storage_details(
+        {
+            "status": "ok",
+            "pools": [{"name": name} for name in ("full", "broken", "empty")],
+        },
+        zfs.storage_settings({}),
+        now=10000,
+        run=run,
+        zpool="zpool",
+        zfs="zfs",
+    )
+    full, broken, empty = result["pools"]
+    assert result["capacity_status"] == "partial" and found.partial
+    assert full["percent"] == 90 and full["capacity_severity"] == "critical"
+    assert broken["percent"] is None and broken["size_bytes"] is None
+    assert empty["percent"] == empty["used_bytes"] == 0
+    assert "zfs/full/capacity" in keys(found) and "zfs/capacity-unreadable" in keys(
+        found
+    )
+    assert "zfs/broken/capacity" not in found.checked
+    assert "zfs/empty/capacity" in found.checked

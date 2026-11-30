@@ -660,3 +660,30 @@ def test_filesystem_shaping_uses_one_mount_observation(
     )
     assert len(reads) == 1
     assert len(rows) == 1 and rows[0]["id"].endswith(":subvolume:/sub")
+
+
+def test_stale_health_keeps_verdict_but_not_temperature() -> None:
+    import measurements
+    import storage
+
+    health = {
+        "status": "stale",
+        "boot_id": "current",
+        "ts": 100,
+        "drives": [
+            {
+                "device": "sda",
+                "serial": "serial-a",
+                "passed": False,
+                "temperature_c": 48,
+                "self_tests": {"failed": True, "age_powered_hours": 200},
+            }
+        ],
+    }
+    rows = storage.physical_rows(
+        inventory(), storage.settings({}), health, boot="current"
+    )
+    row = next(d for d in rows if d["device"] == "sda")
+    assert row["passed"] is False and row["self_tests"]["failed"]
+    assert row["health_status"] == "stale" and row["observed_at"] == 100
+    assert row["temperature_c"] is None and measurements.drives(rows, "current") == []
