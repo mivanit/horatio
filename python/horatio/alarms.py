@@ -2,7 +2,7 @@
 alarm_state.py, /api/alarms and its history, retiring and reviewing, and the
 file-drop inbox.
 
-May import: core, system, services, plugincards, alarm_state.
+May import: core, system, services, plugincards, alarm_state, notify.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any, NamedTuple, TypeVar
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from horatio import alarm_state, core, plugincards, services, system, zfs
+from horatio import alarm_state, core, notify, plugincards, services, system, zfs
 
 router: APIRouter = APIRouter()
 
@@ -94,6 +94,7 @@ async def _observe_plugins_locked() -> None:
         now = time.time()
         events = _observe_plugins(memory, now)
         await asyncio.to_thread(alarm_state._append_events, events)
+        notify.alarm_events(events)
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         alarm_state._alarm_memory = memory
         _alarm_memory_saved = now
@@ -181,6 +182,7 @@ async def _track_alarms_once() -> None:
             )
     events += _observe_plugins(memory, now)
     await asyncio.to_thread(alarm_state._append_events, events)
+    notify.alarm_events(events)
     collectors_moved: bool = any(
         memory.get(s, {}).get("ts") != alarm_state._alarm_memory.get(s, {}).get("ts")
         for s in ("state", "sensors")

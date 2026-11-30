@@ -44,6 +44,7 @@ from horatio import (
     core,
     history,
     measurements,
+    notify,
     plugincards,
     processes,
     services,
@@ -184,6 +185,12 @@ async def check_disconnected_clients() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage Glances subprocess lifecycle and background tasks."""
     glances_port: int = app.state.glances_port
+    # A notify.json that cannot be used stops the start, as a broken config.json
+    # does: running without the notifications it asks for is the silent failure.
+    try:
+        notify_settings: notify.Settings | None = notify.load_settings()
+    except ValueError as error:
+        sys.exit(str(error))
 
     # Startup
     # Enforce 0600 on the password hash even if it was created/edited another way
@@ -231,6 +238,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "History recording enabled (every %d seconds)",
                 core.HISTORY_DEFAULTS["record_interval"],
             )
+
+            # Before the tracker, so its first pass already has somewhere to go.
+            if notify_settings is not None:
+                tasks.append(asyncio.create_task(notify.notifier(notify_settings)))
+                core.logger.info(
+                    "Notifications to %s (watching %d dashboards)",
+                    notify_settings.url,
+                    len(notify_settings.watch),
+                )
 
             # Always on: the server's own fan rules need no collector to be installed.
             alarm_task: asyncio.Task[None] = asyncio.create_task(alarms.alarm_tracker())
@@ -682,6 +698,8 @@ class Arguments(argparse.Namespace):
     glances_port: int
     host: str
     set_password: bool
+    setup_notify: bool
+    test_notify: bool
 
 
 def cli(prog: str | None = None) -> None:
@@ -720,7 +738,28 @@ def cli(prog: str | None = None) -> None:
             "read by the dashboard."
         ),
     )
+    parser.add_argument(
+        "--setup-notify",
+        action="store_true",
+        help=(
+            "Choose where alarm notifications go (ntfy.sh, your own ntfy server, or "
+            "off) and which other dashboards to watch, then send a test and exit. "
+            "Run it as the user the dashboard runs as (docs/notifications.md)."
+        ),
+    )
+    parser.add_argument(
+        "--test-notify",
+        action="store_true",
+        help="Send a test notification with the saved settings and exit.",
+    )
     args: Arguments = parser.parse_args(namespace=Arguments())
+
+    if args.setup_notify:
+        notify.setup()
+        sys.exit(0)
+    if args.test_notify:
+        notify.test()
+        sys.exit(0)
 
     if args.set_password:
         pw: str = getpass.getpass("Enter new password: ")

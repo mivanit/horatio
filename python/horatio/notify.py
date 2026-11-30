@@ -1,0 +1,409 @@
+"""Phone notifications through ntfy (https://ntfy.sh): alarms this server raises
+and clears, and other dashboards that stop answering.
+
+The settings live in notify.json beside config.json, not in config.json: that
+file is served to every visitor, and an ntfy topic name is a password (anyone
+who knows it can read the topic). ``python/server.py --setup-notify`` writes it;
+docs/notifications.md describes it. Without the file nothing is sent.
+
+Sending never holds up the alarm tracker: a pass hands its events over and
+moves on, and a message that cannot be delivered is logged and dropped. There
+is no retry queue, so a notification lost while ntfy is down stays lost; the
+dashboard and logs/events.jsonl still have the alarm.
+
+May import: core.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import socket
+import sys
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, Final, NamedTuple
+from urllib.parse import urlsplit
+
+import httpx
+
+from horatio import core
+
+NOTIFY_FILE: Final[Path] = core.ROOT_DIR / "notify.json"
+PUBLIC_SERVER: Final[str] = "https://ntfy.sh"
+# Watched dashboards are asked for /api/version this often; this many misses in
+# a row (three minutes) is "not responding", so one slow answer pages nobody.
+WATCH_INTERVAL: Final[float] = 60.0
+WATCH_MISSES: Final[int] = 3
+WATCH_TIMEOUT: Final[float] = 10.0
+SEND_TIMEOUT: Final[float] = 15.0
+# Messages waiting to be sent. Each tracker pass adds at most one, so this is
+# only reached when ntfy has been unreachable for a long time.
+QUEUE_LIMIT: Final[int] = 100
+HOST: Final[str] = socket.gethostname()
+
+
+class Watch(NamedTuple):
+    name: str
+    url: str
+
+
+class Settings(NamedTuple):
+    url: str  # the topic's full URL: server address, then /topic
+    token: str | None
+    watch: tuple[Watch, ...]
+
+
+class Message(NamedTuple):
+    title: str
+    body: str
+    priority: int  # ntfy's 1 (min) to 5 (max); 3 is the default
+
+
+def _http_url(value: Any) -> bool:
+    return isinstance(value, str) and urlsplit(value).scheme in ("http", "https")
+
+
+def parse_settings(raw: Any) -> Settings:
+    """notify.json's content as Settings; ValueError says what is wrong."""
+    if not isinstance(raw, dict):
+        raise ValueError("must be a JSON object")
+    url: Any = raw.get("url")
+    if not _http_url(url) or not urlsplit(url).path.strip("/"):
+        raise ValueError('"url" must be the topic URL, e.g. https://ntfy.sh/<topic>')
+    token: Any = raw.get("token")
+    if token is not None and not isinstance(token, str):
+        raise ValueError('"token" must be a string or null')
+    watch: Any = raw.get("watch", [])
+    if not isinstance(watch, list) or not all(
+        isinstance(w, dict) and _http_url(w.get("url")) for w in watch
+    ):
+        raise ValueError(
+            '"watch" must be a list of {"name": "<label>", "url": "http://host:8080"}'
+        )
+    return Settings(
+        url=url.rstrip("/"),
+        token=token or None,
+        watch=tuple(
+            Watch(str(w.get("name") or urlsplit(w["url"]).hostname), w["url"])
+            for w in watch
+        ),
+    )
+
+
+def load_settings(path: Path | None = None) -> Settings | None:
+    """notify.json's settings, or None without the file. ValueError names the
+    file and the problem when it exists but cannot be used."""
+    path = path or NOTIFY_FILE
+    try:
+        return parse_settings(json.loads(path.read_text()))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+# ---------------------------------------------------------------------------
+# What to say
+# ---------------------------------------------------------------------------
+
+
+def duration(seconds: float) -> str:
+    """A short human duration: 45 s, 37 min, 2 h 5 min, 3 d 4 h."""
+    s: int = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min"
+    if s < 86400:
+        return f"{s // 3600} h {s % 3600 // 60} min"
+    return f"{s // 86400} d {s % 86400 // 3600} h"
+
+
+def _event_line(event: dict[str, Any]) -> tuple[str, int] | None:
+    """One alarm event as a line and its priority, or None for events nobody
+    needs on a phone (boots, gaps, value changes, operator actions). An alarm
+    raised when the tracker first sees a source is ``initial``: it was already
+    there, and a fresh install must not page for everything already wrong."""
+    kind: Any = event.get("event")
+    text: str = str(event.get("text") or event.get("key") or "unnamed alarm")
+    warning: bool = event.get("severity") == "warning"
+    if (kind == "raised" and not event.get("initial")) or kind == "reopened":
+        return (f"Warning: {text}", 3) if warning else (f"Alarm: {text}", 4)
+    if kind == "changed" and event.get("reason") == "severity":
+        return (f"Now a warning: {text}", 2) if warning else (f"Now an alarm: {text}", 4)
+    if kind == "cleared":
+        took: Any = event.get("active_for_s")
+        after: str = f" (after {duration(took)})" if isinstance(took, int) else ""
+        return f"Cleared{after}: {text}", 2
+    return None
+
+
+def alarm_message(host: str, events: Sequence[dict[str, Any]]) -> Message | None:
+    """One message for one tracker pass, or None when nothing in it matters."""
+    lines: list[tuple[str, int]] = [
+        line for line in map(_event_line, events) if line is not None
+    ]
+    if not lines:
+        return None
+    title: str = host if len(lines) == 1 else f"{host}: {len(lines)} alarm changes"
+    return Message(
+        title,
+        "\n".join(text for text, _ in lines),
+        max(priority for _, priority in lines),
+    )
+
+
+class PeerState:
+    """Whether one watched dashboard answers, and what to say when that changes."""
+
+    def __init__(self, watch: Watch) -> None:
+        self.watch: Watch = watch
+        self.misses: int = 0
+        self.failing_since: float | None = None
+
+    def observe(self, ok: bool, now: float) -> Message | None:
+        name: str = self.watch.name
+        if ok:
+            message: Message | None = None
+            if self.misses >= WATCH_MISSES and self.failing_since is not None:
+                message = Message(
+                    HOST, f"{name} is back after {duration(now - self.failing_since)}", 3
+                )
+            self.misses, self.failing_since = 0, None
+            return message
+        if self.misses == 0:
+            self.failing_since = now
+        self.misses += 1
+        if self.misses == WATCH_MISSES and self.failing_since is not None:
+            since: str = time.strftime("%H:%M", time.localtime(self.failing_since))
+            return Message(
+                HOST, f"{name} not responding since {since} ({self.watch.url})", 4
+            )
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Sending
+# ---------------------------------------------------------------------------
+
+_TAGS: Final[dict[int, str]] = {
+    5: "rotating_light",
+    4: "rotating_light",
+    3: "warning",
+    2: "white_check_mark",
+    1: "white_check_mark",
+}
+
+
+def _publish_request(settings: Settings, message: Message) -> dict[str, Any]:
+    """Keyword arguments for httpx's post. ntfy's JSON form (the server's root,
+    with the topic in the body), so titles need no header encoding."""
+    server, _, topic = settings.url.rpartition("/")
+    return {
+        "url": server,
+        "json": {
+            "topic": topic,
+            "title": message.title,
+            "message": message.body,
+            "priority": message.priority,
+            "tags": [_TAGS[message.priority]],
+        },
+        "headers": (
+            {"Authorization": f"Bearer {settings.token}"} if settings.token else {}
+        ),
+        "timeout": SEND_TIMEOUT,
+    }
+
+
+_queue: asyncio.Queue[Message] | None = None
+
+
+def alarm_events(events: Sequence[dict[str, Any]]) -> None:
+    """Hand one tracker pass's written events to the sender. Never blocks."""
+    if _queue is None:
+        return
+    message: Message | None = alarm_message(HOST, events)
+    if message is not None:
+        _put(message)
+
+
+def _put(message: Message) -> None:
+    if _queue is None:
+        return
+    try:
+        _queue.put_nowait(message)
+    except asyncio.QueueFull:
+        core.logger.warning("ntfy: queue full, dropped %r", message.body)
+
+
+async def _send(client: httpx.AsyncClient, settings: Settings, message: Message) -> None:
+    error: httpx.HTTPError
+    try:
+        response: httpx.Response = await client.post(
+            **_publish_request(settings, message)
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        core.logger.warning("ntfy: could not send %r: %s", message.body, error)
+
+
+async def _sender(client: httpx.AsyncClient, settings: Settings) -> None:
+    assert _queue is not None
+    while True:
+        await _send(client, settings, await _queue.get())
+
+
+async def _answers(client: httpx.AsyncClient, url: str) -> bool:
+    try:
+        response: httpx.Response = await client.get(
+            url.rstrip("/") + "/api/version", timeout=WATCH_TIMEOUT
+        )
+    except httpx.HTTPError:
+        return False
+    return response.status_code == 200
+
+
+async def _watcher(client: httpx.AsyncClient, watch: Watch) -> None:
+    peer: PeerState = PeerState(watch)
+    while True:
+        message: Message | None = peer.observe(
+            await _answers(client, watch.url), time.time()
+        )
+        if message is not None:
+            _put(message)
+        await asyncio.sleep(WATCH_INTERVAL)
+
+
+async def notifier(settings: Settings) -> None:
+    """Background task (started only with a notify.json): send queued messages
+    and watch the other dashboards, for as long as the server runs."""
+    global _queue
+    _queue = asyncio.Queue(QUEUE_LIMIT)
+    try:
+        async with httpx.AsyncClient() as client:
+            await asyncio.gather(
+                _sender(client, settings),
+                *(_watcher(client, watch) for watch in settings.watch),
+            )
+    finally:
+        _queue = None
+
+
+# ---------------------------------------------------------------------------
+# Setup (python/server.py --setup-notify / --test-notify)
+# ---------------------------------------------------------------------------
+
+
+def send_test(settings: Settings) -> str | None:
+    """Send a test message now (sync); None on success, else why it failed."""
+    try:
+        httpx.post(
+            **_publish_request(
+                settings,
+                Message(HOST, f"Test from Horatio on {HOST}: notifications work", 3),
+            )
+        ).raise_for_status()
+    except httpx.HTTPError as error:
+        return str(error) or type(error).__name__
+    return None
+
+
+def _subscribe_hint(settings: Settings) -> str:
+    server, _, topic = settings.url.rpartition("/")
+    where: str = (
+        ""
+        if server == PUBLIC_SERVER
+        else f', tick "Use another server" and enter {server}'
+    )
+    return f"In the ntfy phone app: tap +, enter the topic {topic}{where}."
+
+
+def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
+    """Ask where notifications go, write notify.json, send a test message."""
+    path = path or NOTIFY_FILE
+    old: Settings | None
+    try:
+        old = load_settings(path)
+    except ValueError as error:
+        print(f"Replacing an unusable file: {error}")
+        old = None
+    old_server, _, old_topic = old.url.rpartition("/") if old else ("", "", "")
+    print("Where should alarm notifications go?")
+    print("  1) ntfy.sh, the free public server. Anyone who knows the topic name")
+    print("     can read it, so it gets a long random name.")
+    print("  2) your own ntfy server")
+    print("  3) nowhere: turn notifications off")
+    choice: str = ask("Choice [1/2/3]: ").strip()
+    if choice == "3":
+        if path.exists():
+            path.unlink()
+            print(f"Removed {path}. Restart the dashboard to stop notifications.")
+        else:
+            print("Notifications are off.")
+        return
+    if choice == "1":
+        server: str = PUBLIC_SERVER
+        default: str = (
+            old_topic
+            if old_server == PUBLIC_SERVER
+            else "horatio-" + secrets.token_urlsafe(12)
+        )
+        print("To share one topic between boxes, paste the other box's topic here.")
+    elif choice == "2":
+        server = (
+            ask(f"Server address{f' [{old_server}]' if old_server else ''}: ").strip()
+            or old_server
+        ).rstrip("/")
+        default = old_topic or "horatio"
+    else:
+        sys.exit("No change: choose 1, 2 or 3.")
+    topic: str = ask(f"Topic [{default}]: ").strip() or default
+    token: str = ask(
+        "Access token, if the server requires one (empty for none): "
+    ).strip()
+    current: str = ", ".join(w.url for w in old.watch) if old else ""
+    print("Other Horatio dashboards to watch: you are told when one stops answering.")
+    answer: str = ask(
+        "Their addresses, comma-separated, e.g. http://bodel:8080"
+        f"{f' [{current}; none to clear]' if current else ' (empty for none)'}: "
+    ).strip()
+    urls: list[str] = (
+        []
+        if answer.lower() == "none"
+        else [u.strip() for u in (answer or current).split(",") if u.strip()]
+    )
+    raw: dict[str, Any] = {
+        "url": f"{server}/{topic}",
+        "token": token or None,
+        "watch": [{"name": urlsplit(u).hostname or u, "url": u} for u in urls],
+    }
+    try:
+        settings: Settings = parse_settings(raw)
+    except ValueError as error:
+        sys.exit(f"Not saved: {error}")
+    core._atomic_write(path, (json.dumps(raw, indent=2) + "\n").encode(), 0o600)
+    print(f"Saved {path}.")
+    failure: str | None = send_test(settings)
+    print(
+        "Sent a test notification."
+        if failure is None
+        else f"The test notification failed: {failure}"
+    )
+    print(_subscribe_hint(settings))
+    print("Restart the dashboard to apply: sudo systemctl restart horatio")
+
+
+def test(path: Path | None = None) -> None:
+    try:
+        settings: Settings | None = load_settings(path)
+    except ValueError as error:
+        sys.exit(str(error))
+    if settings is None:
+        sys.exit(f"No {path or NOTIFY_FILE}: run --setup-notify first.")
+    failure: str | None = send_test(settings)
+    if failure is not None:
+        sys.exit(f"Test notification failed: {failure}")
+    print(f"Sent a test notification to {settings.url}.")
