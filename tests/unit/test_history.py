@@ -11,7 +11,6 @@ import unittest.mock
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Literal, TextIO
 from unittest.mock import patch
 
@@ -165,13 +164,14 @@ def test_history_burst_pacing() -> None:
 
 
 def _window_result(
-    server: ModuleType,
     hours: float,
     initial_read_size: int = 1024 * 1024,
     max_bytes: int = 64 * 1024 * 1024,
     since: float | None = None,
 ) -> tuple[list[dict[str, Any]], int, bool, float]:
     """Exercise the production window primitives with explicit algorithm budgets."""
+    import server
+
     cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
     window = server._read_history_window(cutoff, since, initial_read_size, max_bytes)
     return server._serve_history_window(window, cutoff, since)
@@ -192,9 +192,7 @@ def test_read_history_unit() -> None:
                 hours: float, initial: int = 1024 * 1024, since: float | None = None
             ) -> tuple[list[dict[str, Any]], int]:
                 result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                    _window_result(
-                        server, hours, initial_read_size=initial, since=since
-                    )
+                    _window_result(hours, initial_read_size=initial, since=since)
                 )
                 if isinstance(result, str):
                     raise AssertionError(f"_read_history failed: {result}")
@@ -302,7 +300,7 @@ def test_read_history_unit() -> None:
                 "".join(history_line(i * 0.001, pad=500) for i in range(2000))
             )
             result: tuple[list[dict[str, Any]], int, bool, float] | str = (
-                _window_result(server, 24, initial_read_size=4096, max_bytes=64 * 1024)
+                _window_result(24, initial_read_size=4096, max_bytes=64 * 1024)
             )
             assert not isinstance(result, str), result
             truncated: bool
@@ -311,7 +309,7 @@ def test_read_history_unit() -> None:
                 f"byte cap trips truncated=True with partial recent records: {len(records)} records, truncated={truncated}"
             )
             # Within-cap read of the same file is not truncated.
-            result = _window_result(server, 24, initial_read_size=1024 * 1024)
+            result = _window_result(24, initial_read_size=1024 * 1024)
             assert not isinstance(result, str), result
             truncated_full: bool
             _, _, truncated_full, _ = result
@@ -370,7 +368,7 @@ def test_read_history_unit() -> None:
             #     the 24 h cutoff is not hit (truncated stays False) when the
             #     window already holds a record at or before `since`.
             res: tuple[list[dict[str, Any]], int, bool, float] | str = _window_result(
-                server, 24, initial_read_size=256, max_bytes=600, since=second_newest
+                24, initial_read_size=256, max_bytes=600, since=second_newest
             )
             assert not isinstance(res, str), res
             assert [r["timestamp"] for r in res[0]] == [full[-1]["timestamp"]] and res[
@@ -378,7 +376,7 @@ def test_read_history_unit() -> None:
             ] is False, (
                 f"since stops the tail read early (no truncation under a small byte cap): records={len(res[0])} truncated={res[2]}"
             )
-            res = _window_result(server, 24, initial_read_size=256, max_bytes=600)
+            res = _window_result(24, initial_read_size=256, max_bytes=600)
             assert not isinstance(res, str), res
             assert res[2] is True, "the same byte cap without since does truncate"
             # Boundary: the window's first whole line is exactly the `since` record.
@@ -387,7 +385,6 @@ def test_read_history_unit() -> None:
                 len(lines[-1]) + len(lines[-2]) + 10
             )  # 10 bytes of the line before
             res = _window_result(
-                server,
                 24,
                 initial_read_size=window,
                 max_bytes=window,
@@ -399,7 +396,7 @@ def test_read_history_unit() -> None:
             )
 
             # 13. cutoff on a normal read is the window start.
-            res = _window_result(server, 24)
+            res = _window_result(24)
             assert not isinstance(res, str), res
             now = datetime.now(timezone.utc).timestamp()
             assert abs(res[3] - (now - 24 * 3600)) < 2, (
@@ -844,7 +841,7 @@ def test_history_window_cache_unit() -> None:
         assert [ts for ts, _ in window.records] == sorted(
             ts for ts, _ in window.records
         )
-        fresh: Any = _window_result(server, 5, initial_read_size=8192)
+        fresh: Any = _window_result(5, initial_read_size=8192)
         assert len(fresh[0]) == 30 and fresh[1:3] == (0, False)
 
         parses.clear()

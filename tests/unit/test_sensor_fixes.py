@@ -73,10 +73,10 @@ def test_05_fan_rule_by_sensor_labels_alias(monkeypatch: Any) -> None:
 
 
 # ---- 6 and 9. the history recorder ------------------------------------------------
-def _record(
-    server: Any, hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]
-) -> dict[str, Any]:
+def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str, Any]:
     import httpx
+
+    import server
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -112,7 +112,6 @@ ACPI = {"type": "power", "label": "System (ACPI)", "value": 150.0, "total": True
 
 
 def test_06_two_collector_totals_server_picks_the_first_like_the_frontend() -> None:
-    import server
 
     snap = {
         "status": "ok",
@@ -121,7 +120,7 @@ def test_06_two_collector_totals_server_picks_the_first_like_the_frontend() -> N
             {"label": "System Power", "value": 199, "unit": "W", "total": True},
         ],
     }
-    record = _record(server, [ACPI], snap)
+    record = _record([ACPI], snap)
     # app.js: power.find(p => p.total && p.fromCollector) -> the first.
     assert (
         record["sensor_meta"]["power"][record["power_total"]]["label"]
@@ -130,7 +129,6 @@ def test_06_two_collector_totals_server_picks_the_first_like_the_frontend() -> N
 
 
 def test_06b_history_record_keeps_alternate_meters_separate() -> None:
-    import server
 
     snap = {
         "status": "ok",
@@ -139,7 +137,7 @@ def test_06b_history_record_keeps_alternate_meters_separate() -> None:
         ],
     }
     hw = [ACPI, {"type": "power", "label": "CPU (est.)", "value": 64.0, "total": False}]
-    record = _record(server, hw, snap)
+    record = _record(hw, snap)
     assert (
         record["sensor_meta"]["power"][record["power_total"]]["label"]
         == "Pwr Consumption"
@@ -155,9 +153,8 @@ def test_06b_history_record_keeps_alternate_meters_separate() -> None:
 
 @pytest.mark.parametrize("key", ["power", "temps", "fans"])
 def test_09_null_sections_in_the_sensors_snapshot(key: str) -> None:
-    import server
 
-    record = _record(server, [], {"status": "ok", key: None})
+    record = _record([], {"status": "ok", key: None})
     assert "timestamp" in record
 
 
@@ -433,18 +430,17 @@ def test_sensor_hide_skips_patterns_that_do_not_compile(monkeypatch: Any) -> Non
 
 
 def test_recorded_fan_labels_are_self_contained() -> None:
-    import server
 
     identity = "@platform/controller0/chip/fan1"
     hw = [
         {"id": identity, "type": "fan_speed", "label": "Processor Fan", "value": 1250}
     ]
-    record = _record(server, hw, {"status": "missing"})
+    record = _record(hw, {"status": "missing"})
     key = next(iter(record["fans"]))
     assert record["fans"][key] == 1250
     assert record["sensor_meta"]["fans"][key]["label"] == "Processor Fan"
     hw[0]["label"] = "Renamed by kernel"
-    renamed = _record(server, hw, {"status": "missing"})
+    renamed = _record(hw, {"status": "missing"})
     assert renamed["fans"] == record["fans"]
     assert renamed["sensor_meta"]["fans"][key]["label"] == "Renamed by kernel"
     assert record["sensor_meta"]["fans"][key]["label"] == "Processor Fan"

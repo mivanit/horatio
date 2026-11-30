@@ -1831,9 +1831,9 @@ async def collect_history_sample(
             iteration_start = time.monotonic()
             cpu_data = await fetch_metric("cpu", {})
             cpu_samples.append(cpu_data.get("total"))
-            for idx, core in enumerate(await fetch_metric("percpu", [])):
-                if isinstance(core, dict):
-                    percpu_samples.setdefault(idx, []).append(core.get("total"))
+            for idx, cpu_core in enumerate(await fetch_metric("percpu", [])):
+                if isinstance(cpu_core, dict):
+                    percpu_samples.setdefault(idx, []).append(cpu_core.get("total"))
                 else:
                     failed("percpu", "Invalid core row")
             try:
@@ -4038,7 +4038,7 @@ def _get_gpu_processes() -> list[dict[str, Any]]:
         _gpu_process_utilization()
     )
 
-    processes: list[dict[str, Any]] = []
+    found: list[dict[str, Any]] = []
     for line in result.stdout.strip().split("\n"):
         if not line.strip():
             continue
@@ -4060,7 +4060,7 @@ def _get_gpu_processes() -> list[dict[str, Any]]:
                 sm: float | None
                 membw: float | None
                 sm, membw = util.get((gpu_index, pid), (None, None))
-                processes.append(
+                found.append(
                     {
                         "gpu_index": gpu_index,
                         "pid": pid,
@@ -4077,7 +4077,7 @@ def _get_gpu_processes() -> list[dict[str, Any]]:
             except (ValueError, IndexError) as e:
                 logger.warning("Skipping malformed GPU process line: %s (%s)", line, e)
 
-    return processes
+    return found
 
 
 @APP.get("/api/gpu-processes")

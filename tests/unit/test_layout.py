@@ -58,3 +58,16 @@ print(json.dumps({
     }
     assert not (app_dir / "python" / "logs").exists()
     assert not (app_dir / "python" / "config.json").exists()
+
+
+def test_glances_proxy_is_the_last_api_route() -> None:
+    """The proxy matches every /api/ path, so a route registered after it would
+    be answered by Glances instead."""
+    from fastapi.routing import iter_route_contexts
+
+    import server
+
+    paths = [route.path for route in iter_route_contexts(server.APP.routes)]
+    api = [path for path in paths if path is not None and path.startswith("/api/")]
+    assert len(api) > 20, api
+    assert api[-1] == "/api/{path:path}", api[-5:]

@@ -2,38 +2,18 @@
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from tests.support import load_application
+
 
 @pytest.fixture(autouse=True)
 def isolated_app(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    name: str
-    # hwmon first: server imports it, and must get the copy, not the checkout's.
-    for name in (
-        "hwmon",
-        "hostcheck",
-        "measurements",
-        "storage",
-        "netio",
-        "zfs",
-        "server",
-        "tui",
-    ):
-        spec: importlib.machinery.ModuleSpec | None = (
-            importlib.util.spec_from_file_location(
-                name, app_dir / "python" / f"{name}.py"
-            )
-        )
-        assert spec is not None and spec.loader is not None
-        module: ModuleType = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, name, module)
-        spec.loader.exec_module(module)
+    load_application(app_dir, monkeypatch)
     # The host checks read this machine's /run and NVIDIA driver; tests that want
     # them call hostcheck's functions with a fake tree instead.
     hostcheck: ModuleType = sys.modules["hostcheck"]

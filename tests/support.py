@@ -1,10 +1,44 @@
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 ROOT: Path = Path(__file__).resolve().parents[1]
+
+# In import order: server imports the ones before it, and must get these copies,
+# not the checkout's.
+APP_MODULES: tuple[str, ...] = (
+    "hwmon",
+    "hostcheck",
+    "measurements",
+    "storage",
+    "netio",
+    "zfs",
+    "server",
+    "tui",
+)
+
+
+def load_application(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Load fresh application modules from a disposable copy, for one test."""
+    name: str
+    for name in APP_MODULES:
+        spec: importlib.machinery.ModuleSpec | None = (
+            importlib.util.spec_from_file_location(
+                name, app_dir / "python" / f"{name}.py"
+            )
+        )
+        assert spec is not None and spec.loader is not None
+        module: ModuleType = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, name, module)
+        spec.loader.exec_module(module)
 
 
 def describe(data: object) -> str:

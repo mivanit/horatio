@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import datetime, timezone
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -13,7 +13,8 @@ import pytest
 
 
 @pytest.fixture
-def sampler(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+def sampler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recorder settings and host probes that keep a sample off this machine."""
     import server
 
     for name, value in {
@@ -38,7 +39,6 @@ def sampler(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         return {}
 
     monkeypatch.setattr(server, "_ip_info_cached", no_ip)
-    return server
 
 
 @pytest.mark.parametrize("recording", [False, True])
@@ -57,8 +57,10 @@ def test_temporary_glances_client_closes(recording: bool) -> None:
 
 @pytest.mark.parametrize("failure", ["timeout", "shape", "status"])
 def test_failed_cpu_does_not_hide_independent_samples(
-    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, failure: str
+    sampler: None, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
+    import server
+
     seen = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -85,8 +87,8 @@ def test_failed_cpu_does_not_hide_independent_samples(
 
     async def run() -> dict[str, Any]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-            monkeypatch.setattr(sampler, "_glances_client_recording", client)
-            return await sampler.collect_history_sample("http://glances.invalid")
+            monkeypatch.setattr(server, "_glances_client_recording", client)
+            return await server.collect_history_sample("http://glances.invalid")
 
     record = asyncio.run(run())
     assert record["cpu"]["avg"] is None
@@ -100,10 +102,11 @@ def test_failed_cpu_does_not_hide_independent_samples(
 
 
 def collect_reply(
-    server: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     reply: Callable[[str], Any],
 ) -> dict[str, Any]:
+    import server
+
     async def run() -> dict[str, Any]:
         def handle(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json=reply(request.url.path.rsplit("/", 1)[-1]))
@@ -133,8 +136,10 @@ def healthy_reply(plugin: str) -> Any:
 
 @pytest.mark.parametrize("native", [False, True])
 def test_gpu_history_keeps_vendors_separate(
-    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, native: bool
+    sampler: None, monkeypatch: pytest.MonkeyPatch, native: bool
 ) -> None:
+    import server
+
     glances = [
         {"gpu_id": "nvidia0", "proc": 20, "temperature": 45},
         {"gpu_id": "amd0", "proc": 30, "temperature": 50},
@@ -143,14 +148,13 @@ def test_gpu_history_keeps_vendors_separate(
         {"proc": 99, "temperature": 99},
     ]
     monkeypatch.setattr(
-        sampler,
+        server,
         "get_gpu_stats",
         lambda: (
             [{"index": 0, "uuid": "GPU-native", "temperature": 46}] if native else []
         ),
     )
     record = collect_reply(
-        sampler,
         monkeypatch,
         lambda plugin: glances if plugin == "gpu" else healthy_reply(plugin),
     )
@@ -166,7 +170,7 @@ def test_gpu_history_keeps_vendors_separate(
         assert gpus[0]["id"] == "GPU-native"
         # An AMD-only Glances response cannot fill missing NVIDIA utilization.
         assert (
-            sampler.build_gpu_records([{"index": 0}], glances[1:])[0]["util_percent"]
+            server.build_gpu_records([{"index": 0}], glances[1:])[0]["util_percent"]
             is None
         )
     readings = {
@@ -180,32 +184,33 @@ def test_gpu_history_keeps_vendors_separate(
         "amd1": (60, "glances"),
         "intel0": (55, "glances"),
     }
-    rendered = sampler._render_latest(record, False, datetime.now(timezone.utc))
+    rendered = server._render_latest(record, False, datetime.now(timezone.utc))
     for label, temp in (("GPU amd0", "50"), ("GPU amd1", "60"), ("GPU intel0", "55")):
         assert any(label in line and temp in line for _, line in rendered)
 
 
 def test_filesystem_history_is_stored_once(
-    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch
+    sampler: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import server
+
     filesystems = [{"mnt_point": "/", "used": 1024**3, "size": 2 * 1024**3}]
-    monkeypatch.setattr(sampler, "_shape_fs", lambda *args: filesystems)
-    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    monkeypatch.setattr(server, "_shape_fs", lambda *args: filesystems)
+    record = collect_reply(monkeypatch, healthy_reply)
     assert record["filesystems"] == filesystems
     assert "drives" not in record
-    assert sampler._history_view(record)["drives"][0]["used_gb"] == 1.0
+    assert server._history_view(record)["drives"][0]["used_gb"] == 1.0
 
 
 @pytest.mark.parametrize(
     "rows", [[], [None], [{"device_name": None}], [{"mnt_point": []}]]
 )
 def test_bad_filesystem_rows_preserve_other_metrics(
-    sampler: ModuleType,
+    sampler: None,
     monkeypatch: pytest.MonkeyPatch,
     rows: list[Any],
 ) -> None:
     record = collect_reply(
-        sampler,
         monkeypatch,
         lambda plugin: rows if plugin == "fs" else healthy_reply(plugin),
     )
@@ -216,17 +221,19 @@ def test_bad_filesystem_rows_preserve_other_metrics(
 
 
 def test_live_filesystem_rejects_malformed_upstream_as_unavailable(
-    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch
+    sampler: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import server
+
     async def run() -> None:
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(
                 lambda request: httpx.Response(200, json=[None])
             )
         ) as client:
-            monkeypatch.setattr(sampler, "_glances_client_shared", client)
-            response = await sampler.proxy_fs(
-                sampler.Request({"type": "http", "app": sampler.APP})
+            monkeypatch.setattr(server, "_glances_client_shared", client)
+            response = await server.proxy_fs(
+                server.Request({"type": "http", "app": server.APP})
             )
         assert response.status_code == 502
         assert response.body == b"[]"
@@ -236,10 +243,11 @@ def test_live_filesystem_rejects_malformed_upstream_as_unavailable(
 
 @pytest.mark.parametrize("boot", ["boot", None])
 def test_replaced_drive_has_same_evidence_live_and_recorded(
-    sampler: ModuleType, monkeypatch: pytest.MonkeyPatch, boot: str | None
+    sampler: None, monkeypatch: pytest.MonkeyPatch, boot: str | None
 ) -> None:
     import json
 
+    import server
     import storage
 
     health = {
@@ -263,12 +271,12 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
         {"sda"},
         [],
     )
-    monkeypatch.setattr(sampler, "_BOOT_ID", boot)
-    monkeypatch.setattr(sampler, "_disk_inventory", lambda: inventory)
-    monkeypatch.setattr(sampler, "_get_storage_health", lambda *args: health)
-    monkeypatch.setattr(sampler, "_collector_expected", lambda *args: True)
+    monkeypatch.setattr(server, "_BOOT_ID", boot)
+    monkeypatch.setattr(server, "_disk_inventory", lambda: inventory)
+    monkeypatch.setattr(server, "_get_storage_health", lambda *args: health)
+    monkeypatch.setattr(server, "_collector_expected", lambda *args: True)
     monkeypatch.setattr(
-        sampler,
+        server,
         "server_findings",
         lambda *args: {
             "alarms": [],
@@ -277,8 +285,8 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
             "zfs": {},
         },
     )
-    record = collect_reply(sampler, monkeypatch, healthy_reply)
-    live = json.loads(asyncio.run(sampler.storage_health()).body)
+    record = collect_reply(monkeypatch, healthy_reply)
+    live = json.loads(bytes(asyncio.run(server.storage_health()).body))
     assert not record.get("temps") and live["measurements"] == []
     for rows in (record["physical_drives"], live["physical_drives"]):
         current, evidence = rows
@@ -293,18 +301,20 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
 @pytest.mark.parametrize("source", ["hwmon", "fs"])
 @pytest.mark.parametrize("error", [KeyError("label"), TypeError("row"), OSError("io")])
 def test_local_reader_failure_costs_only_its_own_source(
-    sampler: ModuleType,
+    sampler: None,
     monkeypatch: pytest.MonkeyPatch,
     source: str,
     error: Exception,
 ) -> None:
+    import server
+
     def broken(*args: Any) -> Any:
         raise error
 
     monkeypatch.setattr(
-        sampler, {"hwmon": "get_hw_sensors", "fs": "_shape_fs"}[source], broken
+        server, {"hwmon": "get_hw_sensors", "fs": "_shape_fs"}[source], broken
     )
-    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    record = collect_reply(monkeypatch, healthy_reply)
     assert record["cpu"]["avg"] == 10
     assert record["memory"]["percent"] == 40
     assert record["network"]["in_mbps"]["avg"] == 2
@@ -313,18 +323,19 @@ def test_local_reader_failure_costs_only_its_own_source(
 
 @pytest.mark.parametrize("bad", [None, {}, {"interface_name": 12}])
 def test_network_completeness_is_per_sample_and_direction(
-    sampler: ModuleType,
+    sampler: None,
     monkeypatch: pytest.MonkeyPatch,
     bad: Any,
 ) -> None:
+    import server
+
     # Assigned, not monkeypatched: the fixture already patched these, and a second
     # patch of a Starlette State attribute is undone as a second delete.
-    sampler.APP.state.history_sample_count = 3
-    sampler.APP.state.history_sample_duration = 0
+    server.APP.state.history_sample_count = 3
+    server.APP.state.history_sample_duration = 0
     valid = healthy_reply("network")[0]
     rounds = iter([[bad, valid], [valid], [{**valid, "bytes_recv_rate_per_sec": None}]])
     record = collect_reply(
-        sampler,
         monkeypatch,
         lambda plugin: next(rounds) if plugin == "network" else healthy_reply(plugin),
     )
@@ -335,15 +346,17 @@ def test_network_completeness_is_per_sample_and_direction(
 
 
 def test_elapsed_includes_late_collection_without_moving_burst(
-    sampler: ModuleType,
+    sampler: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import server
+
     clock = [100.0]
     # Replace only the server's module reference; asyncio keeps its real clock.
     monkeypatch.setattr(
-        sampler,
+        server,
         "time",
-        SimpleNamespace(monotonic=lambda: clock[0], time=sampler.time.time),
+        SimpleNamespace(monotonic=lambda: clock[0], time=server.time.time),
     )
 
     async def slow_ip() -> dict[str, Any]:
@@ -354,18 +367,19 @@ def test_elapsed_includes_late_collection_without_moving_burst(
         clock[0] += 5
         return []
 
-    monkeypatch.setattr(sampler, "_ip_info_cached", slow_ip)
-    monkeypatch.setattr(sampler, "get_gpu_stats", slow_gpu)
-    record = collect_reply(sampler, monkeypatch, healthy_reply)
+    monkeypatch.setattr(server, "_ip_info_cached", slow_ip)
+    monkeypatch.setattr(server, "get_gpu_stats", slow_gpu)
+    record = collect_reply(monkeypatch, healthy_reply)
     assert record["collection"]["burst_elapsed_sec"] == 0
     assert record["collection"]["elapsed_sec"] == 8
 
 
 def test_recording_and_live_samples_use_separate_persistent_clients(
-    sampler: ModuleType,
+    sampler: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server = sampler
+    import server
+
     captured: list[dict[str, Any]] = []
     monkeypatch.setattr(server, "append_history_record", captured.append)
     real_client = httpx.AsyncClient
@@ -419,9 +433,9 @@ def test_recording_and_live_samples_use_separate_persistent_clients(
     asyncio.run(run())
 
 
-def test_recording_works_with_interactive_pool_exhausted(sampler: ModuleType) -> None:
+def test_recording_works_with_interactive_pool_exhausted(sampler: None) -> None:
     """Real sockets exercise HTTPX pooling, which MockTransport bypasses."""
-    server = sampler
+    import server
 
     async def run() -> None:
         all_held = asyncio.Event()
@@ -540,14 +554,11 @@ def test_lifespan_drains_replaced_recorder_before_closing_clients(
         finally:
             drained.append(all(not client.is_closed for client in clients))
 
-    for name in (
-        "check_disconnected_clients",
-        "history_recorder",
-        "alarm_tracker",
-        "record_initial_sample",
-        "services_checker",
-    ):
-        monkeypatch.setattr(server, name, background)
+    monkeypatch.setattr(server, "check_disconnected_clients", background)
+    monkeypatch.setattr(server, "history_recorder", background)
+    monkeypatch.setattr(server, "alarm_tracker", background)
+    monkeypatch.setattr(server, "record_initial_sample", background)
+    monkeypatch.setattr(server, "services_checker", background)
 
     async def run() -> None:
         with pytest.raises(RuntimeError, match="application failed"):

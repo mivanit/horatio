@@ -237,12 +237,13 @@ def test_history_projection_and_text_preserve_descriptors(
     monkeypatch.setitem(server.TEMP_THRESHOLDS, temp["id"], 50)
     assert server._worst_temp(record, 60) == 55
     lines = server._render_latest(record, False, datetime.now(timezone.utc))
-    text = "\n".join(line for _, line in lines)
-    assert "Measured total: 200 W" in text and "System Power (bmc): 200 W" in text
+    rendered = "\n".join(line for _, line in lines)
+    assert (
+        "Measured total: 200 W" in rendered and "System Power (bmc): 200 W" in rendered
+    )
 
 
 def test_recorder_uses_same_normalization_as_api() -> None:
-    import server
     from tests.unit.test_sensor_fixes import _record
 
     hw = [
@@ -257,7 +258,7 @@ def test_recorder_uses_same_normalization_as_api() -> None:
         "status": "ok",
         "temps": [{"name": "Board", "label": "Board", "entity": "7.1", "value": 50}],
     }
-    record = _record(server, hw, root)
+    record = _record(hw, root)
     assert sorted(record["temps"].values()) == [40, 50]
     assert {r["source"] for r in record["sensor_meta"]["temps"].values()} == {
         "hwmon",
