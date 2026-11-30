@@ -72,27 +72,67 @@ async def _track_alarms_locked() -> None:
         await _track_alarms_once()
 
 
+def _apply_plugin_observation(
+    memory: dict[str, Any], observation: plugincards.AlarmObservation
+) -> list[dict[str, Any]]:
+    seen = memory.get("plugin_cards")
+    runs = dict((seen or {}).get("runs", {}))
+    if runs.get(observation.entry_id, 0) >= observation.sequence:
+        return []
+    prefix = f"card/{observation.entry_id}."
+    known = (seen or {}).get("alarms", {})
+    own = {k: a for k, a in known.items() if k.startswith(prefix)}
+    updated, events = alarm_state.track_alarms(
+        own if seen is not None else None, observation.items,
+        None if observation.ok else [], observation.ts, 1,
+        latch=alarm_state.latch_patterns("plugin_cards"),
+    )
+    runs[observation.entry_id] = observation.sequence
+    memory["plugin_cards"] = {
+        "ts": max((seen or {}).get("ts", observation.ts), observation.ts),
+        "boot_id": None,
+        "alarms": {k: a for k, a in known.items() if not k.startswith(prefix)} | updated,
+        # Runtime run numbers are intentionally discarded by _load_alarm_memory.
+        "runs": runs,
+    }
+    return [{"timestamp": alarm_state._iso(observation.ts), "source": "plugin_cards", **e}
+            for e in events]
+
+
 def _observe_plugins(memory: dict[str, Any], now: float) -> list[dict[str, Any]]:
     known = memory.get("plugin_cards", {}).get("alarms", {})
     if not plugincards.STATES and not known:
         return []
-    findings = plugincards.alarm_findings(known)
-    return alarm_state.observe_alarms(
-        memory, "plugin_cards", findings["alarm_items"], findings["checked"], now
+    events = []
+    for st in plugincards.STATES.values():
+        if st.alarm_observation is not None:
+            events += _apply_plugin_observation(memory, st.alarm_observation)
+    runs = memory.get("plugin_cards", {}).get("runs", {})
+    # Completed healthy runs were applied above. Only unavailable entries need
+    # another unchecked observation; never replay a healthy run after retirement.
+    events += alarm_state.observe_alarms(
+        memory, "plugin_cards", [], [], now,
+        unchanged=[f"card/{entry_id}." for entry_id, st in plugincards.STATES.items()
+                   if plugincards.current(st)[0] == "ok"],
     )
+    memory["plugin_cards"]["runs"] = runs
+    return events
 
 
-async def observe_plugin_alarms() -> None:
+async def observe_plugin_alarms(
+    observation: plugincards.AlarmObservation | None = None,
+) -> None:
     """Record every completed run, including runs between periodic tracker passes."""
-    await _finish_alarm_update(asyncio.create_task(_observe_plugins_locked()))
+    await _finish_alarm_update(asyncio.create_task(_observe_plugins_locked(observation)))
 
 
-async def _observe_plugins_locked() -> None:
+async def _observe_plugins_locked(observation: plugincards.AlarmObservation | None) -> None:
     global _alarm_memory_saved
     async with _alarm_update_lock:
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         now = time.time()
-        events = _observe_plugins(memory, now)
+        events = (_apply_plugin_observation(memory, observation)
+                  if observation is not None else _observe_plugins(memory, now))
         await asyncio.to_thread(alarm_state._append_events, events)
         notify.alarm_events(events)
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)

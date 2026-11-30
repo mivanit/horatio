@@ -706,6 +706,14 @@ async def execute(entry: PluginEntry, plugins_dir: Path = PLUGINS_DIR) -> Outcom
 # ============================================================================
 
 
+class AlarmObservation(NamedTuple):
+    entry_id: str
+    sequence: int
+    ts: float
+    ok: bool
+    items: tuple[dict[str, Any], ...]
+
+
 class EntryState:
     """What one entry's runs have produced, in memory only. Only the event
     loop touches it."""
@@ -728,6 +736,8 @@ class EntryState:
         self.outage_marked: bool = False
         self.deadline: float | None = None  # monotonic; past it the poller is stuck
         self.logged: tuple[str, str | None] | None = None
+        self.run_seq = 0
+        self.alarm_observation: AlarmObservation | None = None
 
 
 def _charted(card: dict[str, Any]) -> list[str]:
@@ -752,10 +762,12 @@ def apply_outcome(
     """Record a finished run. The latest run decides what is shown."""
     st.ts = ts
     st.duration_ms = duration_ms
+    st.run_seq += 1
     entry: PluginEntry = st.entry
     if outcome.cards is None:
         st.status, st.detail, st.failure = "error", outcome.detail, outcome.failure
         _mark_outage(st, ts)
+        st.alarm_observation = _alarm_observation(st)
         return
     new: dict[str, dict[str, Any]] = {f"{entry.id}.{c['id']}": c for c in outcome.cards}
     for fid, card in new.items():
@@ -786,6 +798,7 @@ def apply_outcome(
     st.last_good_ts = ts
     st.good_seq += 1
     st.outage_marked = False
+    st.alarm_observation = _alarm_observation(st)
 
 
 def current(
@@ -880,13 +893,15 @@ def _record_internal_error(st: EntryState, started: float) -> None:
         core.logger.exception("plugin card %s: cannot record the failure", entry.id)
         st.status, st.detail, st.failure = "error", outcome.detail, outcome.failure
         st.ts, st.duration_ms = ts, duration_ms
+        st.run_seq += 1
+        st.alarm_observation = _alarm_observation(st)
         _mark_outage(st, ts)
 
 
 async def _entry_loop(
     st: EntryState,
     plugins_dir: Path,
-    on_observation: Callable[[], Awaitable[None]] | None = None,
+    on_observation: Callable[[AlarmObservation], Awaitable[None]] | None = None,
 ) -> None:
     """Run, then sleep the rest of the interval, so an entry never overlaps itself."""
     entry: PluginEntry = st.entry
@@ -898,9 +913,9 @@ async def _entry_loop(
         except Exception:
             core.logger.exception("plugin card %s: run failed", entry.id)
             _record_internal_error(st, started)
-        if on_observation is not None:
+        if on_observation is not None and st.alarm_observation is not None:
             try:
-                await on_observation()
+                await on_observation(st.alarm_observation)
             except Exception:
                 core.logger.exception(
                     "plugin alarm history: could not save observation"
@@ -913,7 +928,7 @@ async def _entry_loop(
 async def plugin_cards_runner(
     states: Mapping[str, EntryState] | None = None,
     plugins_dir: Path = PLUGINS_DIR,
-    on_observation: Callable[[], Awaitable[None]] | None = None,
+    on_observation: Callable[[AlarmObservation], Awaitable[None]] | None = None,
 ) -> None:
     """Background task: every entry's loop. Started only when entries exist."""
     chosen: Mapping[str, EntryState] = STATES if states is None else states
@@ -1029,6 +1044,17 @@ def _alarm_row(
         "since": since,
         "initial": initial,
     }
+
+
+def _alarm_observation(st: EntryState) -> AlarmObservation:
+    """Capture the completed run, independently of the runner's live deadline."""
+    assert st.ts is not None
+    return AlarmObservation(
+        st.entry.id, st.run_seq, st.ts, st.status == "ok",
+        tuple(_alarm_row(fid, card, st.ts, False)
+              for fid, card in st.cards.items()
+              if st.status == "ok" and card["level"] in ("warning", "critical")),
+    )
 
 
 def alarm_rows(

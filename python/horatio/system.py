@@ -404,9 +404,6 @@ def _shape_fs(
     cached = _zfs_cache.get("data")
     fresh = bool(cached and time.monotonic() - _zfs_cache["at"] <= 3 * ZFS_CACHE_SEC)
     current_datasets = cached[1].get("datasets", []) if cached else []
-    _zfs_dataset_identities.update(
-        {d["name"]: {"name": d["name"], "id": d["id"]} for d in current_datasets}
-    )
     datasets = list(_zfs_dataset_identities.values())
     if fresh and cached[1].get("datasets_status") == "ok":
         datasets = current_datasets
@@ -1386,6 +1383,7 @@ _zfs_dataset_identities: dict[str, dict[str, str]] = {}
 def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
     """zfs.zfs_findings with config.json zfs_pools / zfs_scrub_max_days, cached
     (sync): zpool runs at most once a minute."""
+    global _zfs_dataset_identities
     with _zfs_lock:
         now: float = time.monotonic()
         if now - _zfs_cache["at"] < ZFS_CACHE_SEC and _zfs_cache["data"]:
@@ -1396,12 +1394,11 @@ def get_zfs() -> tuple[hostcheck.Findings, dict[str, Any]]:
             ZFS_SEEN_FILE,
         )
         details, summary = zfs.storage_details(data[1], core.ZFS_STORAGE_CONFIG)
-        _zfs_dataset_identities.update(
-            {
+        if summary.get("datasets_status") == "ok":
+            _zfs_dataset_identities = {
                 d["name"]: {"name": d["name"], "id": d["id"]}
                 for d in summary.get("datasets", [])
             }
-        )
         found = data[0].merge(details)
         data = (found, {**summary, "alarms": found.alarms})
         _zfs_cache.update(at=time.monotonic(), data=data)

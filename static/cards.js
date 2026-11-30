@@ -630,7 +630,7 @@ function renderDriveRates(data = getCache('storageHealth')) {
 
 // These are explicitly associated filesystem/pool bars, never a disk-used total.
 function driveCapacityRows(drive, filesystems, zfs) {
-  if (drive.collector_only) return [];
+  if (drive.collector_only || drive.health_status !== 'ok') return [];
   const mounts = new Set((drive.holds || []).map(hold => hold.split(/ (?:->|→) /).at(-1)).filter(mount => mount.startsWith('/')));
   const rows = (filesystems || [])
     .filter(fs => fs.fs_type !== 'zfs' && (fs.mounts || [fs.mnt_point]).some(mount => mounts.has(mount)))
