@@ -422,7 +422,9 @@ def test_judge_failure_report_names_the_broken_rule() -> None:
     from horatio import plugincards
 
     printed = output(card_with(id="queue", level="crit"))
-    got = plugincards.judge(entry(), raw(printed, stderr=b"note\n"), ["nas.sh", "-v"])
+    got: Any = plugincards.judge(
+        entry(), raw(printed, stderr=b"note\n"), ["nas.sh", "-v"]
+    )
     assert got.cards is None
     assert got.detail == (
         'cards[0].level: level must be ok, warning or critical, got "crit"'
@@ -448,12 +450,12 @@ def test_judge_exit_codes_and_script_errors() -> None:
 
     script_error = b'{"schema": 1, "error": "token rejected"}'
     for code in (0, 2):
-        got = plugincards.judge(entry(), raw(script_error, code), [])
+        got: Any = plugincards.judge(entry(), raw(script_error, code), [])
         assert (got.detail, got.failure["kind"]) == ("token rejected", "script_error")
-    got = plugincards.judge(entry(), raw(b"Traceback ...", 1, b"boom"), [])
+    got: Any = plugincards.judge(entry(), raw(b"Traceback ...", 1, b"boom"), [])
     assert (got.detail, got.failure["kind"]) == ("exit 1", "exit_status")
     assert got.failure["stderr"] == "boom"
-    got = plugincards.judge(entry(), raw(output(card_with()), -9), [])
+    got: Any = plugincards.judge(entry(), raw(output(card_with()), -9), [])
     assert (got.detail, got.failure["kind"]) == ("killed by signal 9", "exit_status")
     assert plugincards.judge(entry(), raw(output(card_with())), []).cards
 
@@ -462,8 +464,8 @@ def test_judge_truncates_the_excerpts() -> None:
     from horatio import plugincards
 
     big = b"x\x01" * 5000
-    got = plugincards.judge(entry(), raw(big, 0, b"e" * 3000), [])
-    report = got.failure
+    got: Any = plugincards.judge(entry(), raw(big, 0, b"e" * 3000), [])
+    report: Any = got.failure
     assert len(report["stdout"]) == plugincards.STDOUT_EXCERPT
     assert "\x01" not in report["stdout"]
     assert report["stdout_bytes"] == len(big)
@@ -591,11 +593,11 @@ def test_run_script_cancellation_propagates(tmp_path: Path) -> None:
 def test_execute_prechecks_and_python_plugins(tmp_path: Path) -> None:
     from horatio import plugincards
 
-    missing = asyncio.run(plugincards.execute(entry(plugin="none.sh"), tmp_path))
+    missing: Any = asyncio.run(plugincards.execute(entry(plugin="none.sh"), tmp_path))
     assert missing.failure["kind"] == "not_found"
     assert missing.detail == "not found: plugins/none.sh"
     write_script(tmp_path, "nox.sh", "#!/bin/sh\n", mode=0o644)
-    nox = asyncio.run(plugincards.execute(entry(plugin="nox.sh"), tmp_path))
+    nox: Any = asyncio.run(plugincards.execute(entry(plugin="nox.sh"), tmp_path))
     assert nox.failure["kind"] == "not_executable"
     write_script(
         tmp_path,
@@ -672,7 +674,7 @@ def test_snapshot_placeholder_then_cards_then_error() -> None:
         10.0,
         10.0,
     )
-    assert card["points"] == {"t": [10.0], "rx": [3.0]}
+    assert card["points"] == {"t": [10.0], "series": {"rx": [3.0]}}
     assert snap["entries"]["nas"] == {
         "status": "ok",
         "detail": None,
@@ -729,7 +731,90 @@ def test_chart_window_cap_and_one_break_per_outage() -> None:
     plugincards.apply_outcome(st, good(chart_card(7)), 1003.0, 1)
     points = plugincards._points(st, "nas.q", st.cards["nas.q"])
     assert points["t"][-2:] == [1000.0, 1003.0]
-    assert points["rx"][-2:] == [None, 7]
+    assert points["series"]["rx"][-2:] == [None, 7]
+
+
+def test_live_units_restart_only_the_affected_series() -> None:
+    from horatio import plugincards
+
+    st = state(history=True)
+
+    def reading(unit: str, value: float) -> Any:
+        return good({
+            "id": "q",
+            "series": {"t": {"value": value, "unit": unit}, "steady": {"value": 5}},
+            "widgets": [{"type": "chart", "series": ["t", "steady"]}],
+        })
+
+    plugincards.apply_outcome(st, reading("MB", 1000), 1000.0, 1)
+    stored, marks = plugincards.history_block({"nas": st})
+    plugincards.mark_recorded(marks, {"nas": st})
+    plugincards.apply_outcome(st, reading("GB", 1), 1060.0, 1)
+    card = plugincards.snapshot(1060, {"nas": st})["cards"][0]
+    assert card["points"] == {
+        "t": [1000.0, 1060.0],
+        "series": {"t": [None, 1], "steady": [5, 5]},
+    }
+    assert stored["cards"]["nas.q"]["series"]["t"] == {
+        "value": 1000, "label": "t", "unit": "MB",
+    }
+    fresh, _ = plugincards.history_block({"nas": st})
+    assert fresh["cards"]["nas.q"]["series"]["t"]["unit"] == "GB"
+
+
+@pytest.mark.parametrize("bound", [10**400, -(10**400)])
+def test_oversized_chart_bound_is_a_failed_run(bound: int) -> None:
+    from horatio import plugincards
+
+    printed = output({
+        "id": "q", "series": {"v": {"value": 1}},
+        "widgets": [{"type": "chart", "series": ["v"], "max": bound}],
+    })
+    result = plugincards.judge(
+        entry(), plugincards.RawRun(None, None, 0, printed, len(printed), b"", 0),
+        ["nas.sh"],
+    )
+    assert result.cards is None
+    assert result.failure["kind"] == "invalid_output"
+    assert result.failure["where"] == "cards[0].widgets[0].max"
+
+
+def test_unexpected_processing_failure_marks_old_values_unavailable_and_recovers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from horatio import plugincards
+
+    st = state(history=True)
+    plugincards.apply_outcome(st, good(chart_card(1, "warning")), 1.0, 1)
+    attempts = 0
+
+    async def execute(*args: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("unexpected processing failure")
+        return good(chart_card(2))
+
+    async def sleep(delay: float) -> None:
+        snap = plugincards.snapshot(10, {"nas": st})
+        alarms = plugincards.alarm_rows({"nas": st})
+        block, _ = plugincards.history_block({"nas": st})
+        if attempts == 1:
+            assert snap["entries"]["nas"]["failure"]["kind"] == "internal_error"
+            assert snap["cards"][0]["series"] == {}
+            assert alarms["active"] == [] and len(alarms["last_known"]) == 1
+            assert block["cards"]["nas.q"]["status"] == "error"
+        else:
+            assert snap["cards"][0]["status"] == "ok"
+            assert snap["cards"][0]["points"]["series"]["rx"] == [1, None, 2]
+            assert alarms["last_known"] == []
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(plugincards, "execute", execute)
+    monkeypatch.setattr(plugincards.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(plugincards._entry_loop(st, tmp_path))
+    assert attempts == 2
 
 
 def test_stalled_runner_reads_as_an_error() -> None:
@@ -740,6 +825,7 @@ def test_stalled_runner_reads_as_an_error() -> None:
     st.deadline = 50.0
     assert plugincards.current(st, 49.0)[0] == "ok"
     status, detail, failure = plugincards.current(st, 51.0)
+    assert failure is not None
     assert (status, detail, failure["kind"]) == (
         "error",
         "runner stalled",
@@ -759,11 +845,12 @@ def test_alarm_rows_active_last_known_and_source() -> None:
         )[0]
     )
     states = {"nas": st, "ups": other}
-    assert plugincards.alarm_rows(states)["source"]["status"] == "pending"
+    pending: Any = plugincards.alarm_rows(states)
+    assert pending["source"]["status"] == "pending"
     plugincards.apply_outcome(
         st, good(chart_card(1, "warning"), chart_card(1, cid="r")), 5.0, 1
     )
-    rows = plugincards.alarm_rows(states)
+    rows: Any = plugincards.alarm_rows(states)
     assert rows["active"] == [
         {
             "source": "plugin_cards",
@@ -780,14 +867,15 @@ def test_alarm_rows_active_last_known_and_source() -> None:
     plugincards.apply_outcome(
         st, good(chart_card(1, "ok"), chart_card(1, "critical", "r")), 6.0, 1
     )
-    (row,) = plugincards.alarm_rows(states)["active"]
+    again: Any = plugincards.alarm_rows(states)
+    (row,) = again["active"]
     assert (row["key"], row["severity"], row["initial"]) == (
         "card/nas.r",
         "critical",
         False,
     )
     plugincards.apply_outcome(st, bad(), 7.0, 1)
-    rows = plugincards.alarm_rows(states)
+    rows: Any = plugincards.alarm_rows(states)
     assert rows["active"] == []
     assert [(r["key"], r["last_observed"]) for r in rows["last_known"]] == [
         ("card/nas.r", 6.0)
@@ -889,8 +977,7 @@ def test_load_example_prints_a_valid_card(app_dir: Path) -> None:
     from horatio import plugincards
 
     script = app_dir / "plugins" / "examples" / "load.sh"
-    if not script.exists():
-        pytest.skip("copy_application does not copy plugins/ yet")
+    assert script.is_file(), "the disposable application must include shipped examples"
     for args, level in (([], "ok"), (["0"], "warning")):
         got = asyncio.run(
             plugincards.execute(
@@ -922,7 +1009,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args: Any) -> None:
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         pass
 
 

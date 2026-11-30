@@ -206,11 +206,17 @@ class HistorySetting(NamedTuple):
 
 # In the order /api/history/settings lists them.
 HISTORY_SETTINGS: Final[tuple[HistorySetting, ...]] = (
-    HistorySetting("record_interval", "history_record_interval", 600, 10, 86400, " seconds"),
-    HistorySetting("sample_duration", "history_sample_duration", 10, 1, 300, " seconds"),
+    HistorySetting(
+        "record_interval", "history_record_interval", 600, 10, 86400, " seconds"
+    ),
+    HistorySetting(
+        "sample_duration", "history_sample_duration", 10, 1, 300, " seconds"
+    ),
     HistorySetting("sample_count", "history_sample_count", 5, 1, 100),
     # Minimum gap between manual "record now" requests; 0 disables the limit.
-    HistorySetting("min_record_interval", "manual_record_min_interval", 60, 0, 3600, " seconds"),
+    HistorySetting(
+        "min_record_interval", "manual_record_min_interval", 60, 0, 3600, " seconds"
+    ),
     HistorySetting("ping_enabled", "ping_enabled", True),
     # Per-process history: each record then carries the top `process_count`
     # processes by CPU and by RSS plus every process holding GPU memory (see

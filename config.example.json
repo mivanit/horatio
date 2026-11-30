@@ -18,6 +18,7 @@
     "min_record_interval": 60,
     "sample_duration": 10,
     "sample_count": 5,
+    "ping_enabled": true,
     "processes_enabled": false,
     "process_count": 10,
     "max_hours": 8760,

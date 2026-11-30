@@ -60,6 +60,7 @@ function pluginCardPlacement(grid, domId, entry, savedOrder) {
   const at = Array.isArray(savedOrder) ? savedOrder.indexOf(domId) : -1;
   if (at >= 0) {
     for (const id of savedOrder.slice(at + 1)) if (present.has(id)) return present.get(id);
+    return null;
   }
   const siblings = Array.from(present.values()).filter(card => card.dataset.pluginEntry === entry);
   if (siblings.length) return siblings[siblings.length - 1].nextElementSibling;
@@ -92,7 +93,7 @@ function reconcilePluginCards(cards) {
       HISTORY_METRICS[el.dataset.cardId] = { name: String(card.title || card.id), color: GPU_COLORS[0], unit: '',
         perDevice: true, seriesDict: true, sideField: 'plugin_cards' };
     }
-    if (typeof registerCard === 'function') registerCard(el);
+    if (typeof registerCard === 'function') registerCard(el, 'processes');
     changed = true;
   }
   for (const id of Array.from(pluginCardViews.keys())) {
@@ -198,15 +199,15 @@ function pluginCardBody(view, body, card) {
   if (view.shape !== shape) {
     pluginCardDestroyCharts(view);
     body.innerHTML = '';
-    for (const widget of widgets) {
+    for (const [index, widget] of widgets.entries()) {
       const type = pluginCardLookup({ stat: 1, meter: 1, chart: 1, rows: 1 }, widget?.type) ? widget.type : null;
       if (!type) continue;
       const last = view.parts[view.parts.length - 1];
-      if (type === 'stat' && last?.type === 'stat') { last.widgets.push(widget); continue; }
+      if (type === 'stat' && last?.type === 'stat') { last.indexes.push(index); continue; }
       const el = document.createElement('div');
       el.className = 'plugin-widget plugin-widget-' + type;
       body.appendChild(el);
-      const part = { type, el, widgets: [widget], chart: null };
+      const part = { type, el, indexes: [index], chart: null };
       if (type === 'chart') pluginCardChartPart(part, widget, card);
       view.parts.push(part);
     }
@@ -215,13 +216,14 @@ function pluginCardBody(view, body, card) {
   }
   for (const part of view.parts) {
     if (part.type === 'stat') {
-      part.el.innerHTML = '<div class="load-values plugin-stats">' + part.widgets.map(w => {
+      part.el.innerHTML = '<div class="load-values plugin-stats">' + part.indexes.map(index => {
+        const w = widgets[index];
         const s = pluginCardLookup(series, w.series) || {};
         return `<div class="load-item"><span class="load-label">${escapeHtml(s.label ?? w.series)}</span>` +
           `<span class="load-num">${escapeHtml(pluginCardNumber(s.value, s.unit))}</span></div>`;
       }).join('') + '</div>';
     } else if (part.type === 'meter') {
-      const w = part.widgets[0], s = pluginCardLookup(series, w.series) || {};
+      const w = widgets[part.indexes[0]], s = pluginCardLookup(series, w.series) || {};
       const top = Number.isFinite(w.max) && w.max > 0 ? w.max : 100;
       const known = typeof s.value === 'number' && Number.isFinite(s.value);
       const percent = known ? Math.max(0, Math.min(100, s.value / top * 100)) : null;
@@ -231,7 +233,7 @@ function pluginCardBody(view, body, card) {
         (percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent.toFixed(1)}%; background: ${escapeHtml(color)};"></div></div>`) +
         '</div>';
     } else if (part.type === 'rows') {
-      const w = part.widgets[0];
+      const w = widgets[part.indexes[0]];
       const rows = Array.isArray(w.rows) ? w.rows : [];
       part.el.innerHTML = (w.title ? `<div class="plugin-widget-title">${escapeHtml(w.title)}</div>` : '') +
         '<div class="svc-table svc-cols-2">' + rows.map(row => {
@@ -322,9 +324,16 @@ function pluginCardChartUpdate(part, card) {
   const chart = part.chart;
   chart.data.labels = times.map(t => t * 1000);
   for (const ds of chart.data.datasets) {
-    const column = Object.hasOwn(points, ds.seriesKey) && Array.isArray(points[ds.seriesKey]) ? points[ds.seriesKey] : [];
+    const s = pluginCardLookup(card.series || {}, ds.seriesKey) || {};
+    ds.label = String(s.label ?? ds.seriesKey);
+    ds.unit = s.unit || '';
+    const column = pluginCardLookup(points.series || {}, ds.seriesKey) || [];
     ds.data = times.map((_, i) => (typeof column[i] === 'number' && Number.isFinite(column[i]) ? column[i] : null));
   }
+  const units = new Set(chart.data.datasets.map(ds => ds.unit));
+  const unit = units.size === 1 ? [...units][0] : '';
+  chart.options.scales.y.title.text = unit;
+  chart.options.scales.y.title.display = !!unit;
   const now = (pluginCardsClock?.now ?? times[times.length - 1]);
   const interval = Number(card.interval) > 0 ? Number(card.interval) : 60;
   const max = Math.max(now, times[times.length - 1]);
@@ -359,6 +368,12 @@ function pluginHistoryDatasets(values, labels, gapMs, cardKey = '') {
   };
   const counts = new Map();
   for (const line of lines.values()) counts.set(line.label, (counts.get(line.label) || 0) + 1);
+  const labelsWithUnits = new Map();
+  for (const line of lines.values()) {
+    const label = counts.get(line.label) > 1 ? `${line.label} (${line.unit || line.key})` : line.label;
+    line.displayLabel = label;
+    labelsWithUnits.set(label, (labelsWithUnits.get(label) || 0) + 1);
+  }
   const datasets = [];
   let i = 0;
   for (const line of lines.values()) {
@@ -380,7 +395,7 @@ function pluginHistoryDatasets(values, labels, gapMs, cardKey = '') {
       last = b;
     }
     const color = GPU_COLORS[i % GPU_COLORS.length];
-    const label = counts.get(line.label) > 1 ? `${line.label} (${line.unit || line.key})` : line.label;
+    const label = labelsWithUnits.get(line.displayLabel) > 1 ? `${line.displayLabel} [${line.key}]` : line.displayLabel;
     const gap = ctx => (joined[ctx.p1DataIndex] ? undefined : 'transparent');
     datasets.push({
       label, data, sensorKey: JSON.stringify([cardKey, line.key, line.unit]),

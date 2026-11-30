@@ -3552,8 +3552,11 @@ historyLengthBtn.addEventListener('click', () => {
 
   // Cards made after load (plugin cards, static/plugincards.js) get the same
   // drag handle and hide button, and a place in Reset Layout's order.
-  globalThis.registerCard = card => {
-    if (!defaultCardOrder.includes(card.dataset.cardId)) defaultCardOrder.push(card.dataset.cardId);
+  globalThis.registerCard = (card, beforeId = null) => {
+    if (!defaultCardOrder.includes(card.dataset.cardId)) {
+      const at = defaultCardOrder.indexOf(beforeId);
+      defaultCardOrder.splice(at < 0 ? defaultCardOrder.length : at, 0, card.dataset.cardId);
+    }
     addHideButton(card);
     card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
   };
@@ -5023,6 +5026,11 @@ function createHistorySettingsPopup() {
              min="1" max="300" placeholder="10">
     </div>
     <div class="history-settings-row">
+      <label class="history-settings-label" title="Each record averages this many samples taken over the sample duration">Samples per record</label>
+      <input type="number" class="history-settings-input" id="hs-count"
+             min="1" max="100" placeholder="5">
+    </div>
+    <div class="history-settings-row">
       <label class="history-settings-label">Min between rec. (s)</label>
       <input type="number" class="history-settings-input" id="hs-min-interval"
              min="0" max="3600" placeholder="60">
@@ -5103,6 +5111,7 @@ function setHistorySettingsDisabled(popup, disabled) {
 function fillHistorySettings(popup, data) {
   popup.querySelector('#hs-interval').value = data.record_interval;
   popup.querySelector('#hs-duration').value = data.sample_duration;
+  popup.querySelector('#hs-count').value = data.sample_count ?? '';
   popup.querySelector('#hs-min-interval').value = data.min_record_interval;
   popup.querySelector('#hs-ping-enabled').checked = data.ping_enabled;
   popup.querySelector('#hs-processes-enabled').checked = !!data.processes_enabled;
@@ -5142,6 +5151,7 @@ async function submitHistorySettings(popup = historySettingsPopup) {
   if (!popup || historySettingsPopup !== popup || popup.querySelector('#hs-confirm').disabled) return;
   const interval = popup.querySelector('#hs-interval').value;
   const duration = popup.querySelector('#hs-duration').value;
+  const count = popup.querySelector('#hs-count').value;
   const minInterval = popup.querySelector('#hs-min-interval').value;
   const password = popup.querySelector('#hs-password').value;
   const status = popup.querySelector('#hs-status');
@@ -5155,6 +5165,7 @@ async function submitHistorySettings(popup = historySettingsPopup) {
   const body = { password };
   if (interval) body.record_interval = parseInt(interval);
   if (duration) body.sample_duration = parseInt(duration);
+  if (count) body.sample_count = parseInt(count);
   if (minInterval !== '') body.min_record_interval = parseInt(minInterval);
   body.ping_enabled = popup.querySelector('#hs-ping-enabled').checked;
   body.processes_enabled = popup.querySelector('#hs-processes-enabled').checked;

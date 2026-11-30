@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import h11
 import httpx
+import pytest
 from starlette.requests import Request
 from starlette.types import Message, Scope
 
@@ -77,6 +78,69 @@ def test_history_settings_preserve_recording_schedule() -> None:
             await asyncio.gather(original, state.history_task, return_exceptions=True)
 
     asyncio.run(run())
+
+
+def test_history_settings_accept_only_what_config_accepts() -> None:
+    """The settings API takes whole numbers only as JSON integers and flags
+    only as JSON booleans, like config.json; one bad value changes nothing."""
+    from horatio import app, core, history
+
+    core.PASSWORD_FILE.write_text(core._hash_password("test-password"))
+    state: Any = app.APP.state
+    for setting in core.HISTORY_SETTINGS:
+        setattr(state, setting.attr, setting.default)
+    state.history_task = None
+
+    async def save(**settings: object) -> core.Response:
+        body: bytes = json.dumps({"password": "test-password", **settings}).encode()
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        request = Request({"type": "http", "client": ("127.0.0.1", 12345)}, receive)
+        return await history.update_history_settings(request)
+
+    response = asyncio.run(
+        save(
+            ping_enabled="yes",
+            record_interval=True,
+            sample_duration=10.5,
+            sample_count="3",
+            min_record_interval=4000,
+            process_count=5,
+        )
+    )
+    assert response.status_code == 422
+    assert json.loads(bytes(response.body))["details"] == [
+        "record_interval must be an integer",
+        "sample_duration must be an integer",
+        "sample_count must be an integer",
+        "min_record_interval must be between 0 and 3600 seconds",
+        "ping_enabled must be true or false",
+    ]
+    assert state.history_process_count == 10, "a rejected body must change nothing"
+
+    response = asyncio.run(save(sample_count=3, ping_enabled=False))
+    assert response.status_code == 200
+    body = json.loads(bytes(response.body))
+    assert list(body) == ["status", *(s.key for s in core.HISTORY_SETTINGS)]
+    assert (body["sample_count"], body["ping_enabled"]) == (3, False)
+
+
+def test_history_settings_defaults_come_from_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every setting, ping_enabled included, starts from config.json; an
+    invalid value falls back to the built-in default."""
+    from horatio import core
+
+    settings = {s.key: s for s in core.HISTORY_SETTINGS}
+    monkeypatch.setattr(
+        core, "_history_cfg", {"ping_enabled": False, "processes_enabled": "on"}
+    )
+    assert core._cfg_history(settings["ping_enabled"]) is False
+    assert core._cfg_history(settings["processes_enabled"]) is False
+    assert core._cfg_history(settings["sample_count"]) == 5
 
 
 def test_history_settings_rejects_non_string_password() -> None:

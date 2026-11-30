@@ -447,7 +447,7 @@ For schema-1 temperatures each row also includes `sensor_schema` and
 | `POST /api/history/record` | Record now, rate-limited. |
 | `GET /api/history/raw` | Download `history.jsonl` as recorded, including rates capped when each record was taken, without re-capping. Requires a password. |
 | `GET /api/history/settings` | Current recording settings and `storage: {bytes, files, error?}` for retained history files/archives. |
-| `POST /api/history/settings` | Update recording settings; JSON body with settings and `password`. Changes revert to `config.json` on restart. |
+| `POST /api/history/settings` | Update recording settings; JSON body with settings and `password`. Values follow the `config.json` rules: whole numbers as JSON integers in range, flags as `true`/`false`; otherwise 422 and nothing changes. Changes revert to `config.json` on restart. |
 
 See [authentication](#authentication) for password transport and
 [configuration](configuration.md) for setting meanings.

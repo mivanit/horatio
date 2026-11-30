@@ -11,7 +11,7 @@ read -r one five fifteen _ < /proc/loadavg
 level=ok
 summary="1 min load $one"
 if [ $# -ge 1 ]; then
-	level=$(awk -v load="$one" -v limit="$1" 'BEGIN { print (load + 0 >= limit + 0) ? "warning" : "ok" }')
+	level=$(awk -v current_load="$one" -v limit="$1" 'BEGIN { print (current_load + 0 >= limit + 0) ? "warning" : "ok" }')
 	if [ "$level" = warning ]; then
 		summary="1 min load $one is at or above $1"
 	fi

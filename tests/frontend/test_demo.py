@@ -160,6 +160,12 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   assert.equal(year.now - year.cutoff, 30 * 86400, 'a range past the 30 days held is clamped to them');
   const temps = route('GET', '/api/history/field/temps', new URLSearchParams('hours=1'))[1];
   assert(temps.records.every(r => r.temps && r.timestamp));
+  // The demo shows process history, so it reports process logging as on.
+  const procs = route('GET', '/api/history/field/processes', new URLSearchParams('hours=24'))[1];
+  assert(procs.records.length && procs.records.every(r => r.processes.length && r.processes.every(p => p.pid && p.name)));
+  const settings = route('GET', '/api/history/settings', new URLSearchParams())[1];
+  assert.equal(settings.processes_enabled, true);
+  assert.equal(settings.sample_count, 5, 'the settings popup has a sample-count field');
   // Alarm history is stable across refreshes, and each state has matching
   // evidence in current APIs rather than merely decorative timeline markers.
   const get = (path, query = '') => route('GET', path, new URLSearchParams(query))[1];

@@ -90,6 +90,7 @@ receives and prints, the widgets, debugging, and what a plugin may do.
 | `history.max_hours` | Python: largest history window any read serves, in hours. | 8760 |
 | `history.max_read_mb` | Maximum history tail read per request, in MiB. Restart after changing. | Python: 64; Lua: 4 |
 | `history.max_file_mb` | Lua: history file size that triggers archiving its older half. | 16 |
+| `history.ping_enabled` | Python: ping the `ping_targets` during each record and store the results. | `true` |
 | `history.processes_enabled`, `history.process_count` | Python: record processes, and how many top processes to select by CPU and by memory. | `false`, 10 |
 
 The Lua backend uses one one-second sample and a fixed 60-second manual-record

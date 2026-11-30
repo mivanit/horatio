@@ -5,6 +5,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- History settings: `history.ping_enabled` in `config.json` sets whether records
+  ping (default `true`); before, ping could only be switched off until the next
+  restart. The settings popup has a "Samples per record" field, so Reset now
+  restores `sample_count` too. `POST /api/history/settings` rejects `true`,
+  `10.5` and `"600"` for whole-number settings with a 422, as `config.json`
+  already did; it used to store them as 1, 10 and 600.
 - Plugin cards: put a script in `plugins/`, add it to `plugin_cards` in
   `config.json`, and its JSON output becomes cards with values, meters, charts of
   several traces, text rows and a warning or critical level. Cards at warning or

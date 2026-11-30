@@ -377,6 +377,7 @@ def _bound(widget: Mapping[Any, Any], key: str, where: str) -> float | None:
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
+        or abs(value) > sys.float_info.max
         or not math.isfinite(value)
     ):
         _fail(f"{where}.{key}", f"{key} must be a finite number", value)
@@ -735,6 +736,12 @@ def apply_outcome(
         window: deque[tuple[float, dict[str, Any]]] = st.points.setdefault(
             fid, deque(maxlen=POINTS)
         )
+        # A changed unit starts a fresh live trace for that series. Persisted
+        # history keeps both units; only the in-memory window is affected.
+        for key, series in card["series"].items():
+            if old is not None and old["series"].get(key, {}).get("unit") != series["unit"]:
+                for _, values in window:
+                    values.pop(key, None)
         window.append((ts, {k: card["series"][k]["value"] for k in _charted(card)}))
     for fid in list(st.cards):
         if fid not in new:
@@ -821,8 +828,15 @@ async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
         try:
             await run_entry(st, plugins_dir)
         except Exception:
-            # An unhandled exception would end this loop and every later run.
             core.logger.exception("plugin card %s: run failed", entry.id)
+            outcome = judge(
+                entry,
+                RawRun("internal_error", "plugin processing failed (see server log)",
+                       None, b"", 0, b"", 0),
+                [entry.plugin, *entry.args],
+            )
+            apply_outcome(st, outcome, time.time(), round((time.monotonic() - started) * 1000))
+            _log_outcome(st, outcome)
         pause: float = max(1.0, entry.interval - (time.monotonic() - started))
         st.deadline = time.monotonic() + pause + entry.timeout + STALL_GRACE
         await asyncio.sleep(pause)
@@ -841,13 +855,13 @@ async def plugin_cards_runner(
 # ============================================================================
 
 
-def _points(st: EntryState, fid: str, card: dict[str, Any]) -> dict[str, list[Any]]:
+def _points(st: EntryState, fid: str, card: dict[str, Any]) -> dict[str, Any]:
     keys: list[str] = _charted(card)
     rows: deque[tuple[float, dict[str, Any]]] = st.points.get(fid, deque())
-    out: dict[str, list[Any]] = {"t": [t for t, _ in rows]}
-    for k in keys:
-        out[k] = [values.get(k) for _, values in rows]
-    return out
+    return {
+        "t": [t for t, _ in rows],
+        "series": {k: [values.get(k) for _, values in rows] for k in keys},
+    }
 
 
 def snapshot(

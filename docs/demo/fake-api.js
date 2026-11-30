@@ -514,8 +514,8 @@
   }
 
   const HISTORY_SETTINGS = {
-    record_interval: RECORD_INTERVAL, sample_duration: SAMPLE_DURATION, min_record_interval: 60,
-    ping_enabled: true, processes_enabled: true, process_count: 10,
+    record_interval: RECORD_INTERVAL, sample_duration: SAMPLE_DURATION, sample_count: SAMPLE_COUNT,
+    min_record_interval: 60, ping_enabled: true, processes_enabled: true, process_count: 10,
   };
 
   // ---- service checks (http_targets) ---------------------------------------
@@ -697,8 +697,8 @@
       const card = build(last);
       const charted = card.widgets.filter(w => w.type === 'chart').flatMap(w => w.series);
       const runs = Array.from({ length: 120 }, (_, i) => last - (119 - i) * entry.interval);
-      const points = { t: runs };
-      for (const key of charted) points[key] = runs.map(at => build(at).series[key].value);
+      const points = { t: runs, series: {} };
+      for (const key of charted) points.series[key] = runs.map(at => build(at).series[key].value);
       let since = last;
       while (since > last - 86400 && build(since - entry.interval).level === card.level) since -= entry.interval;
       entries[entry.id] = { status: 'ok', detail: null, ts: last, duration_ms: 40, failure: null };
