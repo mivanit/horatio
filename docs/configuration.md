@@ -88,7 +88,7 @@ receives and prints, the widgets, debugging, and what a plugin may do.
 | `history.sample_duration`, `history.sample_count` | Python: average `sample_count` samples over `sample_duration` seconds per record. | 10 seconds, 5 samples |
 | `history.max_gap_seconds` | Leave a gap in charts when records are further apart than this; `0` joins everything. | 3600 |
 | `history.max_hours` | Python: largest history window any read serves, in hours. | 8760 |
-| `history.max_read_mb` | Maximum history tail read per request, in MiB. Restart after changing. | Python: 64; Lua: 4 |
+| `history.max_read_mb` | Maximum history tail read per request, in MiB (a number; Python accepts 0.001–65536 and uses the default otherwise). Restart after changing. | Python: 64; Lua: 4 |
 | `history.max_file_mb` | Lua: history file size that triggers archiving its older half. | 16 |
 | `history.ping_enabled` | Python: ping the `ping_targets` during each record and store the results. | `true` |
 | `history.processes_enabled`, `history.process_count` | Python: record processes, and how many top processes to select by CPU and by memory. | `false`, 10 |

@@ -885,7 +885,11 @@ def test_history_read_budget_rejects_invalid_config(
     settings["history"]["max_read_mb"] = value
     config.write_text(json.dumps(settings))
     result = subprocess.run(
-        [sys.executable, "-c", "from horatio import core\nprint(core.HISTORY_MAX_TAIL_READ)"],
+        [
+            sys.executable,
+            "-c",
+            "from horatio import core\nprint(core.HISTORY_MAX_TAIL_READ)",
+        ],
         cwd=app_dir,
         env={**os.environ, "PYTHONPATH": str(app_dir / "python")},
         capture_output=True,

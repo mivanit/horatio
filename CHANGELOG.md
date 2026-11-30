@@ -12,6 +12,21 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   corrected. Stored history is unchanged.
 - Correction to commit `3eaf42f`: unreadable or absent current ATA self-test status
   falls back to historical-log progress; it does not always mean "not running".
+- History recording: a failing local read (GPU stats, sensors, the collector
+  snapshot, the drive inventory, ZFS, CPU frequency limits, or one disk or
+  network sample) is now counted as that source's failure instead of losing the
+  whole record. Changing the record interval while a record is being saved no
+  longer skips the recorder's bookkeeping. A `history.max_read_mb` that is not
+  a number in range (`null`, `"abc"`, `0`) now falls back to 64 with a warning
+  instead of stopping startup or reading nothing.
+- `/text`: plugin card lines fit the width exactly (they were one column over),
+  the Ping line wraps like Services, the Load and cores lines fit at the minimum
+  width of 60, and `style=ascii` replaces non-ASCII characters in power labels,
+  ping targets, service names, drive mounts, the title and the hostname.
+- A collector snapshot whose `ts` is an integer too large for a float is reported
+  as a bad snapshot instead of raising. `/api/storage-health` builds each response
+  from one version of the alarm memory. `--set-password` creates the password
+  file owner-only from the start and replaces it in one step.
 - History settings: `history.ping_enabled` in `config.json` sets whether records
   ping (default `true`); before, ping could only be switched off until the next
   restart. The settings popup has a "Samples per record" field, so Reset now
