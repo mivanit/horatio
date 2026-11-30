@@ -1067,7 +1067,7 @@ def alarms_snapshot(
             last_known.extend(
                 {
                     **row,
-                    "last_observed": snapshot.get("ts")
+                    "last_observed": snapshot.get("ts", remembered.get("ts"))
                     if snapshot.get("status") == "stale"
                     else remembered.get("ts"),
                 }

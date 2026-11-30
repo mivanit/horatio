@@ -771,17 +771,21 @@ def storage_details(
     if not policies:
         return found, result
     snapshot_error = None
+    known: set[str] | None = None
     newest: dict[str, tuple[str, int]] = {}
     invalid: set[str] = set()
     observed_now = capture_start
     try:
+        # Snapshot policies apply to volumes too; filesystem space rows do not
+        # establish whether a volume exists. Read names without quota properties.
+        known = {
+            name
+            for (name,) in listing(
+                zfs, ["list", "-H", "-t", "filesystem,volume", "-o", "name"], 1
+            )
+        }
         # Roots avoid listing the same descendant twice when policies overlap.
-        available_policies = [
-            n
-            for n in policies
-            if result["datasets_status"] != "ok"
-            or n in {d["name"] for d in result["datasets"]}
-        ]
+        available_policies = [n for n in policies if n in known]
         roots = [
             n
             for n in available_policies
@@ -822,7 +826,6 @@ def storage_details(
                 newest[dataset] = (name, timestamp)
     except (ValueError, OSError, Hung) as error:
         snapshot_error = str(error)
-    known = {d["name"] for d in result["datasets"]}
     for dataset, policy in policies.items():
         name, created = newest.get(dataset, (None, None))
         age = observed_now - created if created is not None else None
@@ -839,7 +842,7 @@ def storage_details(
         )
         # An independently successful dataset list establishes a missing dataset,
         # even if zfs list of its snapshots failed as a consequence.
-        if result["datasets_status"] == "ok" and dataset not in known:
+        if known is not None and dataset not in known:
             status = "dataset-missing"
         key = f"zfs/snapshot/{dataset}"
         observation = {

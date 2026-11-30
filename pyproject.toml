@@ -31,9 +31,14 @@ dev = [
 src = [".", "python"]
 
 [tool.ruff.lint]
-extend-select = ["ANN", "I", "ICN003"]
+extend-select = ["ANN", "I", "ICN003", "TID252"]
 # JSON payloads and mock forwarding still need dynamic types.
 ignore = ["ANN401"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# `from .core import X` would get past banned-from below, which matches only the
+# absolute module names. Every import in the package spells out `horatio.`.
+ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-import-conventions]
 # The application's files are used as `core.NAME`, never `from horatio.core import

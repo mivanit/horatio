@@ -247,7 +247,7 @@ async def alarms() -> Response:
         "password_configured": core.PASSWORD_FILE.exists(),
     }
     body["review"] = dict(body["retirement"])
-    for row in body["active"]:
+    for row in [*body["active"], *body["held"]]:
         if row["source"] == "dashboard" and _missing_pool_name(row.get("key", "")):
             row["retirement"] = "pool"
     for row in body["last_known"]:

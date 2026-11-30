@@ -2204,7 +2204,8 @@ function applyCpuInfo(cpuInfo) {
         renderCpuInfo(cpuInfo.data);
       }
     } else {
-      document.getElementById('cpu-info-content').innerHTML = '<div class="info-item text-error">Error loading CPU info</div>';
+      if (!getCache('cpuInfo')) document.getElementById('cpu-info-content').innerHTML = '<div class="info-item text-error">Error loading CPU info</div>';
+      dataCache.cpuInfo.lastUpdate = null; // Retry on the next slow poll, even with an infinite TTL.
       updateCardNoData('cpu-info', false);
     }
   });
@@ -2533,8 +2534,7 @@ function renderNetworkActivity(sample) {
   pushHistory(history.netOut, rateOut);
   showRate('net-in-value', rateIn);
   showRate('net-out-value', rateOut);
-  const useful = interfaces.some(row => finite(row.in_mbps) !== null || finite(row.out_mbps) !== null);
-  updateCardNoData('network', useful);
+  updateCardNoData('network', rateIn !== null || rateOut !== null);
   updateCardWarning('network', Math.max(rateIn ?? 0, rateOut ?? 0), thresholds.network_mbps);
   const note = document.getElementById('net-accounting-note');
   if (note) {

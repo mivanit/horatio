@@ -43,9 +43,6 @@ ROOT_DIR: Final[Path] = SOURCE_DIR.parent
 STATIC_DIR: Final[Path] = ROOT_DIR / "static"
 INDEX_FILE: Final[Path] = ROOT_DIR / "index.html"
 THEMES_DIR: Final[Path] = ROOT_DIR / "themes"
-# Theme names as the page's loader (index.html) and lua/install-openwrt.sh accept them;
-# "default" is the picker's no-theme entry, so a default.css could never be chosen.
-THEME_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]+")
 LOGS_DIR: Final[Path] = ROOT_DIR / "logs"
 HISTORY_FILE: Final[Path] = LOGS_DIR / "history.jsonl"
 # Start small, then grow the read window to cover the requested time range.

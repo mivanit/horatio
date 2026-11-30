@@ -638,11 +638,19 @@ def self_tests(s, rc, name, did, identity=None):
         check(f"{did}/long-test-overdue")
     if empty:
         info.append(f"{name}: current self-test log empty; retaining observed long-test success" if success else f"{name}: no self-test on record")
+    in_progress = any(r["result"] == "in-progress" for r in rows)
+    if isinstance(ata, dict):
+        current = ((s.get("ata_smart_data") or {}).get("self_test") or {}).get("status") or {}
+        status = current.get("value")
+        if isinstance(status, int) and not isinstance(status, bool) and 0 <= status <= 255:
+            in_progress = status >> 4 == 15
+    elif isinstance(nvme, dict):
+        in_progress = bool((nvme.get("current_self_test_operation") or {}).get("value"))
     return {"status": "ok" if complete else "unavailable", "observed_at": state["ts"],
             "latest": rows[0] if rows else None, "last_long": last_long, "last_successful_long": success,
             "age_powered_hours": age, "age_basis": "power_on_hours_lower_bound", "completed_at": None,
             "overdue": overdue, "max_days": max_days, "empty": empty, "failed": failure,
-            "in_progress": bool((nvme.get("current_self_test_operation") or {}).get("value")) if isinstance(nvme, dict) else any(r["result"] == "in-progress" for r in rows)}
+            "in_progress": in_progress}
 
 def smart():
     drives = state["drives"] = []

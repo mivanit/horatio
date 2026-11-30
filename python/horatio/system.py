@@ -410,7 +410,7 @@ def _shape_fs(
     rows = storage.filesystem_rows(
         fs_entries, core.FILESYSTEM_CONFIG, datasets, mountinfo
     )
-    observed_rates = rates.read(ZFS_KSTAT_ROOT, time.monotonic())
+    observed_rates = rates.read(ZFS_KSTAT_ROOT)
     for row in rows:
         if row.get("fs_type") == "zfs":
             row.update(

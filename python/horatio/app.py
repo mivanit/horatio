@@ -17,6 +17,7 @@ import getpass
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -560,12 +561,17 @@ async def config_json() -> FileResponse:
     return FileResponse(core.CONFIG_FILE)
 
 
+# Theme names as the page's loader (index.html) and lua/install-openwrt.sh accept them;
+# "default" is the picker's no-theme entry, so a default.css could never be chosen.
+THEME_NAME_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def _theme_names() -> list[str]:
     """Stems of themes/*.css that the page can load, sorted; [] without the dir."""
     return sorted(
         path.stem
         for path in core.THEMES_DIR.glob("*.css")
-        if core.THEME_NAME_RE.fullmatch(path.stem) and path.stem != "default"
+        if THEME_NAME_RE.fullmatch(path.stem) and path.stem != "default"
     )
 
 
@@ -674,9 +680,11 @@ class Arguments(argparse.Namespace):
     set_password: bool
 
 
-def cli() -> None:
-    """The command line: set the history password, or start the server."""
+def cli(prog: str | None = None) -> None:
+    """The command line: set the history password, or start the server. `prog` is
+    the name --help shows; argparse's default is the script's file name."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
+        prog=prog,
         description="Homelab dashboard server",
     )
     parser.add_argument(

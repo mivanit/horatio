@@ -10,6 +10,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import secrets
+import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -472,8 +473,9 @@ class DatasetRates:
         self.at = float("-inf")
         self.cached: dict[str, dict[str, Any]] = {}
 
-    def read(self, root: Path, now: float) -> dict[str, dict[str, Any]]:
+    def read(self, root: Path) -> dict[str, dict[str, Any]]:
         with self.lock:
+            now = time.monotonic()
             if 0 <= now - self.at < 2:
                 return self.cached
             result = {}
