@@ -437,7 +437,7 @@ def physical_rows(
             "serial": d.get("serial") or report.get("serial"),
             "size_bytes": d.get("size_bytes") or report.get("size_bytes"),
             "health_status": status if report else "missing",
-            "passed": report.get("passed") if fresh else None,
+            "passed": report.get("passed"),
             "temperature_c": report.get("temperature_c")
             if fresh and not d.get("collector_only")
             else None,
@@ -446,7 +446,7 @@ def physical_rows(
             "error": report.get("error"),
             "holds": report.get("holds", []),
             "zfs_pools": report.get("zfs_pools", []),
-            "self_tests": report.get("self_tests") if fresh else None,
+            "self_tests": report.get("self_tests"),
             "observed_at": health.get("ts"),
             "kind": report.get("kind"),
             "grown_defect_list": report.get("grown_defect_list"),

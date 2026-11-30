@@ -3085,6 +3085,7 @@ async def get_history_field(
         {
             "timestamp": rec.get("timestamp"),
             **({name: rec[name]} if name in rec else {}),
+            **({"collection": rec["collection"]} if "collection" in rec else {}),
             **(
                 {
                     "sensor_schema": rec["sensor_schema"],
@@ -5220,7 +5221,11 @@ def track_alarms(
             {
                 "event": kind,
                 **{k: entry[k] for k in _ALARM_FIELDS if k in entry},
-                **({"evidence": entry["evidence"]} if "evidence" in entry else {}),
+                **(
+                    {"evidence": entry["evidence"]}
+                    if "evidence" in entry and kind != "changed"
+                    else {}
+                ),
                 **more,
             }
         )
@@ -6043,15 +6048,10 @@ async def alarms() -> Response:
 
 def _persist_alarm_action(memory: dict[str, Any], event: dict[str, Any]) -> None:
     """Append evidence before replacing state; the caller owns the action lock."""
-    try:
-        _append_events([event])
-        with EVENTS_FILE.open("rb") as log:
-            os.fsync(log.fileno())
-        _save_alarm_memory(memory)
-    except OSError as error:
-        _alarm_io_errors["action"] = str(error)
-        raise
-    _alarm_io_errors.pop("action", None)
+    _append_events([event])
+    with EVENTS_FILE.open("rb") as log:
+        os.fsync(log.fileno())
+    _save_alarm_memory(memory)
 
 
 def _missing_pool_name(key: str) -> str | None:
@@ -6129,9 +6129,7 @@ async def _retire_pool_alarm(
         except ValueError as error:
             return _alarm_response(409, error=str(error))
         except OSError as error:
-            _alarm_io_errors["pool_action"] = str(error)
             return _alarm_response(503, error=str(error))
-        _alarm_io_errors.pop("pool_action", None)
         _alarm_memory = memory
         _alarm_memory_saved = now
         return _alarm_response(status="retired", source="dashboard", key=key)

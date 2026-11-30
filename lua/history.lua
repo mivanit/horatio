@@ -141,6 +141,7 @@ local function build_record()
                 mount = d.mnt_point,
                 used_gb = round(d.used / (1024^3), 2),
                 total_gb = round(d.size / (1024^3), 2),
+                free_gb = d.free and round(d.free / (1024^3), 2) or nil,
                 percent = d.percent,
                 inodes_percent = d.inodes_percent,
                 inodes_used = d.inodes_used

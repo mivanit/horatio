@@ -223,7 +223,7 @@
     const created = Math.floor(t / 3600) * 3600;
     return { status: 'ok', observed_at: t, capacity_status: 'ok', datasets_status: 'ok',
       pools: [{ name: 'tank', id: 'zpool:demo-tank', state: 'ONLINE', size_bytes: 7.9e12,
-        used_bytes: 3.8e12, free_bytes: 4.1e12, percent: 48, capacity_severity: 'ok',
+        used_bytes: 3.8e12, free_bytes: 4.1e12, percent: 48, capacity_severity: 'ok', errors: 0, data_errors: 0,
         scan: { function: 'SCRUB', state: 'FINISHED', end_time: t - 86400 } }],
       snapshots: [{ dataset: 'tank/library', pattern: 'autosnap_*', status: 'ok',
         latest: 'tank/library@autosnap_' + iso(created), created_at: created, age_seconds: t - created,
@@ -441,7 +441,7 @@
       zfs: poolSummary(t),
       rate_caps: { network_mbps: 1250, disk_io_mbps: 15000 },
       drives: fs.map(f => ({ mount: f.mnt_point, used_gb: r2(f.used / GiB), total_gb: f.size == null ? null : r2(f.size / GiB), percent: f.percent, inodes_percent: f.inodes_percent, inodes_used: f.inodes_used })),
-      gpus: s.gpus.map((g, i) => ({ index: i, util_percent: g.util, mem_used_gb: r2(g.memMiB / 1024), mem_total_gb: r2(GPUS[i].memMiB / 1024), mem_percent: g.memPct, throttle_sw_thermal_s: 0, throttle_hw_thermal_s: 0 })),
+      gpus: s.gpus.map((g, i) => ({ id: `gpu:demo:${i}`, index: i, name: GPUS[i].name, util_percent: g.util, mem_used_gb: r2(g.memMiB / 1024), mem_total_gb: r2(GPUS[i].memMiB / 1024), mem_percent: g.memPct, throttle_sw_thermal_s: 0, throttle_hw_thermal_s: 0 })),
       fans: s.fans,
       gpu_fans: Object.fromEntries(s.gpus.map((g, i) => [`GPU ${i} fan`, g.fanPercent])),
       temps,

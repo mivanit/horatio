@@ -392,7 +392,7 @@ function getMemoryColor(bytes) {
 
 function gpuChartConfig() {
   return buildChart({
-    tooltip: { callbacks: { title: timeTitle, label: (ctx) => 'GPU ' + ctx.datasetIndex + ': ' + ctx.parsed.y.toFixed(1) + '%' } },
+    tooltip: { callbacks: { title: timeTitle, label: (ctx) => ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(1) + '%' } },
     yAxis: makeYAxis({ max: 100, stepSize: 25, tickFormat: (v) => v + '%' })
   });
 }
@@ -405,7 +405,7 @@ function gpuMemChartConfig() {
       const totals = ctx.chart._gpuMemTotals || [];
       const totalGiB = totals[ctx.datasetIndex] || 0;
       const pct = totalGiB > 0 ? (gb / totalGiB * 100) : 0;
-      return 'GPU ' + ctx.datasetIndex + ': ' + gb.toFixed(1) + ' GB (' + pct.toFixed(1) + '%)';
+      return ctx.dataset.label + ': ' + gb.toFixed(1) + ' GB (' + pct.toFixed(1) + '%)';
     }}},
     yAxis: makeYAxis({ max: 24, tickFormat: (v) => v.toFixed(0) + ' GB' })
   });
@@ -607,7 +607,7 @@ function updateGpuLegend(elementId, gpus) {
   gpus.forEach((gpu, i) => {
     const color = GPU_COLORS[i % GPU_COLORS.length];
     const name = abbreviateGpuName(gpu.name);
-    const label = name ? `GPU ${i}: ${name}` : `GPU ${i}`;
+    const label = (gpu._label || `GPU ${gpu.index ?? gpu.gpu_id ?? '?'}`) + (name ? `: ${name}` : '');
     html += `<span class="legend-item"><span class="legend-dot" style="background: ${color};"></span>${escapeHtml(label)}</span>`;
   });
   container.innerHTML = html;

@@ -359,7 +359,10 @@ usually provide powered hours, **not calendar completion dates**. Horatio record
 those hours and the observation time, reports age as a lower bound in powered days,
 and flags overdue when that lower bound exceeds the configured age. A smaller
 powered age does not prove a recent calendar date. `completed_at` remains null;
-no dates are invented. Missing logs and ambiguous/wrapped clocks keep age unknown.
+no dates are invented. Successful results are retained in the collector snapshot
+by unambiguous serial/model/protocol identity, even across standby or log rollover.
+A later readable power-on counter can establish age from that retained result.
+Without observed success, or with ambiguous, reset or wrapped clocks, age stays unknown.
 SCSI's absent entries do not establish that no tests ever ran. NVMe failures are
 parsed even when smartctl does not set the ATA self-test error exit bit.
 

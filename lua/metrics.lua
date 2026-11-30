@@ -519,7 +519,7 @@ function M.fs()
     for line in output:gmatch("[^\n]+") do
         if first then first = false  -- skip header
         else
-            local dev, fstype, size, used, _, pct, mount =
+            local dev, fstype, size, used, available, pct, mount =
                 line:match("^(%S+)%s+(%S+)%s+(%d+)%s+(%d+)%s+(%d+)%s+(%d+)%%%s+(.+)$")
             if dev and mount and not skip_types[fstype] then
                 -- Symlinks resolved (/dev/mapper/x -> /dev/dm-0), as readlink -f
@@ -534,6 +534,7 @@ function M.fs()
                     device_name = resolved,
                     mnt_point = mount,
                     used = (tonumber(used) or 0) * 1024,  -- 1-KiB blocks -> bytes
+                    free = tonumber(available) * 1024,
                     size = (tonumber(size) or 0) * 1024,
                     percent = tonumber(pct) or 0,
                     inodes_used = inodes_used,

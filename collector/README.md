@@ -80,7 +80,7 @@ it survives re-installs. Keys:
 | `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Each call also shares the sensors capture budget, leaving time to publish failures |
 | `fan_rpm_alarm_above` | alarm when any fan exceeds this RPM; `null` = off |
 | `gpu_temp_alarm_margin_c` | alarm when a GPU's core or memory temperature is within this many °C of the driver's max operating temperature for it (including the relative GPU T.Limit reading on newer cards). If neither core limit is usable, use the reported core slowdown temperature with the same margin; never substitute a core limit for memory. Absent = 3, `null` = off (the slowdown, ECC and retired-page GPU alarms stay on) |
-| `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
+| `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; grace starts when Horatio observes the configured timer, not when the host boots. Trigger age uses the observation completion clock; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
 
 A missing file uses built-in defaults (the shipped fault phrases, an empty defect baseline, no
 fan ceiling, a 3 °C GPU temperature margin, no backup timer); malformed JSON is a `collector: load_config crashed` alarm, and the parts that
@@ -173,7 +173,13 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 
 ## Since when: the dashboard server keeps the history
 
-The health collector reuses the previous snapshot for backup trigger and grace evidence.
+The health collector reuses the previous snapshot for backup trigger/grace evidence
+and last-observed successful SMART long tests. The `smart_long_tests` map in
+`state.json` uses serial, model and protocol together; missing or duplicate serials
+cannot inherit retained evidence. Sleeping or unreadable drives leave the map
+unchanged. Later readable power-on hours can establish age after a successful test
+has rolled out of the drive's log. Counter resets/wraps keep age unknown. The test's
+`observed_at` is when Horatio first saw that result, never a completion date.
 Other checks report the current observation. Since when each alarm has
 been there, and when it went, is tracked by the dashboard server from `alarm_items` and
 `checked`, for these two snapshots and for its own alarms alike, and written to its
@@ -182,6 +188,13 @@ been there, and when it went, is tracked by the dashboard server from `alarm_ite
 `/api/storage-health` and `/api/sensors` add `since` to `alarm_items`, expose held
 occurrences as `alarm_held`, and move reviewed evidence to `alarm_reviewed`.
 These are server-side views; review does not change the collector's raw files.
+
+Ordinary `changed` events omit full evidence arrays to avoid copying an expanding
+log window on every poll. Current alarm memory and review records still retain the
+evidence needed for review. Existing event history is never rewritten.
+`journal_errors.distinct` contains at most 128 samples of 2,000 characters each;
+`distinct_count` reports the complete count and `distinct_truncated` identifies
+omitted or shortened text. Overflow alarm keys remain intact for tracking.
 
 Journal and BMC event alarms also carry `evidence`: opaque identifiers for the
 underlying log entries. The dashboard uses these to remember an operator's

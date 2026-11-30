@@ -657,27 +657,29 @@ def storage_details(
         )
         by_name = {p["name"]: p for p in result["pools"]}
         parsed = []
+        invalid = []
         for name, guid, size, used, free, percent, health in pools:
-            numbers = [_counter(v) for v in (guid, size, used, free, percent)]
-            if (
-                any(v is None for v in numbers)
-                or not numbers[0]
-                or not numbers[1]
-                or int(percent) > 100
-            ):
-                raise ValueError("invalid pool capacity")
+            guid, size, used, free, percent = [
+                _counter(v) for v in (guid, size, used, free, percent)
+            ]
+            size = size or None
+            percent = percent if percent is not None and percent <= 100 else None
+            if not guid or any(v is None for v in (size, used, free, percent)):
+                invalid.append(name)
             parsed.append(
                 {
                     **by_name.get(name, {"name": name, "state": health}),
-                    "id": f"zpool:{guid}",
-                    "size_bytes": int(size),
-                    "used_bytes": int(used),
-                    "free_bytes": int(free),
-                    "percent": int(percent),
+                    **({"id": f"zpool:{guid}"} if guid else {}),
+                    "size_bytes": size,
+                    "used_bytes": used,
+                    "free_bytes": free,
+                    "percent": percent,
                 }
             )
         for pool in parsed:
             name, percent = pool["name"], pool["percent"]
+            if percent is None:
+                continue
             key = f"zfs/{name}/capacity"
             found.checked.append(key)
             severity = (
@@ -706,8 +708,10 @@ def storage_details(
                     if n not in {x["name"] for x in parsed}
                 ),
             ],
-            capacity_status="ok",
+            capacity_status="partial" if invalid else "ok",
         )
+        if invalid:
+            raise ValueError("invalid pool capacity: " + ", ".join(invalid))
         found.checked.append("zfs/capacity-unreadable")
     except (ValueError, OSError, Hung) as error:
         found.partial = True

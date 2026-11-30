@@ -22,7 +22,7 @@
 # and `systemctl --failed` (the catch-all for anything that is not a drive, a
 # DIMM or the backup: a service that died gets one alarm line instead of silence).
 #
-# The previous snapshot preserves backup trigger/grace evidence across reboots.
+# The previous snapshot preserves backup trigger/grace and SMART long-test evidence.
 # Other checks report current evidence. Each alarm
 # carries a stable key (`alarm_items`) and the snapshot says what it really
 # checked (`checked`), so that the dashboard server, which does the remembering,
@@ -299,6 +299,17 @@ def evidence_tokens(lines, complete):
 # a reader that counters which reset at boot (ECC, failed units) did so.
 state = {"schema": 1, "ts": int(read("capture-start").strip() or time.time()),
          "boot_id": sysread(os.environ.get("HEALTH_BOOT_ID", "/proc/sys/kernel/random/boot_id"))}
+try:
+    with open(out) as previous_file:
+        previous_state = json.load(previous_file)
+    if not isinstance(previous_state, dict):
+        previous_state = {}
+except (OSError, ValueError):
+    previous_state = {}
+# Last observed successful long tests survive a bounded SMART log and sleeping
+# drives. This is evidence, not a scheduler or an inferred completion date.
+retained_tests = previous_state.get("smart_long_tests", {})
+state["smart_long_tests"] = retained_tests = retained_tests if isinstance(retained_tests, dict) else {}
 crashed = []
 
 def part(section):
@@ -516,7 +527,7 @@ def edac():
 part(edac)
 
 # ---- drives ------------------------------------------------------------------
-def self_tests(s, rc, name, did):
+def self_tests(s, rc, name, did, identity=None):
     """Report existing logs only. SMART clocks are powered hours, not wall dates.
 
     JSON shapes: smartmontools SVN r5716 ataprint/nvmeprint/scsiprint (7.5).
@@ -597,7 +608,21 @@ def self_tests(s, rc, name, did):
     if failure or complete:
         check(f"{did}/selftest")
     poh = (s.get("power_on_time") or {}).get("hours")
-    then = success.get("lifetime_hours") if success else None
+    retained = retained_tests.get(identity, {}) if identity else {}
+    if not isinstance(retained, dict):
+        retained = {}
+    old_success = retained.get("success")
+    same_test = success and isinstance(old_success, dict) and success.get("lifetime_hours") == old_success.get("lifetime_hours")
+    reset = retained.get("clock_reset", False) or (number(poh) and number(retained.get("power_on_hours")) and poh < retained["power_on_hours"])
+    if success:
+        success = {**success, "observed_at": old_success.get("observed_at", state["ts"]) if same_test else state["ts"]}
+        if not same_test:
+            reset = False
+    elif isinstance(old_success, dict):
+        success = old_success
+    if identity and success:
+        retained_tests[identity] = {"success": success, "power_on_hours": poh if number(poh) else retained.get("power_on_hours"), "clock_reset": reset}
+    then = success.get("lifetime_hours") if success and not reset else None
     age = poh - then if number(poh) and number(then) and 0 <= then <= poh and (isinstance(nvme, dict) or poh < 65536) else None
     max_days = selftest_policy.get("drives", {}).get(s.get("serial_number"), selftest_policy.get("max_days", 7))
     overdue = False if max_days is None else age > max_days * 24 if age is not None else None
@@ -608,7 +633,7 @@ def self_tests(s, rc, name, did):
     if max_days is None or (complete and success and age is not None):
         check(f"{did}/long-test-overdue")
     if empty:
-        info.append(f"{name}: no self-test on record")
+        info.append(f"{name}: current self-test log empty; retaining observed long-test success" if success else f"{name}: no self-test on record")
     return {"status": "ok" if complete else "unavailable", "observed_at": state["ts"],
             "latest": rows[0] if rows else None, "last_long": last_long, "last_successful_long": success,
             "age_powered_hours": age, "age_basis": "power_on_hours_lower_bound", "completed_at": None,
@@ -617,6 +642,19 @@ def self_tests(s, rc, name, did):
 
 def smart():
     drives = state["drives"] = []
+    reports = {}
+    serial_counts = {}
+    for path in sorted(glob.glob(os.path.join(tmp, "smart_*.rc"))):
+        name = os.path.basename(path)[6:-3]
+        try:
+            with open(os.path.join(tmp, f"smart_{name}.json")) as f:
+                report = json.load(f)
+            reports[name] = report if isinstance(report, dict) else {}
+        except (OSError, ValueError):
+            reports[name] = {}
+        serial = reports[name].get("serial_number")
+        if isinstance(serial, str) and serial.strip():
+            serial_counts[serial] = serial_counts.get(serial, 0) + 1
 
     def drive(name):
         rc = int(read(f"smart_{name}.rc"))
@@ -625,11 +663,7 @@ def smart():
             info.append(f"{name}: standby")
             return
 
-        try:
-            with open(os.path.join(tmp, f"smart_{name}.json")) as f:
-                s = json.load(f)
-        except (OSError, ValueError):
-            s = {}
+        s = reports[name]
         # Bits 0-1 (bad args, open/identify failed) mean nothing was read. No `smart_status`
         # in the JSON means smartctl died before printing it (`timeout`, exit 124) or SMART
         # is disabled/unsupported (bit 2 on a mandatory command). Bit 2 alone, with the
@@ -680,7 +714,8 @@ def smart():
                 alarm(f"{did}/media_errors", f"{name}: media_errors={nvme['media_errors']}", nvme["media_errors"])
             if number(nvme.get("percentage_used")) and nvme["percentage_used"] >= 100:
                 alarm(f"{did}/percentage_used", f"{name}: percentage_used={nvme['percentage_used']} (endurance spent)")
-        entry["self_tests"] = self_tests(s, rc, name, did)
+        identity = json.dumps([serial, s.get("model_name"), (s.get("device") or {}).get("protocol")]) if serial_counts.get(serial) == 1 else None
+        entry["self_tests"] = self_tests(s, rc, name, did, identity)
 
         # Drives that report a trip point (SAS drives, typically 68 C) get a 5 C margin.
         trip = (s.get("temperature") or {}).get("drive_trip")
@@ -731,8 +766,7 @@ def smart():
 
     # One drive at a time: a crash on one must not leave the drives after it
     # unchecked, so it is that drive's alarm and error row and the loop goes on.
-    for path in sorted(glob.glob(os.path.join(tmp, "smart_*.rc"))):     # sdX and nvmeXnY
-        name = os.path.basename(path)[6:-3]      # smart_<name>.rc
+    for name in reports:     # sdX and nvmeXnY
         try:
             drive(name)
         except Exception as e:
@@ -826,35 +860,30 @@ part(md_arrays)
 def backup():
     backup_timer = read("backup-timer.name").strip()     # chosen by the bash stage from the config
     if backup_timer:
-        try:
-            with open(out) as previous_file:
-                previous = json.load(previous_file).get("backup") or {}
-        except (OSError, ValueError, AttributeError):
-            previous = {}
+        previous = previous_state.get("backup") or {}
+        observed_at = time.time()
         if not isinstance(previous, dict) or previous.get("timer") != backup_timer:
             previous = {}
         last = read("backup-timer.txt").strip()      # epoch seconds, or empty: never fired
         last_trigger = int(last) if last else None
         if last_trigger is None and isinstance(previous.get("last_trigger"), (int, float)) and not isinstance(previous["last_trigger"], bool) and math.isfinite(previous["last_trigger"]):
             last_trigger = previous["last_trigger"]
-        uptime_h = float(open(os.environ.get("HEALTH_UPTIME", "/proc/uptime")).read().split()[0]) / 3600
-        first = previous.get("first_observed", state["ts"] - uptime_h * 3600)
+        first = previous.get("first_observed", state["ts"])
         if not isinstance(first, (int, float)) or not math.isfinite(first) or first > state["ts"]:
             first = state["ts"]
-        age_h = round((state["ts"] - last_trigger) / 3600, 1) if last_trigger else None
+        age_h = round((observed_at - last_trigger) / 3600, 1) if last_trigger is not None and last_trigger <= observed_at else None
         state["backup"] = {"timer": backup_timer, "last_trigger": last_trigger, "age_hours": age_h,
-                           "first_observed": first}
+                           "first_observed": first, "observed_at": observed_at}
         if not capture_ok("backup-timer"):
             return
-        if age_h is not None and age_h < 0:
+        if last_trigger is not None and last_trigger > observed_at:
             info.append(f"backup: {backup_timer} last trigger is in the future; age unknown")
             state["backup"]["age_hours"] = None
             return
         if age_h is None:
-            # systemd remembers the last trigger across a reboot only for
-            # Persistent=true timers, so soon after boot "empty" proves nothing.
-            if (state["ts"] - first) / 3600 < BACKUP_MAX_AGE_H:
-                info.append(f"backup: {backup_timer} has not fired since boot ({int(uptime_h)}h ago)")
+            # Grace starts when Horatio first observes this timer, not at boot.
+            if (observed_at - first) / 3600 < BACKUP_MAX_AGE_H:
+                info.append(f"backup: {backup_timer} has no trigger since first observation")
                 return               # nothing known yet: an earlier backup alarm is not cleared
             alarm("backup/never", f"backup: {backup_timer} has no observed trigger for {BACKUP_MAX_AGE_H}h")
         elif age_h > BACKUP_MAX_AGE_H:
@@ -925,7 +954,11 @@ def journal():
              if re.match(r"\d{4}-\d\d-\d\dT", l) and not any(p.search(l) for p in ignore)]
     msgs = [JOURNAL_PREFIX.sub("", l).strip() for l in lines]
     distinct = set(msgs)
-    state["journal_errors"] = {"hours": 24, "count": len(msgs), "distinct": sorted(distinct)}
+    samples = sorted(distinct)[:128]
+    state["journal_errors"] = {"hours": 24, "count": len(msgs),
+                               "distinct": [msg[:2000] for msg in samples],
+                               "distinct_count": len(distinct),
+                               "distinct_truncated": len(distinct) > len(samples) or any(len(msg) > 2000 for msg in samples)}
 
     # One alarm per distinct message, so an important one is never hidden behind
     # "latest: <some other line>". The text says who logged it; digit runs (pids,
@@ -971,6 +1004,8 @@ def err_sidecars():
         text = read(os.path.basename(path)).strip()
         if text and text != "SEL has no entries":
             name = os.path.basename(path)[:-4]
+            if len(text) > 2000:
+                text = text[:2000] + f"… [truncated; {len(text)} characters]"
             alarm(f"capture/{name}", f"collector: {name}: {text}")
     check("capture")
 part(err_sidecars)

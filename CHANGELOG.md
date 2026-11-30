@@ -5,6 +5,18 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Keep valid capacity and alarms from healthy ZFS pools when another pool is unreadable.
+  Preserve stale SMART verdicts and retain observed successful long tests across log
+  rollover; never start tests or invent completion dates.
+- Join live GPUs by identity, retain device trace selections across renames, narrow
+  temperature tooltips, and show explicit gaps for unavailable filesystem fields.
+  Router filesystem history now includes available space.
+- Distinguish alarm refresh failures from collector failures, fold only journal
+  overflow, and show an unconfigured drive collector neutrally. Avoid redundant
+  persistence warnings and repeated bulk evidence in changed events.
+- Preserve temperature collection metadata and start backup grace at first observation;
+  use the observation clock for triggers occurring during capture.
+
 - Reuse prepared chart values, line styles and range controls; share the disk and
   network process-capture flow without changing chart or capture behavior.
 - Share filesystem source handling and one mount observation per shaping call.

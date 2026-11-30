@@ -653,11 +653,8 @@ function hardwareAlarms(data) {
   const fresh = !!getFreshCache('alarms', 300000);
   const hardware = rows => (rows || []).filter(row => row.source !== 'services');
   const state = { ...current.sources.state }, sensor = { ...current.sources.sensors };
-  if (!fresh) {
-    if (state.status === 'ok') state.status = 'stale';
-    if (sensor.status === 'ok') sensor.status = 'stale';
-  }
-  return { state, sensor, serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'stale',
+  return { state, sensor, refreshUnavailable: !fresh,
+    serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'unavailable',
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
     unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
     lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
@@ -671,7 +668,11 @@ function renderHardware(data) {
 
   data ??= {};
   const view = hardwareAlarms(data);
-  const { state, sensor, rows, unchecked, info, reviewed, lastKnown, persistence } = view;
+  const { state, sensor, unchecked, info, reviewed, lastKnown, persistence } = view;
+  const isJournal = row => row.item?.key?.startsWith('journal/') || row.item?.key === 'journal-more';
+  const journalRows = view.rows.filter(isJournal);
+  const rows = [...view.rows.filter(row => !isJournal(row)), ...journalRows];
+  const foldAt = rows.length - Math.max(0, journalRows.length - 8);
   const stateKnown = state.status === 'ok' || state.status === 'stale';
   const stateAbsent = state.status === 'missing' && state.expected === false;
   const stateUnknown = !stateKnown && !stateAbsent;
@@ -704,6 +705,7 @@ function renderHardware(data) {
   const moreFocused = !!content.querySelector?.('[data-more-issues] > summary:focus');
   const cachedCurrent = getFreshCache('alarms', 300000);
   const current = cachedCurrent ? { ...cachedCurrent, sources: cachedCurrent.sources || { state, sensors: sensor, dashboard: { status: view.serverStatus } } } : null;
+  if (view.refreshUnavailable) issues.push(hwRow('text-warning', 'Alarm refresh unavailable; showing the last received observations. Actions are disabled until refresh succeeds.'));
   if (stateUnknown) {
     const text = state.status === 'missing'
       ? `No health snapshot yet (${state.path || ''}); is ${collector} installed?`
@@ -718,7 +720,7 @@ function renderHardware(data) {
     issues.push(hwRow('text-warning', `${why}: fan / GPU alarms unknown; is horatio-sensors.timer running?`));
   }
   rows.forEach(({ text, item }, i) => {
-    if (i === 8) issues.push('<details data-more-issues ' + (moreOpen ? 'open' : '') + '><summary>More issues (' + (rows.length - 8) + ')</summary>');
+    if (i === foldAt) issues.push('<details data-more-issues ' + (moreOpen ? 'open' : '') + '><summary>More journal issues (' + (rows.length - foldAt) + ')</summary>');
     issues.push(hwRow('text-error', text));
     // `initial`: already there when the server's alarm history began, so it may be older.
     const since = sinceText(item?.since);
@@ -729,7 +731,7 @@ function renderHardware(data) {
     const hint = hwHint(text, data);
     if (hint && hint !== (i + 1 < rows.length ? hwHint(rows[i + 1].text, data) : null)) diagnostics.push(hwRow('hw-note', `check: ${hint}`));
   });
-  if (rows.length > 8) issues.push('</details>');
+  if (journalRows.length > 8) issues.push('</details>');
   unchecked.forEach((h, index) => {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
@@ -1529,10 +1531,10 @@ function renderDriveHealth(data) {
   const ageEl = document.querySelector('#drive-health-card .cache-time');
 
   if (data?.status === 'missing' && !data.physical_drives?.length) {
-    setHtml(content, `<div class="info-item mail-muted">No health snapshot yet; is ${collector} installed?</div>`);
+    setHtml(content, `<div class="info-item mail-muted">${data.expected === false ? 'Hardware collector not configured.' : `No health snapshot yet; is ${collector} installed?`}</div>`);
     ageEl.textContent = '';
     updateCardNoData('drive-health', true);
-    updateCardWarning('drive-health', 0, 0);
+    updateCardWarning('drive-health', data.expected === false ? 0 : 1, 0);
     updateCardCritical('drive-health', false);
     return;
   }
@@ -1545,16 +1547,19 @@ function renderDriveHealth(data) {
   }
 
   const info = Array.isArray(data?.info) ? data.info : [];
-  const stale = data.status !== 'ok';
-  ageEl.textContent = snapshotAgeText(data) + (stale ? ' (stale)' : '');
+  const absent = data.status === 'missing' && data.expected === false;
+  const stale = data.status !== 'ok' && !absent;
+  ageEl.textContent = absent ? 'Collector not configured' : snapshotAgeText(data) + (stale ? ` (${data.status || 'unavailable'})` : '');
   let bad = 0;
 
   const gb = bytes => bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB` : `${Math.round(bytes / 1e9)} GB`;
   const pill = (cls, text) => `<span class="hw-pill ${cls}">${escapeHtml(text)}</span>`;
 
   const drives = (Array.isArray(data.physical_drives) ? data.physical_drives : Array.isArray(data.drives) ? data.drives : []).map(d => {
+    const old = d.health_status ? d.health_status !== 'ok' : stale;
     let verdict;
-    if (d.standby) verdict = pill('hw-pill-muted', 'asleep');
+    if (old && (d.passed != null || d.self_tests)) verdict = pill('hw-pill-muted', 'last observed: ' + (d.self_tests?.failed ? 'test failed' : d.passed === false ? 'FAILED' : d.passed === true ? 'passed' : 'unknown'));
+    else if (d.standby) verdict = pill('hw-pill-muted', 'asleep');
     else if (d.error) { verdict = pill('hw-pill-bad', 'error'); bad++; }
     else if (d.health_status && d.health_status !== 'ok') verdict = pill('hw-pill-muted', 'health ' + d.health_status);
     else if (d.self_tests?.failed) { verdict = pill('hw-pill-bad', 'test failed'); bad++; }
@@ -1580,12 +1585,13 @@ function renderDriveHealth(data) {
     else sub.push('Membership unavailable');
     const tests = d.self_tests;
     if (tests) {
-      const last = tests.last_long;
+      const last = tests.last_long || tests.last_successful_long;
+      const testLabel = tests.last_long || !tests.last_successful_long ? 'Last long test' : 'Last observed successful long test';
       const age = Number.isFinite(tests.age_powered_hours) ? `at least ${(tests.age_powered_hours / 24).toFixed(1)} powered days since successful long test` : 'successful long-test age unknown';
       const policy = tests.max_days === null ? 'overdue warning disabled' : `limit ${tests.max_days}d`;
-      sub.push(escapeHtml(`Last long test: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (${policy})`));
-      if (tests.in_progress) sub.push('Self-test in progress');
-      if (tests.overdue) bad++;
+      sub.push(escapeHtml(`${old ? 'At last observation — ' : ''}${testLabel}: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (${policy})`));
+      if (tests.in_progress) sub.push(old ? 'Self-test was in progress' : 'Self-test in progress');
+      if (tests.overdue && !old) bad++;
     } else if (!d.standby) sub.push('Self-test evidence unavailable');
     if (d.grown_defect_list != null) {
       // SAS: sectors remapped since the factory, against the baseline recorded in the
@@ -2617,19 +2623,27 @@ async function fetchDataOnce() {
     // GPU (handle multiple GPUs)
     if (gpu.ok) {
       const gpuArray = Array.isArray(gpu.data) ? gpu.data : (gpu.data ? [gpu.data] : []);
-      const validGpus = gpuArray.filter(g => g && (g.proc !== undefined || g.mem !== undefined));
+      const validGpus = gpuArray.filter(g => g && (g.proc !== undefined || g.mem !== undefined)).map(g => {
+        const raw = g.index ?? g.gpu_id;
+        const match = String(raw ?? '').match(/^(?:nvidia)?(\d+)$/);
+        const index = match ? Number(match[1]) : null;
+        return { ...g, _index: index, _key: g.uuid || g.gpu_id || (index != null ? `index:${index}` : Symbol()),
+          _label: index != null ? `GPU ${index}` : g.gpu_id || 'GPU (unidentified)' };
+      });
 
       if (validGpus.length > 0) {
         showGpuCards(true);
-        // Initialize history arrays if GPU count changed
-        if (validGpus.length !== gpuCount) {
+        const oldKeys = charts.gpu.data.datasets.map(ds => ds.gpuKey);
+        const changed = validGpus.length !== gpuCount || validGpus.some((g, i) => g._key !== oldKeys[i] || g._label !== charts.gpu.data.datasets[i]?.label);
+        if (changed) {
           gpuCount = validGpus.length;
-          history.gpus = validGpus.map(() => Array(historyLength).fill(null));
-          history.gpuMems = validGpus.map(() => Array(historyLength).fill(null));
+          history.gpus = validGpus.map(g => history.gpus[oldKeys.indexOf(g._key)] || Array(historyLength).fill(null));
+          history.gpuMems = validGpus.map(g => history.gpuMems[oldKeys.indexOf(g._key)] || Array(historyLength).fill(null));
 
           // Recreate chart datasets
-          charts.gpu.data.datasets = validGpus.map((_, i) => ({
-            label: 'GPU ' + i,
+          charts.gpu.data.datasets = validGpus.map((g, i) => ({
+            label: g._label,
+            gpuKey: g._key,
             data: history.gpus[i],
             borderColor: GPU_COLORS[i % GPU_COLORS.length],
             backgroundColor: withAlpha(GPU_COLORS[i % GPU_COLORS.length], '20'),
@@ -2639,8 +2653,9 @@ async function fetchDataOnce() {
             pointHoverRadius: 4,
             borderWidth: 2
           }));
-          charts.gpuMem.data.datasets = validGpus.map((_, i) => ({
-            label: 'GPU ' + i,
+          charts.gpuMem.data.datasets = validGpus.map((g, i) => ({
+            label: g._label,
+            gpuKey: g._key,
             data: history.gpuMems[i],
             borderColor: GPU_COLORS[i % GPU_COLORS.length],
             backgroundColor: withAlpha(GPU_COLORS[i % GPU_COLORS.length], '20'),
@@ -2659,16 +2674,16 @@ async function fetchDataOnce() {
         // Rebuild GPU value spans if GPU count changed
         const gpuValueEl = document.getElementById('gpu-value');
         const gpuMemValueEl = document.getElementById('gpu-mem-value');
-        if (validGpus.length !== Number(gpuValueEl.dataset.gpuCount)) {
+        if (changed || validGpus.length !== Number(gpuValueEl.dataset.gpuCount)) {
           gpuValueEl.dataset.gpuCount = validGpus.length;
           gpuMemValueEl.dataset.gpuCount = validGpus.length;
           // Each GPU is one group with its own unit. A slash is reserved for
           // used/total memory; middle dots separate independent GPU readings.
-          gpuValueEl.innerHTML = validGpus.map((_, i) =>
-            `<span class="gpu-reading" data-tip="GPU ${i}"><span id="gpu-usage-${i}">--</span>%</span>`
+          gpuValueEl.innerHTML = validGpus.map((g, i) =>
+            `<span class="gpu-reading" data-tip="${escapeHtml(g._label)}"><span id="gpu-usage-${i}">--</span>%</span>`
           ).join(' · ');
-          gpuMemValueEl.innerHTML = validGpus.map((_, i) =>
-            `<span class="gpu-reading" data-tip="GPU ${i}"><span id="gpu-mem-used-${i}">--</span> / <span id="gpu-mem-total-${i}">--</span> GB</span>`
+          gpuMemValueEl.innerHTML = validGpus.map((g, i) =>
+            `<span class="gpu-reading" data-tip="${escapeHtml(g._label)}"><span id="gpu-mem-used-${i}">--</span> / <span id="gpu-mem-total-${i}">--</span> GB</span>`
           ).join(' · ');
         }
 
@@ -2689,7 +2704,7 @@ async function fetchDataOnce() {
             maxGpuUtil = Math.max(maxGpuUtil ?? proc, proc);
           }
           // Compute memory GiB from Glances mem% and cached nvidia-smi total
-          const gpuInfoEntry = gpuInfoData.find(gi => gi.index === i);
+          const gpuInfoEntry = gpuInfoData.find(gi => g._index != null && gi.index === g._index);
           const totalMiB = gpuInfoEntry?.memory_total;
           const totalGiB = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB / 1024 : null;
           if (totalGiB != null) {
@@ -3764,14 +3779,14 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       return record.physical_drives?.map(d => ({ ...d,
         size_gb: Number.isFinite(d.size_bytes) ? d.size_bytes / 1024**3 : null,
         read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
-        test_age_days: Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
+        test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
       })) ?? null;
     case 'zfs':
       return record.zfs?.status === 'stale' ? [] : record.zfs?.pools?.map(p => ({ ...p, id: p.id || 'legacy:' + p.name,
-        percent: record.zfs.capacity_status === 'ok' ? p.percent ?? null : null,
-        used_gb: Number.isFinite(p.used_bytes) && record.zfs.capacity_status === 'ok' ? p.used_bytes / 1024**3 : null,
-        free_gb: Number.isFinite(p.free_bytes) && record.zfs.capacity_status === 'ok' ? p.free_bytes / 1024**3 : null,
-        size_gb: Number.isFinite(p.size_bytes) && record.zfs.capacity_status === 'ok' ? p.size_bytes / 1024**3 : null,
+        percent: Number.isFinite(p.percent) ? p.percent : null,
+        used_gb: Number.isFinite(p.used_bytes) ? p.used_bytes / 1024**3 : null,
+        free_gb: Number.isFinite(p.free_bytes) ? p.free_bytes / 1024**3 : null,
+        size_gb: Number.isFinite(p.size_bytes) ? p.size_bytes / 1024**3 : null,
       })) ?? null;
     case 'zfs-snapshots':
       return record.zfs?.status === 'stale' ? [] : record.zfs?.snapshots?.map(s => ({
@@ -3917,17 +3932,19 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         const writeData = indexed.map(rows => rows.get(device)?.write_mbps?.avg ?? null);
         datasets.push({
           label: `${label} Read`,
+          sensorKey: JSON.stringify([device, 'read']),
           data: readData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
         });
         datasets.push({
           label: `${label} Write`,
+          sensorKey: JSON.stringify([device, 'write']),
           data: writeData,
           borderColor: colors[i % colors.length],
           backgroundColor: 'transparent',
           borderDash: [5, 5],
-                  });
+        });
       });
     } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
@@ -3936,6 +3953,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       datasets = devices.map((device, i) => {
         const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
         return {
+          sensorKey: device,
           label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
           data: data,
           borderColor: colors[i % colors.length],
@@ -4207,7 +4225,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Hover picks the nearest time and lists every visible trace there (the band
     // lines have no points to hit, so a point-based hit
     // test could never show them).
-    interaction: { mode: 'index', intersect: false },
+    interaction: { mode: metric === 'temps' ? 'nearest' : 'index', intersect: false },
     plugins: {
       legend: { display: showLegend, position: 'top', labels: { color: CHART_TICK.color, boxWidth: 12 } },
       tooltip: {
@@ -4518,9 +4536,6 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
   if (historyBtn) historyBtn.classList.add('active');
 }
 
-// Load/refresh history data for an existing card. This is the ONLY place a
-// history chart is created or destroyed, so the staleness gate below covers
-// every path (initial load, hours input, unit toggle, refresh).
 function applyHistoryRangeVisibility(entry) {
   if (!entry.chart) return;
   const min = entry.card.querySelector('.range-toggle input[data-range="min"]');
@@ -4535,6 +4550,9 @@ function applyHistoryRangeVisibility(entry) {
   entry.chart.update();
 }
 
+// Load/refresh history data for an existing card. This is the ONLY place a
+// history chart is created or destroyed, so the staleness gate below covers
+// every path (initial load, hours input, unit toggle, refresh).
 async function loadHistoryData(metric, hours, data) {
   const entry = historyCards.get(metric);
   if (!entry) return;
@@ -4641,7 +4659,11 @@ async function loadHistoryData(metric, hours, data) {
       const key = ds.sensorKey ?? ds.label;
       if (hiddenByKey.has(key)) entry.chart.setDatasetVisibility(i, !hiddenByKey.get(key));
     });
-    entry.chart.update();
+  }
+  if (HISTORY_METRICS[metric].fieldSelect && !entry.chart.data.datasets.length) {
+    entry.chart.destroy();
+    entry.chart = null;
+    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';
   }
 
   // Restore min/max toggle state. The rebuilt chart starts from the metric's

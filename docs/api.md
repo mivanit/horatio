@@ -446,3 +446,19 @@ alias consistently in live and recorded data. Live queries use a separate ZFS ra
 baseline, so they do not change recorded measurement intervals. A malformed Glances
 filesystem response returns 502 with an empty list; it is not a successful empty
 observation.
+
+### Observation detail and retained evidence
+
+Pool capacity is valid per field and pool: `capacity_status: "partial"` does not
+invalidate another pool's numeric values or threshold alarms. Unavailable values
+are null. Stale physical-drive reports retain `passed` and `self_tests` under their
+existing `health_status` and `observed_at`; these are last-observed evidence, not
+fresh readings. Stale self-test ages are not plotted as current measurements.
+
+Temperature side-history responses preserve optional `collection` coverage
+metadata. Lua filesystem responses include `free` (df's available bytes), and new
+Lua history may include `drives[].free_gb`. Older records remain readable with gaps
+for absent fields. Ordinary alarm `changed` events omit bulk `evidence`; current
+alarm rows and review records retain it. These changes affect future records only:
+measurement and event history is intentionally kept forever, without automatic
+deletion or rewriting.
