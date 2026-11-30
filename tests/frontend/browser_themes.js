@@ -181,6 +181,7 @@ async function main() {
     assert.equal(await evaluate("document.activeElement.dataset.value"), theme, theme + ': selected theme receives focus');
     assert.equal(await evaluate("document.querySelectorAll('.dropdown-picker-item[aria-pressed=true]').length"), 1);
     await checkPickerBounds(theme);
+    assert(await evaluate("document.querySelector('.dropdown-picker').scrollHeight <= document.querySelector('.dropdown-picker').clientHeight"), theme + ': desktop fits every theme without scrolling');
     await capture(theme + '-picker');
     await press('Home');
     assert.equal(await evaluate("document.activeElement.dataset.value"), 'default');
@@ -192,11 +193,15 @@ async function main() {
     assert.equal(await evaluate("document.activeElement.dataset.value"), 'print');
     await press('Escape');
     assert(await evaluate("!document.querySelector('.dropdown-picker') && document.activeElement.id === 'theme-select' && document.activeElement.getAttribute('aria-expanded') === 'false'"), theme + ': Escape restores trigger focus');
+    // Keep the open picker within the viewport when rotating a phone.
+    await viewport(360, 740);
+    await evaluate("document.getElementById('theme-select').click()");
+    await waitFor("document.querySelector('.dropdown-picker') !== null", 'portrait picker');
+    await settle();
+    await checkPickerBounds(theme + ' portrait');
     // A landscape phone has less height than the theme list. Keyboard users
     // must still reach its final option without scrolling the whole page.
     await viewport(568, 320);
-    await evaluate("document.getElementById('theme-select').click()");
-    await waitFor("document.querySelector('.dropdown-picker') !== null", 'short-screen picker');
     await settle();
     await checkPickerBounds(theme + ' short screen');
     await press('End');

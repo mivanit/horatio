@@ -1065,8 +1065,9 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
 
   // Grouped themes are taller than the other pickers: scroll within the screen
   // and move up if there is insufficient space under the trigger.
-  requestAnimationFrame(() => {
+  function positionPicker() {
     if (!picker.isConnected) return;
+    const rect = triggerEl.getBoundingClientRect();
     const pr = picker.getBoundingClientRect();
     if (pr.right > window.innerWidth - 8) {
       picker.style.left = (window.innerWidth - pr.width - 8) + 'px';
@@ -1074,6 +1075,11 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     if (grouped) {
       picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8)) + 'px';
       picker.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - pr.height - 8)) + 'px';
+    }
+  }
+  requestAnimationFrame(() => {
+    positionPicker();
+    if (grouped && picker.isConnected) {
       const selected = picker.querySelector('.dropdown-picker-item.active') || picker.querySelector('button');
       selected?.focus({ preventScroll: true });
       selected?.scrollIntoView({ block: 'nearest' });
@@ -1081,6 +1087,7 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   });
 
   if (grouped) {
+    window.addEventListener('resize', positionPicker);
     picker.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); close(); triggerEl.focus(); return; }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -1103,6 +1110,7 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
 
   function close() {
     picker.remove();
+    if (grouped) window.removeEventListener('resize', positionPicker);
     document.removeEventListener('mousedown', onOutsideClick);
     if (_activeDropdown?.picker === picker) _activeDropdown = null;
     if (grouped) triggerEl.setAttribute('aria-expanded', 'false');
