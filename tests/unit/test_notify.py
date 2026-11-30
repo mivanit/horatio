@@ -51,6 +51,9 @@ def test_parse_settings() -> None:
         {"url": "http:///t"},
         {"url": "https://ntfy.sh/t", "watch": [{"url": "http://nas:80a"}]},
         {"url": "https://ntfy.sh/t", "token": "tk_\u00e9"},  # not a header value
+        {"url": "https://ntfy.sh/t", "repeat_quiet_hours": -1},
+        {"url": "https://ntfy.sh/t", "repeat_quiet_hours": True},
+        {"url": "https://ntfy.sh/t", "repeat_quiet_hours": "24"},
     ):
         with pytest.raises(ValueError):
             notify.parse_settings(bad)
@@ -141,6 +144,63 @@ def test_alarm_message() -> None:
         "nas", [{"event": "raised", "text": "full", "severity": "warning"}]
     )
     assert warning is not None and warning.priority == 3
+
+
+def test_repeats_are_quiet_within_the_window() -> None:
+    """An alarm that keeps coming back buzzes once per window; the returns in
+    between are sent silently. A latched fault returning is always loud."""
+    from horatio import notify
+
+    repeats = notify.Repeats(24)
+    unit = {"event": "raised", "source": "state", "key": "unit/x", "text": "x failed"}
+    hour = 3600.0
+
+    def send(event: dict[str, Any], at: float) -> notify.Message | None:
+        return notify.alarm_message("box1", [event], repeats, at)
+
+    assert send(unit, 0) == notify.Message("box1", "Alarm: x failed", 4)
+    assert send({**unit, "event": "cleared"}, hour) == notify.Message(
+        "box1", "Cleared: x failed", 2
+    )
+    assert send(unit, 2 * hour) == notify.Message("box1", "Alarm again: x failed", 2)
+    assert send(unit, 23 * hour) == notify.Message("box1", "Alarm again: x failed", 2)
+    assert send(unit, 24.5 * hour) == notify.Message("box1", "Alarm: x failed", 4), (
+        "once per window, counted from the last loud one"
+    )
+    other = {**unit, "source": "dashboard"}
+    assert send(other, 25 * hour) == notify.Message("box1", "Alarm: x failed", 4), (
+        "the same key from another source is another alarm"
+    )
+    warning = {**unit, "key": "card/nas.jobs", "severity": "warning", "text": "jobs"}
+    assert send(warning, 0) == notify.Message("box1", "Warning: jobs", 3)
+    assert send(warning, hour) == notify.Message("box1", "Warning again: jobs", 2)
+    latched = {**unit, "event": "reopened", "reason": "fault_returned"}
+    assert send(latched, 25.5 * hour) == notify.Message("box1", "Alarm: x failed", 4), (
+        "a returning latched fault"
+    )
+    assert send(latched, 26 * hour) == notify.Message("box1", "Alarm: x failed", 4), (
+        "is never quiet"
+    )
+    evidence = {
+        **unit,
+        "key": "journal/ab",
+        "event": "reopened",
+        "reason": "new_evidence",
+    }
+    assert send(evidence, 0) == notify.Message("box1", "Alarm: x failed", 4)
+    assert send(evidence, hour) == notify.Message("box1", "Alarm again: x failed", 2)
+    lapsed = {**evidence, "reason": "evidence_unavailable"}
+    assert send(lapsed, 30 * hour) is None, "nothing happened: not news"
+    assert notify.alarm_message("box1", [unit, unit]) == notify.Message(
+        "box1: 2 alarm changes", "Alarm: x failed\nAlarm: x failed", 4
+    ), "without a Repeats (tests, a window of 0) every return is loud"
+    never = notify.Repeats(0)
+    assert notify.alarm_message("box1", [unit], never, 0) == notify.Message(
+        "box1", "Alarm: x failed", 4
+    )
+    assert notify.alarm_message("box1", [unit], never, 1) == notify.Message(
+        "box1", "Alarm: x failed", 4
+    )
 
 
 def test_peer_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,6 +349,7 @@ def test_setup_writes_private_file(
     assert json.loads(path.read_text()) == {
         "url": "https://ntfy.sh/horatio-shared",
         "token": None,
+        "repeat_quiet_hours": 24,
         "watch": [],
     }
 
@@ -297,6 +358,7 @@ def test_setup_writes_private_file(
     assert json.loads(path.read_text()) == {
         "url": "http://nas:2586/horatio",
         "token": "tk_abc",
+        "repeat_quiet_hours": 24,
         "watch": [],
     }
     assert (

@@ -59,6 +59,9 @@ class Settings(NamedTuple):
     url: str  # the topic's full URL: server address, then /topic
     token: str | None
     watch: tuple[Watch, ...]
+    # An alarm sent loud within this many hours is sent silently when it comes
+    # back; 0 sends every return loud.
+    repeat_quiet_hours: float = 24.0
 
 
 class Message(NamedTuple):
@@ -99,6 +102,9 @@ def parse_settings(raw: Any) -> Settings:
         raise ValueError(
             '"watch" must be a list of {"name": "<label>", "url": "http://host:8080"}'
         )
+    quiet: Any = raw.get("repeat_quiet_hours", 24)
+    if isinstance(quiet, bool) or not isinstance(quiet, (int, float)) or quiet < 0:
+        raise ValueError('"repeat_quiet_hours" must be a number of hours, 0 or more')
     return Settings(
         url=url.rstrip("/"),
         token=token or None,
@@ -106,6 +112,7 @@ def parse_settings(raw: Any) -> Settings:
             Watch(str(w.get("name") or urlsplit(w["url"]).hostname), w["url"])
             for w in watch
         ),
+        repeat_quiet_hours=float(quiet),
     )
 
 
@@ -138,15 +145,48 @@ def duration(seconds: float) -> str:
     return f"{s // 86400} d {s % 86400 // 3600} h"
 
 
-def _event_line(event: dict[str, Any]) -> tuple[str, int] | None:
+class Repeats:
+    """When each alarm was last sent loud, so one that keeps coming back (a unit
+    failing every few hours, a plugin card flipping) buzzes once per window and
+    is sent silently in between. In memory only: a restart forgets it."""
+
+    def __init__(self, window_hours: float) -> None:
+        self.window: float = window_hours * 3600
+        self.loud: dict[str, float] = {}
+
+    def quiet(self, event: dict[str, Any], now: float) -> bool:
+        """Whether this new or returning alarm was sent loud within the window;
+        if not, it is sent loud now and remembered."""
+        key: str = f"{event.get('source', '')}/{event.get('key', '')}"
+        last: float | None = self.loud.get(key)
+        if last is not None and 0 <= now - last < self.window:
+            return True
+        self.loud[key] = now
+        return False
+
+
+def _event_line(
+    event: dict[str, Any], repeats: Repeats | None = None, now: float = 0.0
+) -> tuple[str, int] | None:
     """One alarm event as a line and its priority, or None for events nobody
     needs on a phone (boots, gaps, value changes, operator actions). An alarm
     raised when the tracker first sees a source is ``initial``: it was already
-    there, and a fresh install must not page for everything already wrong."""
+    there, and a fresh install must not page for everything already wrong.
+
+    A latched alarm whose fault returns is always loud. A new alarm, or new log
+    entries on a reviewed one, is silent (priority 2, "again") when ``repeats``
+    says it was sent loud recently. A review that lapses only because its evidence
+    cannot be read now is not news at all."""
     kind: Any = event.get("event")
     text: str = str(event.get("text") or event.get("key") or "unnamed alarm")
     warning: bool = event.get("severity") == "warning"
+    reason: Any = event.get("reason")
+    if kind == "reopened" and reason == "evidence_unavailable":
+        return None
     if (kind == "raised" and not event.get("initial")) or kind == "reopened":
+        returned: bool = kind == "reopened" and reason == "fault_returned"
+        if not returned and repeats is not None and repeats.quiet(event, now):
+            return f"{'Warning' if warning else 'Alarm'} again: {text}", 2
         return (f"Warning: {text}", 3) if warning else (f"Alarm: {text}", 4)
     if kind == "changed" and event.get("reason") == "severity":
         return (
@@ -159,10 +199,17 @@ def _event_line(event: dict[str, Any]) -> tuple[str, int] | None:
     return None
 
 
-def alarm_message(host: str, events: Sequence[dict[str, Any]]) -> Message | None:
+def alarm_message(
+    host: str,
+    events: Sequence[dict[str, Any]],
+    repeats: Repeats | None = None,
+    now: float = 0.0,
+) -> Message | None:
     """One message for one tracker pass, or None when nothing in it matters."""
     lines: list[tuple[str, int]] = [
-        line for line in map(_event_line, events) if line is not None
+        line
+        for line in (_event_line(event, repeats, now) for event in events)
+        if line is not None
     ]
     if not lines:
         return None
@@ -260,13 +307,14 @@ def _publish_request(settings: Settings, message: Message) -> dict[str, Any]:
 
 
 _queue: asyncio.Queue[Message] | None = None
+_repeats: Repeats | None = None
 
 
 def alarm_events(events: Sequence[dict[str, Any]]) -> None:
     """Hand one tracker pass's written events to the sender. Never blocks."""
     if _queue is None:
         return
-    message: Message | None = alarm_message(HOST, events)
+    message: Message | None = alarm_message(HOST, events, _repeats, time.time())
     if message is not None:
         _put(message)
 
@@ -329,8 +377,9 @@ async def _watcher(client: httpx.AsyncClient, watch: Watch) -> None:
 async def notifier(settings: Settings) -> None:
     """Background task (started only with a notify.json): send queued messages
     and watch the other dashboards, for as long as the server runs."""
-    global _queue
+    global _queue, _repeats
     _queue = asyncio.Queue(QUEUE_LIMIT)
+    _repeats = Repeats(settings.repeat_quiet_hours)
     try:
         async with httpx.AsyncClient() as client:
             await asyncio.gather(
@@ -342,7 +391,7 @@ async def notifier(settings: Settings) -> None:
         core.logger.exception("ntfy: notifications stopped until the next restart")
         raise
     finally:
-        _queue = None
+        _queue, _repeats = None, None
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +499,8 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     raw: dict[str, Any] = {
         "url": f"{server}/{topic}",
         "token": token or None,
+        # Not asked; kept from the old file (edit it by hand to change it).
+        "repeat_quiet_hours": old.repeat_quiet_hours if old else 24,
         "watch": [
             {"name": names.get(u) or urlsplit(u).hostname or u, "url": u} for u in urls
         ],
