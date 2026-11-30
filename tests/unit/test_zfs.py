@@ -47,18 +47,23 @@ def check(
     loaded: bool = True,
     max_days: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
+    from unittest.mock import patch
+
     from horatio import zfs
 
-    return zfs.zfs_findings(
-        pools,
-        max_days,
-        seen,
-        now=now,
-        run=run,
-        labels=lambda: labels or set(),
-        zpool="/usr/sbin/zpool" if installed else None,
-        module_loaded=loaded,
-    )
+    # zpool=None means "look it up", which would find this machine's own zpool;
+    # "not installed" has to hide it from that lookup too.
+    with patch.object(zfs.shutil, "which", lambda name: None):
+        return zfs.zfs_findings(
+            pools,
+            max_days,
+            seen,
+            now=now,
+            run=run,
+            labels=lambda: labels or set(),
+            zpool="/usr/sbin/zpool" if installed else None,
+            module_loaded=loaded,
+        )
 
 
 def keys(found: Any) -> list[str]:
