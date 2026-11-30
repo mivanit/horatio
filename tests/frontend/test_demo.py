@@ -29,7 +29,7 @@ def frontend_urls() -> set[tuple[str, str]]:
     '/config.json' string literal, and API_BASE + '...', with template parts
     filled in."""
     side_fields: list[str] = re.findall(
-        r'"(\w+)"', server_block("server.py", r"HISTORY_SIDE_FIELDS.*?\{(.*?)\}")
+        r'"(\w+)"', server_block("horatio/app.py", r"HISTORY_SIDE_FIELDS.*?\{(.*?)\}")
     )
     urls: set[tuple[str, str]] = set()
     path: Path
@@ -67,10 +67,10 @@ def frontend_urls() -> set[tuple[str, str]]:
 def server_endpoints() -> list[str]:
     """The list /api/list-endpoints serves, read from server.py's source."""
     plugins: list[str] = re.findall(
-        r'"(\w+)"', server_block("server.py", r"GLANCES_PROXY_PLUGINS.*?\((.*?)\)")
+        r'"(\w+)"', server_block("horatio/app.py", r"GLANCES_PROXY_PLUGINS.*?\((.*?)\)")
     )
     body: str = server_block(
-        "server.py",
+        "horatio/app.py",
         r"async def list_endpoints.*?endpoints: list\[str\] = \[(.*?)\n    \]",
     )
     return [f"/4/{p}" for p in plugins] + re.findall(r'^\s*"(/[^"]+)"', body, re.M)

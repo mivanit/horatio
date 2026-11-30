@@ -79,6 +79,6 @@ dep:
 	uv sync
 
 clean:
-	rm -rf __pycache__ python/__pycache__ .pytest_cache .ruff_cache
+	rm -rf __pycache__ python/__pycache__ python/horatio/__pycache__ .pytest_cache .ruff_cache
 
 

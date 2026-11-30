@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import Any, Final
 
-from hostcheck import Findings
+from horatio.hostcheck import Findings
 
 ZPOOL_TIMEOUT_SEC: Final[float] = 10.0
 # Ubuntu's cron scrubs on the second Sunday of each month: gaps of 28 or 35 days,

@@ -18,7 +18,7 @@ import pytest
 
 
 def test_read_http_targets() -> None:
-    import server
+    from horatio import app as server
 
     assert server._read_http_targets({}) == [], "absent: the feature is off"
     assert server._read_http_targets({"http_targets": None}) == []
@@ -63,7 +63,7 @@ def run_round(
     targets: list[Any], handler: Any, timeout: float = 1.0
 ) -> dict[str, dict[str, Any]]:
     """One real check_http_targets round against a mock transport, no retry delay."""
-    import server
+    from horatio import app as server
 
     async def go() -> dict[str, dict[str, Any]]:
         client: httpx.AsyncClient
@@ -78,7 +78,7 @@ def run_round(
 
 
 def test_check_round_statuses() -> None:
-    import server
+    from horatio import app as server
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "refused":
@@ -117,7 +117,7 @@ def test_check_round_statuses() -> None:
 
 
 def test_check_retries_once_before_down() -> None:
-    import server
+    from horatio import app as server
 
     calls: dict[str, int] = {}
 
@@ -142,7 +142,7 @@ def test_check_retries_once_before_down() -> None:
 
 
 def test_check_timeout_bounds_the_whole_request() -> None:
-    import server
+    from horatio import app as server
 
     async def handler(request: httpx.Request) -> httpx.Response:
         await asyncio.sleep(5)
@@ -155,7 +155,7 @@ def test_check_timeout_bounds_the_whole_request() -> None:
 
 
 def test_uptime_windows() -> None:
-    import server
+    from horatio import app as server
 
     now: float = 1_000_000.0
     rounds: list[tuple[float, dict[str, bool]]] = [
@@ -179,7 +179,7 @@ def test_uptime_windows() -> None:
 
 
 def test_bucket_plan_and_buckets() -> None:
-    import server
+    from horatio import app as server
 
     now: float = 1_000_030.0
     start: float
@@ -216,7 +216,7 @@ def test_bucket_plan_and_buckets() -> None:
 def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
     """A round appends one line to services.jsonl, feeds the card's snapshot,
     and a restart reads the rounds back from the file."""
-    import server
+    from horatio import app as server
 
     def snapshot_at(now: float) -> dict[str, Any]:
         return asyncio.run(server.services_snapshot(now))
@@ -314,7 +314,7 @@ def test_round_is_logged_and_reloaded(tmp_path: Path) -> None:
 
 
 def test_endpoints_without_targets() -> None:
-    import server
+    from horatio import app as server
 
     assert server.HTTP_TARGETS == [], "the example config checks nothing"
     body: dict[str, Any] = json.loads(bytes(asyncio.run(server.services()).body))
@@ -326,7 +326,7 @@ def test_endpoints_without_targets() -> None:
 
 
 def test_text_report_services_line() -> None:
-    import server
+    from horatio import app as server
 
     record: dict[str, Any] = {"timestamp": datetime.now(timezone.utc).isoformat()}
     services: list[dict[str, Any]] = [
@@ -372,7 +372,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A worker counts the captured checks while new checks arrive on the loop."""
-    import server
+    from horatio import app as server
 
     now = time.time()
     target = server.HttpTarget("site", "http://site/", None, False)
@@ -432,7 +432,7 @@ def test_services_snapshot_does_not_block_or_mix_rounds(
 def test_service_history_stays_responsive_and_uses_captured_rounds(
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     now = time.time()
     monkeypatch.setattr(
@@ -517,7 +517,7 @@ def test_service_history_stays_responsive_and_uses_captured_rounds(
 
 
 def test_uptime_is_fraction_of_checks_at_window_boundaries() -> None:
-    import server
+    from horatio import app as server
 
     now = 1_000_000.0
     rounds = [

@@ -23,7 +23,7 @@ class TestProcessPrivacy:
     def test_script_and_module_positions(
         self: TestProcessPrivacy, subtests: pytest.Subtests
     ) -> None:
-        import server
+        from horatio import app as server
 
         cases: list[tuple[list[str], str, str]] = [
             (
@@ -77,7 +77,7 @@ class TestProcessPrivacy:
         self: TestProcessPrivacy,
         subtests: pytest.Subtests,
     ) -> None:
-        import server
+        from horatio import app as server
 
         code: str = f'token="{SECRET}"'
         cases: list[list[str]] = [
@@ -122,7 +122,7 @@ class TestProcessPrivacy:
     ) -> None:
         # Empty option operands must survive /proc splitting; otherwise -c can
         # be mistaken for the preceding option's operand and expose its body.
-        import server
+        from horatio import app as server
 
         options: list[str]
         for options in ([], ["-W", ""]):
@@ -173,7 +173,7 @@ class TestProcessPrivacy:
     ) -> None:
         # setproctitle (celery, postgres) writes the title over argv and pads the
         # rest with NULs; the title is one string holding the whole command line.
-        import server
+        from horatio import app as server
 
         title: str = f"celery worker --broker=redis://:{SECRET}@db"
         raw: str
@@ -187,7 +187,7 @@ class TestProcessPrivacy:
     ) -> None:
         # nethogs -l prints the whole command line as the program; a process that
         # exited before /proc is read must not fall back to its arguments.
-        import server
+        from horatio import app as server
 
         gone: int = 2**22 + 1  # above the kernel's pid_max ceiling: never in /proc
         stdout: str = (
@@ -209,7 +209,7 @@ class TestProcessPrivacy:
     def test_cron_mail_subject_keeps_only_the_program(
         self: TestProcessPrivacy, subtests: pytest.Subtests, tmp_path: Path
     ) -> None:
-        import server
+        from horatio import app as server
 
         spool: Path = tmp_path / "spool"
         spool.write_text(

@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-import storage
+from horatio import storage
 
 BASIS = "physical_interfaces_v1"
 MALFORMED = "Malformed network row"

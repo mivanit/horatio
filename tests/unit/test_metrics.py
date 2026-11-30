@@ -14,7 +14,7 @@ def test_null_metrics_unit() -> None:
     Regression guard: Glances can report a datacenter GPU's metrics (e.g. a Tesla
     P40's) as null, and `round(None)` once crashed the whole recorder every cycle.
     """
-    import server
+    from horatio import app as server
 
     inf: float = float("inf")
     nan: float = float("nan")
@@ -135,7 +135,7 @@ def test_null_metrics_unit() -> None:
     ), (
         f"build_gpu_records: thermal slowdown counters us -> s, None kept: {describe(recs)}"
     )
-    import measurements
+    from horatio import measurements
 
     temps = {
         row["label"]: row["value"]
@@ -239,7 +239,7 @@ def test_null_metrics_unit() -> None:
 def test_visible_mounts_unit() -> None:
     """Mounts covered by another mount (the sandbox's tmpfs over /home) are not
     visible; a parent never hides its children, whatever the line order."""
-    import server
+    from horatio import app as server
 
     def line(mount_id: int, parent: int, mnt: str, fstype: str) -> str:
         return f"{mount_id} {parent} 8:1 / {mnt} rw - {fstype} /dev/x rw"
@@ -271,7 +271,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Inode usage from statvfs: math, no-inode-table filesystems, vanished mounts."""
     import os
 
-    import server
+    from horatio import app as server
 
     def fake_statvfs(path: str) -> os.statvfs_result:
         if path == "/gone":
@@ -301,7 +301,7 @@ def test_add_inode_usage_unit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_gpu_stats_are_parsed_by_the_fields_the_query_named() -> None:
-    import server
+    from horatio import app as server
 
     fields: list[str] = [
         "index",

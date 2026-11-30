@@ -30,8 +30,8 @@ def row(name: str, read: Any = 0, write: Any = 0) -> dict[str, Any]:
 
 
 def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     root = tmp_path / "block"
     for name in (
@@ -81,7 +81,7 @@ def test_whole_device_inventory_and_bodel_accounting(tmp_path: Path) -> None:
 
 
 def test_hardware_identity_and_ambiguous_fallback(tmp_path: Path) -> None:
-    import storage
+    from horatio import storage
 
     root = tmp_path / "block"
     first = block(root, "sda", wwid="unique")
@@ -103,7 +103,7 @@ def test_hardware_identity_and_ambiguous_fallback(tmp_path: Path) -> None:
 
 
 def inventory() -> Any:
-    import storage
+    from horatio import storage
 
     return storage.Inventory(
         {
@@ -116,7 +116,7 @@ def inventory() -> Any:
 
 
 def test_partial_unknown_duplicate_and_zero_are_distinct() -> None:
-    import server
+    from horatio import app as server
 
     with patch.object(server, "_disk_inventory", return_value=inventory()):
 
@@ -136,8 +136,8 @@ def test_partial_unknown_duplicate_and_zero_are_distinct() -> None:
 
 
 def test_inventory_failure_never_sums_every_row(tmp_path: Path) -> None:
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     missing = storage.read_inventory(tmp_path / "missing", tmp_path / "boot")
     with patch.object(server, "_disk_inventory", return_value=missing):
@@ -160,15 +160,15 @@ def test_inventory_failure_never_sums_every_row(tmp_path: Path) -> None:
     ],
 )
 def test_invalid_configuration(config: Any) -> None:
-    import storage
+    from horatio import storage
 
     with pytest.raises(ValueError):
         storage.settings(config)
 
 
 def test_selection_and_labels_cannot_change_accounting_layer() -> None:
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     with patch.object(server, "_disk_inventory", return_value=inventory()):
         with patch.object(
@@ -197,8 +197,8 @@ def test_selection_and_labels_cannot_change_accounting_layer() -> None:
 
 
 def test_same_iteration_totals_coverage_and_topology_changes() -> None:
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     with patch.object(server, "_disk_inventory", return_value=inventory()):
         samples = [
@@ -224,7 +224,7 @@ def test_live_endpoint_and_recorder_share_accounting(
 ) -> None:
     import json
 
-    import server
+    from horatio import app as server
 
     rows = [
         row("sda", read=1e6, write=2e6),
@@ -270,7 +270,7 @@ def test_live_endpoint_and_recorder_share_accounting(
 def test_filesystem_sources_preserve_zfs_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     for name in ("tank", "tank/immich/library"):
         assert (
@@ -320,7 +320,7 @@ def test_filesystem_sources_preserve_zfs_names(
 
 
 def test_filesystem_identity_aliases_and_separate_space(tmp_path: Path) -> None:
-    import storage
+    from horatio import storage
 
     root = tmp_path / "uuid"
     root.mkdir()
@@ -393,7 +393,7 @@ def test_filesystem_identity_aliases_and_separate_space(tmp_path: Path) -> None:
 def test_btrfs_subvolumes_remain_distinct(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import storage
+    from horatio import storage
 
     mountinfo = tmp_path / "mountinfo"
     mountinfo.write_text(
@@ -418,7 +418,7 @@ def test_btrfs_subvolumes_remain_distinct(
 
 
 def test_dataset_rates_warm_reset_missing_and_cache(tmp_path: Path) -> None:
-    import storage
+    from horatio import storage
 
     path = tmp_path / "tank/objset-0x1"
     path.parent.mkdir()
@@ -444,7 +444,7 @@ def test_dataset_rates_warm_reset_missing_and_cache(tmp_path: Path) -> None:
 
 
 def test_physical_capacity_is_never_filesystem_usage() -> None:
-    import storage
+    from horatio import storage
 
     inv = inventory()
     inv.devices["sda"].update(serial="new", size_bytes=8000, model="drive")
@@ -462,8 +462,7 @@ def test_physical_capacity_is_never_filesystem_usage() -> None:
 
 @pytest.mark.parametrize("serial", ["serial-a", ""])
 def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
-    import measurements
-    import storage
+    from horatio import measurements, storage
 
     inv = inventory()
     inv.devices["sda"]["serial"] = serial
@@ -510,8 +509,7 @@ def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
 def test_unassociated_smart_evidence_is_preserved_without_current_readings(
     live_serial: str, snapshot_boot: str | None, empty_inventory: bool
 ) -> None:
-    import measurements
-    import storage
+    from horatio import measurements, storage
 
     inv = (
         storage.Inventory({}, set(), ["Unavailable"])
@@ -543,7 +541,7 @@ def test_unassociated_smart_evidence_is_preserved_without_current_readings(
 
 
 def test_matching_serial_can_associate_legacy_snapshot_without_boot() -> None:
-    import storage
+    from horatio import storage
 
     inv = inventory()
     inv.devices["sda"]["serial"] = "serial-a"
@@ -563,7 +561,7 @@ def test_matching_serial_can_associate_legacy_snapshot_without_boot() -> None:
 def test_filesystem_selectors_and_labels_accept_reported_and_canonical_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import storage
+    from horatio import storage
 
     source = tmp_path / "mapper/data"
     source.parent.mkdir()
@@ -589,7 +587,7 @@ def test_filesystem_selectors_and_labels_accept_reported_and_canonical_source(
 def test_live_dataset_reads_do_not_change_recorder_interval(
     tmp_path: Path, live_polls: list[int]
 ) -> None:
-    import storage
+    from horatio import storage
 
     path = tmp_path / "tank/objset-0x1"
     path.parent.mkdir()
@@ -613,7 +611,7 @@ def test_live_dataset_reads_do_not_change_recorder_interval(
 
 
 def test_same_type_overmount_uses_source_identity() -> None:
-    import server
+    from horatio import app as server
 
     mounts = "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:2 / /mnt rw - ext4 /dev/sdb rw\n3 2 8:3 / /mnt rw - ext4 /dev/sdc rw\n"
     assert server._visible_mounts(mounts, sources=True)["/mnt"] == ("ext4", "/dev/sdc")
@@ -621,7 +619,7 @@ def test_same_type_overmount_uses_source_identity() -> None:
 
 @pytest.mark.parametrize("alias", ["/dev/root", "rootfs"])
 def test_kernel_root_alias_does_not_hide_filesystem(alias: str) -> None:
-    import server
+    from horatio import app as server
 
     row = {"mnt_point": "/", "device_name": "/dev/sda1", "fs_type": "ext4"}
     mounts = f"1 0 8:1 / / rw - ext4 {alias} rw\n"
@@ -641,8 +639,8 @@ def test_kernel_root_alias_does_not_hide_filesystem(alias: str) -> None:
 def test_filesystem_shaping_uses_one_mount_observation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     mounts = "1 0 8:1 /sub /data rw - btrfs /dev/test rw\n"
     reads = []
@@ -663,8 +661,7 @@ def test_filesystem_shaping_uses_one_mount_observation(
 
 
 def test_stale_health_keeps_verdict_but_not_temperature() -> None:
-    import measurements
-    import storage
+    from horatio import measurements, storage
 
     health = {
         "status": "stale",

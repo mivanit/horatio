@@ -16,7 +16,7 @@ import pytest
 def test_gpu_info_partial_unit() -> None:
     """Unsupported nvidia-smi fields must not hide usable GPU metadata."""
 
-    import server
+    from horatio import app as server
 
     output: str = (
         "0, NVIDIA H100 80GB HBM3, [N/A], 87, 81559, 30, 141, 700, 580.65.06, [N/A], GPU-one, 45\n"
@@ -64,7 +64,7 @@ def test_gpu_info_partial_unit() -> None:
 
 
 def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
-    import server
+    from horatio import app as server
 
     rejected = subprocess.CompletedProcess(
         [], 2, "", 'Field "temperature.memory" is not a valid field to query.'
@@ -86,7 +86,7 @@ def test_gpu_info_optional_memory_field_keeps_uuid() -> None:
 def test_recording_retries_optional_fields_without_losing_basic_data(
     counter_first: bool,
 ) -> None:
-    import server
+    from horatio import app as server
 
     fields = ["temperature.memory", "clocks_event_reasons_counters.sw_thermal_slowdown"]
     if counter_first:
@@ -119,7 +119,7 @@ def test_recording_retries_optional_fields_without_losing_basic_data(
 
 
 def test_recording_keeps_counters_when_only_memory_temperature_is_unsupported() -> None:
-    import server
+    from horatio import app as server
 
     responses = [
         subprocess.CompletedProcess(
@@ -144,7 +144,7 @@ def test_recording_keeps_counters_when_only_memory_temperature_is_unsupported() 
 def test_gpu_stats_compatibility_unit() -> None:
     """An unsupported optional counter must not discard basic GPU readings."""
 
-    import server
+    from horatio import app as server
 
     basic: str = "0, 0, 4096, 24576, 53, 123, 86, 40"  # ..., mem temp, fan %
     modern: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(
@@ -235,7 +235,7 @@ def test_gpu_processes_unit() -> None:
     the decoding is exercised): the (gpu index, pid) join of compute-apps with
     pmon, a pmon command name that ends mid-character, and a stalled pmon that
     must cost only the utilization columns, quickly."""
-    import server
+    from horatio import app as server
 
     script: str = r"""#!/bin/sh
 case "$*" in

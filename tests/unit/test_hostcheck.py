@@ -25,7 +25,7 @@ def write(path: Path, text: str, mtime: float | None = None) -> Path:
 
 
 def test_no_flag_file_is_nothing_but_still_checked(tmp_path: Path) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     found = hostcheck.reboot_required(tmp_path, now=1000.0)
     assert (found.alarms, found.notes, found.checked) == ([], [], ["reboot"])
@@ -34,7 +34,7 @@ def test_no_flag_file_is_nothing_but_still_checked(tmp_path: Path) -> None:
 def test_a_fresh_reboot_flag_is_a_note_then_an_alarm_after_a_week(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     born: float = 1_790_000_000.0
     write(
@@ -64,7 +64,7 @@ def test_a_fresh_reboot_flag_is_a_note_then_an_alarm_after_a_week(
 def test_without_a_birth_time_the_oldest_mtime_counts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     monkeypatch.setattr(hostcheck, "birth_time", lambda path: None)
     write(tmp_path / "reboot-required", "", 1000.0 + 8 * DAY)
@@ -74,7 +74,7 @@ def test_without_a_birth_time_the_oldest_mtime_counts(
 
 
 def test_birth_time_reads_this_filesystem_or_says_it_cannot(tmp_path: Path) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     path: Path = write(tmp_path / "f", "x")
     born: float | None = hostcheck.birth_time(path)
@@ -104,14 +104,14 @@ def nvidia(tmp_path: Path, module: str | None, library: str | None) -> dict[str,
 
 
 def test_matching_driver_is_checked_and_quiet(tmp_path: Path) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     found = hostcheck.nvidia_mismatch(**nvidia(tmp_path, "580.178.04", "580.178.04"))
     assert (found.alarms, found.checked) == ([], ["gpu/driver-mismatch"])
 
 
 def test_no_nvidia_at_all_is_no_findings(tmp_path: Path) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     for module, library in ((None, "580.178.04"), ("580.178.04", None), (None, None)):
         sub: Path = tmp_path / f"{module}-{library}"
@@ -131,7 +131,7 @@ def test_no_nvidia_at_all_is_no_findings(tmp_path: Path) -> None:
 def test_a_mismatch_is_an_alarm_that_says_whether_a_reboot_fixes_it(
     tmp_path: Path, on_disk: str | None, fix: str
 ) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     found = hostcheck.nvidia_mismatch(
         **nvidia(tmp_path, "580.178.04", "580.190.02"), ondisk=lambda: on_disk
@@ -145,7 +145,7 @@ def test_a_mismatch_is_an_alarm_that_says_whether_a_reboot_fixes_it(
 
 
 def test_the_proc_file_is_read_when_sys_is_not_there(tmp_path: Path) -> None:
-    import hostcheck
+    from horatio import hostcheck
 
     proc: Path = write(
         tmp_path / "proc",
@@ -162,8 +162,8 @@ def test_the_proc_file_is_read_when_sys_is_not_there(tmp_path: Path) -> None:
 def test_host_findings_join_the_servers_own_alarm_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import hostcheck
-    import server
+    from horatio import app as server
+    from horatio import hostcheck
 
     monkeypatch.setattr(
         server,
@@ -196,7 +196,7 @@ def test_host_findings_join_the_servers_own_alarm_source(
 def test_a_failing_nvidia_smi_is_logged_once_with_its_stdout(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import server
+    from horatio import app as server
 
     failed = subprocess.CompletedProcess(
         ["nvidia-smi"],
@@ -219,8 +219,8 @@ def test_a_failing_nvidia_smi_is_logged_once_with_its_stdout(
 def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import hostcheck
-    import server
+    from horatio import app as server
+    from horatio import hostcheck
 
     flag = write(tmp_path / "reboot-required", "", 1000)
     monkeypatch.setattr(hostcheck, "birth_time", lambda path: None)

@@ -16,7 +16,7 @@ from starlette.requests import Request
 def collector_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_app: None
 ) -> Path:
-    import server
+    from horatio import app as server
 
     marker = tmp_path / "collectors-disabled"
     monkeypatch.setattr(server, "COLLECTORS_DISABLED_FILE", marker)
@@ -26,7 +26,7 @@ def collector_marker(
 def test_concurrent_interval_changes_leave_one_recorder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     server.PASSWORD_FILE.write_text("fixture")
 
@@ -87,7 +87,7 @@ def test_concurrent_interval_changes_leave_one_recorder(
 
 @pytest.mark.parametrize("failed", [True, False])
 def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
-    import server
+    from horatio import app as server
 
     replies = [
         subprocess.CompletedProcess(
@@ -115,8 +115,8 @@ def test_gpu_processes_never_guess_an_unknown_index(failed: bool) -> None:
 def test_cached_host_findings_and_summary_share_one_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import hostcheck
-    import server
+    from horatio import app as server
+    from horatio import hostcheck
 
     calls = 0
 
@@ -146,7 +146,7 @@ def test_cached_host_findings_and_summary_share_one_read(
 def test_optional_collector_is_neutral_only_until_observed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     missing = {"status": "missing"}
@@ -170,7 +170,7 @@ def test_optional_collector_is_neutral_only_until_observed(
 def test_collector_discovery_failure_is_not_absence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     collector_marker.touch()
@@ -182,7 +182,7 @@ def test_collector_discovery_failure_is_not_absence(
 def test_intentional_collector_removal_preserves_memory_and_reinstall_expectation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path, source: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     missing = {"status": "missing"}
@@ -213,7 +213,7 @@ def test_intentional_collector_removal_preserves_memory_and_reinstall_expectatio
 def test_invalid_uninstall_marker_does_not_hide_missing_collectors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collector_marker: Path, kind: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     if kind == "directory":
@@ -233,7 +233,7 @@ def test_invalid_uninstall_marker_does_not_hide_missing_collectors(
 def test_sensor_api_exposes_optional_collector_expectation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "COLLECTOR_UNIT_DIRS", (tmp_path,))
     monkeypatch.setattr(
@@ -246,7 +246,7 @@ def test_sensor_api_exposes_optional_collector_expectation(
 def test_mail_cache_checks_permissions_with_unchanged_timestamps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     st = SimpleNamespace(
         st_mtime_ns=1,
@@ -276,7 +276,7 @@ def test_mail_cache_checks_permissions_with_unchanged_timestamps(
 
 
 def test_spare_inventory_has_no_counters_but_active_spares_do() -> None:
-    import zfs
+    from horatio import zfs
 
     healthy = {"read_errors": 0, "write_errors": 0, "checksum_errors": 0}
     root: dict[str, Any] = dict(healthy)

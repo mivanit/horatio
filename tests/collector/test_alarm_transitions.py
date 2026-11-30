@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,13 +11,15 @@ import pytest
 from tests.collector.test_collect import collect, covered, smart
 from tests.collector.test_sensors import TestGPUSensors as SensorCapture
 from tests.collector.test_sensors import gpu_csv
-from tests.support import load_application
+from tests.support import forget_application, load_application
 
 
 @pytest.fixture
-def tracker(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def tracker(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The alarm tracker, loaded from a disposable copy of the application."""
     load_application(app_dir, monkeypatch)
+    yield
+    forget_application()
 
 
 def transition(
@@ -26,7 +29,7 @@ def transition(
     key: str,
     clear_after: int = 3,
 ) -> None:
-    import server
+    from horatio import app as server
 
     known, _ = server.track_alarms(
         {}, fault["alarm_items"], fault["checked"], 1000, clear_after
@@ -304,7 +307,7 @@ def test_missing_psu_reading_keeps_role_without_confusing_amps() -> None:
 def test_gpu_identity_survives_index_changes_and_holds_legacy_evidence(
     tracker: None,
 ) -> None:
-    import server
+    from horatio import app as server
 
     runner = SensorCapture()
     fault = runner.collect(

@@ -47,7 +47,7 @@ def check(
     loaded: bool = True,
     max_days: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
-    import zfs
+    from horatio import zfs
 
     return zfs.zfs_findings(
         pools,
@@ -117,7 +117,7 @@ def test_unhealthy_idle_spare_alarms_without_io_counters(state: str) -> None:
 def test_spare_fault_holds_without_evidence_and_clears_for_same_guid(
     healthy_state: str,
 ) -> None:
-    import server
+    from horatio import app as server
 
     raw = json.loads(fixture("healthy"))
     pool = raw["pools"]["tank"]
@@ -180,7 +180,7 @@ def test_never_scrubbed_and_overdue_are_alarms_a_scrub_running_is_a_note() -> No
 
 
 def test_errors_in_log_special_and_cache_vdevs_count_too() -> None:
-    import zfs
+    from horatio import zfs
 
     pool: dict[str, Any] = json.loads(fixture("healthy"))["pools"]["tank"]
     pool["logs"] = {"slog": {"read_errors": 0, "write_errors": 2, "checksum_errors": 0}}
@@ -221,7 +221,7 @@ def test_unreadable_without_any_expected_pool_is_only_a_note() -> None:
 def test_capacity_failure_uses_pool_expectation_evidence(
     tmp_path: Path, source: str
 ) -> None:
-    import zfs
+    from horatio import zfs
 
     seen = tmp_path / "seen.json"
     if source == "remembered":
@@ -245,7 +245,7 @@ def test_capacity_failure_uses_pool_expectation_evidence(
 
 
 def test_a_hung_zpool_is_an_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
-    import zfs
+    from horatio import zfs
 
     def hung(args: list[str]) -> tuple[int, str, str]:
         raise zfs.Hung("zpool did not answer within 10 s (a suspended pool?)")
@@ -255,7 +255,7 @@ def test_a_hung_zpool_is_an_alarm(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_run_zpool_kills_a_hang_and_never_starts_a_second() -> None:
-    import zfs
+    from horatio import zfs
 
     sleeper: list[str] = [sys.executable, "-c", "import time; time.sleep(30)"]
     started: float = time.monotonic()
@@ -280,7 +280,7 @@ def test_no_pools_and_none_expected_is_a_note() -> None:
 
 
 def test_lsblk_labels_name_the_pools(monkeypatch: pytest.MonkeyPatch) -> None:
-    import zfs
+    from horatio import zfs
 
     tree: dict[str, Any] = {
         "blockdevices": [
@@ -307,8 +307,8 @@ def test_lsblk_labels_name_the_pools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    import hostcheck
-    import server
+    from horatio import app as server
+    from horatio import hostcheck
 
     monkeypatch.setattr(
         server,
@@ -336,7 +336,7 @@ def test_zfs_joins_the_servers_own_findings(monkeypatch: pytest.MonkeyPatch) -> 
 def test_unfinished_scrubs_hold_previous_alarms_until_a_scrub_finishes(
     initial: str, function: str, scan_state: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     now = SCRUBBED + 50 * DAY
     first, _ = check(zpool(fixture(initial)), now=now)
@@ -380,7 +380,7 @@ def test_finished_scrub_without_a_completion_time_is_not_checked() -> None:
 def test_scrub_completion_is_checked_against_observation_end(
     monkeypatch: pytest.MonkeyPatch, ended: float
 ) -> None:
-    import zfs
+    from horatio import zfs
 
     clock = [SCRUBBED - 5]
     monkeypatch.setattr(zfs, "time", SimpleNamespace(time=lambda: clock[0]))
@@ -400,7 +400,7 @@ def test_scrub_completion_is_checked_against_observation_end(
 
 
 def test_incomplete_error_counters_hold_an_old_fault_but_report_known_errors() -> None:
-    import server
+    from horatio import app as server
 
     first, _ = check(zpool(fixture("degraded-errors")), now=SCRUBBED)
     known, _ = server.track_alarms({}, first.alarms, first.checked, SCRUBBED, 3)
@@ -474,7 +474,7 @@ def storage_check(
     failure: str = "",
     now: float | None = 10000,
 ) -> tuple[Any, dict[str, Any]]:
-    import zfs
+    from horatio import zfs
 
     def run(args: list[str]) -> tuple[int, str, str]:
         if "name,guid,size,allocated,free,capacity,health" in args:
@@ -548,7 +548,7 @@ def test_snapshots_selection_grace_future_and_failures() -> None:
 def test_snapshot_created_during_collection_is_not_in_the_future(
     monkeypatch: pytest.MonkeyPatch, created: int
 ) -> None:
-    import zfs
+    from horatio import zfs
 
     clock = iter([10000, 10020])
     monkeypatch.setattr(zfs, "time", SimpleNamespace(time=lambda: next(clock)))
@@ -564,7 +564,7 @@ def test_snapshot_created_during_collection_is_not_in_the_future(
 
 
 def test_cached_observations_do_not_advance_recovery() -> None:
-    import server
+    from horatio import app as server
 
     known, _ = server.track_alarms(
         {},
@@ -588,7 +588,7 @@ def test_cached_observations_do_not_advance_recovery() -> None:
 
 
 def test_unavailable_pool_does_not_discard_other_capacity() -> None:
-    import zfs
+    from horatio import zfs
 
     def run(args: list[str]) -> tuple[int, str, str]:
         if args[0] == "zpool":

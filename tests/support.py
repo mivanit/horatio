@@ -1,44 +1,34 @@
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
 ROOT: Path = Path(__file__).resolve().parents[1]
 
-# In import order: server imports the ones before it, and must get these copies,
-# not the checkout's.
-APP_MODULES: tuple[str, ...] = (
-    "hwmon",
-    "hostcheck",
-    "measurements",
-    "storage",
-    "netio",
-    "zfs",
-    "server",
-    "tui",
-)
+# What a test may import from the application: the package, and the standalone TUI.
+APP_MODULES: tuple[str, ...] = ("horatio", "tui")
+
+
+def forget_application() -> None:
+    """Drop the application's modules, so the next import reads them afresh."""
+    name: str
+    for name in [n for n in sys.modules if n.split(".")[0] in APP_MODULES]:
+        del sys.modules[name]
 
 
 def load_application(app_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Load fresh application modules from a disposable copy, for one test."""
-    name: str
-    for name in APP_MODULES:
-        spec: importlib.machinery.ModuleSpec | None = (
-            importlib.util.spec_from_file_location(
-                name, app_dir / "python" / f"{name}.py"
-            )
-        )
-        assert spec is not None and spec.loader is not None
-        module: ModuleType = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, name, module)
-        spec.loader.exec_module(module)
+    """Make `horatio` and `tui` import from a disposable copy, fresh for one test.
+    The caller forgets them again afterwards (forget_application)."""
+    forget_application()
+    monkeypatch.syspath_prepend(str(app_dir / "python"))
+    import horatio
+
+    # The copy, never the checkout: its config, logs and password are the test's.
+    assert Path(horatio.__file__).is_relative_to(app_dir), horatio.__file__
 
 
 def describe(data: object) -> str:

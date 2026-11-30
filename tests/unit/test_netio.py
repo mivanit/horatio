@@ -52,7 +52,7 @@ BODEL = [
 
 
 def test_hardware_resolves_outside_virtual(tmp_path: Path) -> None:
-    import netio
+    from horatio import netio
 
     root = sysfs(
         tmp_path,
@@ -67,8 +67,8 @@ def test_hardware_resolves_outside_virtual(tmp_path: Path) -> None:
 def test_bodel_upload_is_counted_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import netio
-    import server
+    from horatio import app as server
+    from horatio import netio
 
     root = sysfs(
         tmp_path, ["enp4s0"], ["lo", "br-f834e14e1ccb", "veth613289d", "veth7f02a65"]
@@ -89,7 +89,7 @@ def test_bodel_upload_is_counted_once(
 
 
 def test_include_exclude_and_labels() -> None:
-    import netio
+    from horatio import netio
 
     rows = [row("eth0", 1 * M), row("eth1", 2 * M), row("ppp0", 4 * M), row("docker0")]
     config = netio.settings(
@@ -118,14 +118,14 @@ def test_include_exclude_and_labels() -> None:
     [[], {"include": "eth*"}, {"exclude": [4]}, {"labels": {"eth0": ""}}, {"x": 1}],
 )
 def test_invalid_configuration_names_its_section(config: Any) -> None:
-    import netio
+    from horatio import netio
 
     with pytest.raises(ValueError, match="network_io"):
         netio.settings(config)
 
 
 def test_nothing_selected_is_unavailable_never_a_sum() -> None:
-    import netio
+    from horatio import netio
 
     rows = [row("eth0", 1 * M, 1 * M), row("docker0", 1 * M, 1 * M)]
     automatic = netio.sample(rows, set(), netio.settings({}), megabytes)
@@ -147,7 +147,7 @@ def test_nothing_selected_is_unavailable_never_a_sum() -> None:
 
 
 def test_partial_and_malformed_readings_are_incomplete() -> None:
-    import netio
+    from horatio import netio
 
     config = netio.settings({})
     missing = netio.sample(
@@ -173,8 +173,8 @@ def test_partial_and_malformed_readings_are_incomplete() -> None:
 
 
 def test_aggregate_totals_interfaces_and_changes() -> None:
-    import netio
-    import server
+    from horatio import app as server
+    from horatio import netio
 
     config = netio.settings({})
 
@@ -212,7 +212,7 @@ def test_aggregate_totals_interfaces_and_changes() -> None:
 def test_live_endpoint_and_recorder_share_accounting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     rows = [
         row("eth0", 2 * M, 1 * M),

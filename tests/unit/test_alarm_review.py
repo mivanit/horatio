@@ -20,7 +20,7 @@ def evidence_alarm(
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "PBKDF2_ITERATIONS", 1000)
     server.PASSWORD_FILE.write_text(server._hash_password("correct"))
@@ -55,7 +55,7 @@ def evidence_alarm(
 def test_review_persists_note_and_removes_only_reviewed_evidence(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     assert asyncio.run(server.review_alarm(request(body))).status_code == 200
@@ -82,7 +82,7 @@ def test_review_persists_note_and_removes_only_reviewed_evidence(
 def test_aging_out_old_evidence_keeps_review_but_new_evidence_reopens(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     asyncio.run(server.review_alarm(request(body)))
@@ -105,7 +105,7 @@ def test_aging_out_old_evidence_keeps_review_but_new_evidence_reopens(
 def test_hidden_review_survives_restart_and_checks_returning_evidence(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], evidence: list[str]
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     assert asyncio.run(server.review_alarm(request(body))).status_code == 200
@@ -145,7 +145,7 @@ def test_hidden_review_survives_restart_and_checks_returning_evidence(
 def test_hidden_unreviewed_evidence_does_not_generate_a_change_on_return(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     _, snapshot = evidence_alarm
     known, events = server.track_alarms(
@@ -167,7 +167,7 @@ def test_hidden_unreviewed_evidence_does_not_generate_a_change_on_return(
 def test_unavailable_evidence_does_not_suppress_alarm(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     asyncio.run(server.review_alarm(request(body)))
@@ -190,7 +190,7 @@ def test_retained_review_survives_restart_and_checks_returning_evidence(
     checked_absent: bool,
     evidence: list[str],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     key = body["key"]
@@ -247,7 +247,7 @@ def test_retained_review_survives_restart_and_checks_returning_evidence(
     [None, "invalid", {}, {"timestamp": STAMP, "evidence": ["other"], "note": "old"}],
 )
 def test_held_rows_omit_invalid_reviews(review: Any) -> None:
-    import server
+    from horatio import app as server
 
     entry = {
         "key": KEY,
@@ -264,7 +264,7 @@ def test_held_rows_omit_invalid_reviews(review: Any) -> None:
 def test_unchecked_unreviewed_alarm_keeps_its_evidence_baseline(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     _, snapshot = evidence_alarm
     known, events = server.track_alarms(
@@ -287,7 +287,7 @@ def test_unchecked_unreviewed_alarm_keeps_its_evidence_baseline(
 def test_unknown_evidence_baseline_does_not_claim_new_entries(
     partial_capture: bool,
 ) -> None:
-    import server
+    from horatio import app as server
 
     item = {"key": KEY, "text": "journal: disk read failed"}
     known, _ = server.track_alarms(
@@ -317,7 +317,7 @@ def test_unknown_evidence_baseline_does_not_claim_new_entries(
 def test_review_rejects_new_or_stale_evidence(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     snapshot["alarm_items"][0]["evidence"] = ["a", "b", "c"]
@@ -331,7 +331,7 @@ def test_review_rejects_new_or_stale_evidence(
 def test_web_review_requires_password_and_rejects_live_conditions(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, _ = evidence_alarm
     assert (
@@ -357,7 +357,7 @@ def test_web_review_requires_password_and_rejects_live_conditions(
 def test_file_review_uses_same_rules_and_writes_a_receipt(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], tmp_path: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, _ = evidence_alarm
     directory = tmp_path / "actions"
@@ -379,7 +379,7 @@ def test_file_review_uses_same_rules_and_writes_a_receipt(
 def test_file_close_keeps_note_and_recurrence_can_raise(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], tmp_path: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, snapshot = evidence_alarm
     snapshot["alarm_items"] = []
@@ -418,7 +418,7 @@ def test_file_close_keeps_note_and_recurrence_can_raise(
 def test_bad_file_commands_get_receipts_without_changing_state(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], tmp_path: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     before = json.dumps(server._alarm_memory)
     (tmp_path / "bad.json").write_text("not JSON")
@@ -436,7 +436,7 @@ def test_bad_file_commands_get_receipts_without_changing_state(
 def test_nested_json_rejected_without_blocking_later_actions(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]], tmp_path: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, _ = evidence_alarm
     nested = "[" * 30000 + "0" + "]" * 30000
@@ -458,7 +458,7 @@ def test_nested_json_rejected_without_blocking_later_actions(
 def test_concurrent_review_requests_record_one_operator_action(
     evidence_alarm: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
-    import server
+    from horatio import app as server
 
     body, _ = evidence_alarm
 
@@ -473,7 +473,7 @@ def test_concurrent_review_requests_record_one_operator_action(
 
 
 def test_changed_event_omits_bulk_evidence_but_keeps_current_evidence() -> None:
-    import server
+    from horatio import app as server
 
     item = {"key": "journal/x", "text": "error", "evidence": ["a"]}
     known, raised = server.track_alarms({}, [item], ["journal"], 100, 1)

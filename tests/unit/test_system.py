@@ -21,7 +21,7 @@ from tests.support import describe
 def test_subprocess_decoding_unit() -> None:
     """pidstat output with a process name cut mid-character must not raise
     (the Disk I/O Processes card errored on every capture)."""
-    import server
+    from horatio import app as server
 
     orig_path: str = os.environ.get("PATH", "")
     tmp: str
@@ -48,7 +48,7 @@ def test_system_info_unit() -> None:
     """CPU topology and address-family fallbacks, without hardware or network."""
     from unittest.mock import patch
 
-    import server
+    from horatio import app as server
 
     # Core IDs repeat across sockets and SMT siblings; field order is arbitrary.
     multi: str = "\n\n".join(
@@ -136,7 +136,7 @@ def test_mail_and_health_unit() -> None:
     """Unit tests for the two file readers behind the System Mail and Hardware cards."""
     import base64
 
-    import server
+    from horatio import app as server
 
     subject_utf8: str = base64.b64encode("SMART error ✓ <b>&\"'".encode()).decode()
     # postfix-shaped mbox: From_ line, headers, blank line, body, blank separator line.
@@ -253,7 +253,7 @@ def test_mail_and_health_unit() -> None:
 def test_read_ping_targets_unit() -> None:
     """ping_targets: addresses in order, entries without one skipped; any other
     shape exits with a message naming the file instead of a traceback."""
-    import server
+    from horatio import app as server
 
     assert server._read_ping_targets(
         {
@@ -282,7 +282,7 @@ def test_glances_client_shared_unit() -> None:
     (no lifespan) each use gets its own client, closed afterwards."""
     import asyncio
 
-    import server
+    from horatio import app as server
 
     async def scenario() -> None:
         async with server._glances_client() as own:
@@ -308,7 +308,7 @@ def test_cached_unit() -> None:
     a fresh one after it, and a failure neither kept nor swallowed."""
     import asyncio
 
-    import server
+    from horatio import app as server
 
     async def scenario() -> None:
         calls: list[str] = []
@@ -341,7 +341,7 @@ def test_cached_unit() -> None:
 def test_mail_cache_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The spool is re-read only when it changes (contents, permissions, or the
     file itself); a missing spool is reported every time, never from the cache."""
-    import server
+    from horatio import app as server
 
     spool: Path = tmp_path / "spool"
     monkeypatch.setattr(server, "MAIL_SPOOL", str(spool))
@@ -368,7 +368,7 @@ def test_mail_cache_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_shape_fs_unit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Live and recorded filesystems preserve the same source and inode data."""
-    import server
+    from horatio import app as server
 
     device: Path = tmp_path / "sda1"
     device.write_text("")

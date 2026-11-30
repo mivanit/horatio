@@ -33,7 +33,7 @@ def request(body: Any) -> Request:
 
 @pytest.fixture
 def payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server, "PBKDF2_ITERATIONS", 1000)
     monkeypatch.setattr(
@@ -63,7 +63,7 @@ def payload(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def test_retirement_persists_history_and_allows_recurrence(
     payload: dict[str, Any],
 ) -> None:
-    import server
+    from horatio import app as server
 
     response = asyncio.run(server.retire_alarm(request(payload)))
     assert response.status_code == 200
@@ -96,7 +96,7 @@ def test_removed_collector_retirement_requires_fresh_removal_evidence(
     monkeypatch: pytest.MonkeyPatch,
     blocker: str | None,
 ) -> None:
-    import server
+    from horatio import app as server
 
     units = tmp_path / "units"
     units.mkdir()
@@ -140,7 +140,7 @@ def test_removed_collector_retirement_requires_fresh_removal_evidence(
 def test_retirement_rejects_active_or_changed_occurrences(
     payload: dict[str, Any],
 ) -> None:
-    import server
+    from horatio import app as server
 
     old = json.loads(json.dumps(server._alarm_memory))
     for change in (
@@ -167,7 +167,7 @@ def test_retirement_rejects_active_or_changed_occurrences(
 def test_retirement_requires_password_and_uses_throttle(
     payload: dict[str, Any],
 ) -> None:
-    import server
+    from horatio import app as server
 
     wrong = payload | {"password": "incorrect"}
     for _ in range(server.AUTH_MAX_FAILS):
@@ -181,7 +181,7 @@ def test_retirement_requires_password_and_uses_throttle(
 
 @pytest.mark.parametrize("unchecked", [False, True])
 def test_hidden_fault_resets_held_and_absence_bookkeeping(unchecked: bool) -> None:
-    import server
+    from horatio import app as server
 
     key = "journal/abcdef01"
     known, _ = server.track_alarms(
@@ -218,7 +218,7 @@ def test_hidden_fault_resets_held_and_absence_bookkeeping(unchecked: bool) -> No
 def test_new_active_observation_blocks_stale_retirement(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, source: str, field: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     server._alarm_memory[source] = server._alarm_memory["dashboard"]
     # The source has confirmed recurrence, but the tracker has not run yet.
@@ -251,7 +251,7 @@ def test_new_active_observation_blocks_stale_retirement(
 def test_retirement_rejects_bad_requests(
     payload: dict[str, Any], change: dict[str, Any]
 ) -> None:
-    import server
+    from horatio import app as server
 
     assert (
         asyncio.run(server.retire_alarm(request(payload | change))).status_code == 400
@@ -263,7 +263,7 @@ def test_retirement_rejects_bad_requests(
 def test_storage_failure_keeps_alarm_held(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, failed: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     def fail(*args: Any) -> None:
         raise OSError("disk unavailable")
@@ -275,7 +275,7 @@ def test_storage_failure_keeps_alarm_held(
 
 
 def test_duplicate_requests_retire_only_once(payload: dict[str, Any]) -> None:
-    import server
+    from horatio import app as server
 
     async def concurrent() -> list[int]:
         replies = await asyncio.gather(
@@ -290,7 +290,7 @@ def test_duplicate_requests_retire_only_once(payload: dict[str, Any]) -> None:
 def test_cancellation_waits_for_persistence(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     saving = threading.Event()
     release = threading.Event()
@@ -325,7 +325,7 @@ def test_cancellation_waits_for_persistence(
 def test_tracker_observation_and_retirement_cannot_overwrite_each_other(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     reading = threading.Event()
     release = threading.Event()
@@ -365,7 +365,7 @@ def test_tracker_observation_and_retirement_cannot_overwrite_each_other(
 def test_cancelled_tracker_finishes_save_before_retirement(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, cancellations: int
 ) -> None:
-    import server
+    from horatio import app as server
 
     saving = threading.Event()
     release = threading.Event()
@@ -414,7 +414,7 @@ def test_failed_save_does_not_replace_tracker_cancellation(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import server
+    from horatio import app as server
 
     saving = threading.Event()
     release = threading.Event()
@@ -454,7 +454,7 @@ def test_failed_save_does_not_replace_tracker_cancellation(
 def test_failure_is_observed_when_cancellation_arrives_after_operation_finishes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import server
+    from horatio import app as server
 
     async def failed() -> None:
         await asyncio.sleep(0)
@@ -476,8 +476,8 @@ def test_failure_is_observed_when_cancellation_arrives_after_operation_finishes(
 def pool_payload(
     payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, Any]:
-    import server
-    import zfs
+    from horatio import app as server
+    from horatio import zfs
 
     key = "zfs/tank/missing"
     server.observe_alarms(
@@ -508,7 +508,7 @@ def pool_payload(
 def test_pool_retirement_uses_existing_action_and_preserves_recurrence(
     pool_payload: dict[str, Any],
 ) -> None:
-    import server
+    from horatio import app as server
 
     before = server.EVENTS_FILE.read_bytes()
     server._zfs_cache.update(at=1, data="old observation")
@@ -535,8 +535,8 @@ def test_pool_retirement_uses_existing_action_and_preserves_recurrence(
 def test_pool_retirement_rechecks_expectations(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    import server
-    import zfs
+    from horatio import app as server
+    from horatio import zfs
 
     if reason == "configured":
         monkeypatch.setitem(server._CONFIG, "zfs_pools", ["tank"])
@@ -573,7 +573,7 @@ def test_pool_retirement_rechecks_expectations(
 def test_pool_retirement_reports_partial_failure_and_can_retry(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     operation = getattr(server, boundary)
 
@@ -594,8 +594,8 @@ def test_pool_retirement_reports_partial_failure_and_can_retry(
 def test_failed_pool_expectation_save_does_not_close_alarm(
     pool_payload: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
-    import zfs
+    from horatio import app as server
+    from horatio import zfs
 
     def failed(*args: Any, **kwargs: Any) -> None:
         raise OSError("Cannot save remembered pools")

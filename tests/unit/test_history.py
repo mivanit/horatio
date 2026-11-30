@@ -24,7 +24,7 @@ from tests.support import describe, history_line
 
 def test_history_settings_preserve_recording_schedule() -> None:
     """Only an interval change should interrupt the automatic recorder's wait."""
-    import server
+    from horatio import app as server
 
     server.PASSWORD_FILE.write_text(server._hash_password("test-password"))
 
@@ -82,7 +82,7 @@ def test_history_settings_preserve_recording_schedule() -> None:
 def test_history_settings_rejects_non_string_password() -> None:
     """A non-string password is a 400 before the throttle: not a 500 from the
     KDF, and not a strike towards the client's lockout."""
-    import server
+    from horatio import app as server
 
     server.PASSWORD_FILE.write_text(server._hash_password("test-password"))
     server._auth_failures.clear()
@@ -113,7 +113,7 @@ def test_history_burst_pacing() -> None:
     """The burst lasts about sample_duration even with a dead ping target: each
     ping runs alongside the wait for the next sample, which is paced from the
     burst's start. Scaled down 10x from the default 10 s / 5 samples / -W 2."""
-    import server
+    from horatio import app as server
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -170,7 +170,7 @@ def _window_result(
     since: float | None = None,
 ) -> tuple[list[dict[str, Any]], int, bool, float]:
     """Exercise the production window primitives with explicit algorithm budgets."""
-    import server
+    from horatio import app as server
 
     cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
     window = server._read_history_window(cutoff, since, initial_read_size, max_bytes)
@@ -179,7 +179,7 @@ def _window_result(
 
 def test_read_history_unit() -> None:
     """Unit tests for production history window tail-reading (no server process needed)."""
-    import server
+    from horatio import app as server
 
     orig_history_file: Path = server.HISTORY_FILE
     try:
@@ -410,7 +410,7 @@ def test_append_history_unit(app_dir: Path) -> None:
     """Appending after an interrupted write must preserve old and new records."""
     from unittest.mock import mock_open
 
-    import server
+    from horatio import app as server
 
     tmp: str
     with (
@@ -467,7 +467,7 @@ def test_append_history_unit(app_dir: Path) -> None:
         short_write: str = """
 import errno, resource, signal, sys
 from pathlib import Path
-import server
+from horatio import app as server
 server.LOGS_DIR = Path(sys.argv[1])
 server.HISTORY_FILE = server.LOGS_DIR / "history.jsonl"
 limit = server.HISTORY_FILE.stat().st_size + 80
@@ -520,7 +520,7 @@ else:
                     "injected tail inspection failure"
                 )
             rejected: bool = False
-            with patch("server.open", opener, create=True):
+            with patch("horatio.app.open", opener, create=True):
                 try:
                     server.append_history_record(recovered)
                 except OSError:
@@ -546,7 +546,7 @@ def test_history_export_unit() -> None:
 
     import h11
 
-    import server
+    from horatio import app as server
 
     tmp: str
     with (
@@ -679,7 +679,7 @@ def test_history_export_unit() -> None:
 def test_history_max_hours_clamps_every_history_read() -> None:
     """history.max_hours bounds the window /api/history and its side fields read;
     a larger request is served as the largest allowed window, not refused."""
-    import server
+    from horatio import app as server
 
     assert server.HISTORY_MAX_HOURS == 8760, "config.example.json keeps the old cap"
     asked: list[float] = []
@@ -716,7 +716,8 @@ def test_history_read_budget_comes_from_config(app_dir: Path) -> None:
         settings["history"]["max_read_mb"] = limit
         config.write_text(json.dumps(settings))
         code = """
-import json, server
+import json
+from horatio import app as server
 result = server._read_history_cached(24)
 assert not isinstance(result, str)
 print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
@@ -737,7 +738,7 @@ print(json.dumps([server.HISTORY_MAX_TAIL_READ, len(result[0]), result[2]]))
 def test_history_compatibility_views_preserve_stored_observations() -> None:
     import copy
 
-    import server
+    from horatio import app as server
 
     now = datetime.now(timezone.utc)
     record = {
@@ -809,7 +810,7 @@ def test_history_window_cache_unit() -> None:
     """One parse of the history file answers every reader until the file changes:
     full reads, since= top-ups and side fields, without changing the shared
     records; each doubling of the window reads only the bytes it did not hold."""
-    import server
+    from horatio import app as server
 
     now: float = time.time()
 
@@ -886,7 +887,7 @@ def test_history_window_cache_unit() -> None:
 
 
 def test_temperature_side_history_preserves_collection_coverage() -> None:
-    import server
+    from horatio import app as server
 
     record = {
         "timestamp": "2026-11-29T00:00:00Z",

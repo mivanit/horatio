@@ -8,7 +8,7 @@ from typing import Any
 
 def test_text_view_unit() -> None:
     """server.render_text: ascii stays 7-bit, unicode draws bars, empty and gappy input."""
-    import server
+    from horatio import app as server
 
     now: datetime = datetime.now(timezone.utc)
     recs: list[dict[str, Any]] = [
@@ -121,7 +121,7 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
     """temp_thresholds, under the sensor's name or its temp_labels name."""
     from unittest.mock import patch
 
-    import server
+    from horatio import app as server
 
     record: dict[str, Any] = {"temps": {"loc1": 52.0, "Tctl": 45.0, "junk": None}}
     assert server._worst_temp(record, 65) == 52.0
@@ -149,7 +149,7 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
 def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
     from unittest.mock import patch
 
-    import server
+    from horatio import app as server
 
     record: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -175,7 +175,7 @@ def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
 
 
 def test_zero_global_temperature_limit_is_valid() -> None:
-    import server
+    from horatio import app as server
 
     assert server._default_temp_limit(0) == 0
     assert server._default_temp_limit(None) == 60

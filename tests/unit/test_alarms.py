@@ -28,7 +28,7 @@ def kinds(events: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
 
 
 def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -> None:
-    import server
+    from horatio import app as server
 
     known: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
@@ -87,7 +87,7 @@ def test_first_sight_is_initial_then_since_is_carried_and_changes_are_events() -
 
 
 def test_gone_is_cleared_only_when_checked() -> None:
-    import server
+    from horatio import app as server
 
     known: dict[str, dict[str, Any]] = server.track_alarms(
         {}, [item("smart/S1/health"), item("unit/x.service")], [], 100, 1
@@ -140,7 +140,7 @@ def test_gone_is_cleared_only_when_checked() -> None:
 
 
 def test_a_flapping_alarm_must_be_absent_three_times_to_clear() -> None:
-    import server
+    from horatio import app as server
 
     known: dict[str, dict[str, Any]] = server.track_alarms(
         {}, [item("gpu/0/temp/core")], [], 100, 3
@@ -165,7 +165,7 @@ def test_a_flapping_alarm_must_be_absent_three_times_to_clear() -> None:
 
 
 def test_a_clear_after_a_reboot_says_so_however_late_it_comes() -> None:
-    import server
+    from horatio import app as server
 
     # The 60 s source clears on the third absence, long after the first snapshot
     # of the new boot: the alarm remembers the boot it was last seen on.
@@ -195,7 +195,7 @@ def test_a_clear_after_a_reboot_says_so_however_late_it_comes() -> None:
 
 
 def test_hidden_keys_stay_and_everything_else_under_a_checked_prefix_goes() -> None:
-    import server
+    from horatio import app as server
 
     # A journal storm: ten messages known, the collector prints eight and says
     # the other two still exist. Next run, five of the ten are no longer there.
@@ -219,7 +219,7 @@ def test_hidden_keys_stay_and_everything_else_under_a_checked_prefix_goes() -> N
 
 
 def test_odd_input_is_dropped_not_tracked_wrongly() -> None:
-    import server
+    from horatio import app as server
 
     known: dict[str, dict[str, Any]]
     events: list[dict[str, Any]]
@@ -252,7 +252,7 @@ def test_odd_input_is_dropped_not_tracked_wrongly() -> None:
 
 
 def test_unchecked_observations_reset_the_clear_count() -> None:
-    import server
+    from horatio import app as server
 
     known: dict[str, dict[str, Any]] = server.track_alarms({}, [item("x")], [], 0, 3)[0]
     events: list[dict[str, Any]] = []
@@ -277,7 +277,7 @@ def test_unchecked_observations_reset_the_clear_count() -> None:
 
 
 def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     boot: dict[str, Any] = {
@@ -344,7 +344,7 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
 
 
 def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> None:
-    import server
+    from horatio import app as server
 
     path: Path = tmp_path / "logs" / "alarms-state.json"
     assert server._load_alarm_memory(path) == {}, "no file yet"
@@ -402,7 +402,7 @@ def snapshot(
 
 
 def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    import server
+    from horatio import app as server
 
     disk: dict[str, Any] = item("smart/S1/reallocated", "sde: reallocated=8", 8)
     world: dict[str, Any] = {
@@ -526,7 +526,7 @@ def flaky(real: Any) -> Any:
 def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     now: float = time.time()
     world: dict[str, Any] = {
@@ -566,7 +566,7 @@ def test_a_gap_is_the_trackers_own_when_the_tracker_was_away(
 def test_read_events_takes_the_tail_and_skips_what_is_not_an_event(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     log: Path = tmp_path / "events.jsonl"
     assert server._read_events(log) == [], "no log yet"
@@ -593,7 +593,7 @@ def services(*targets: dict[str, Any], stale: bool = False) -> dict[str, Any]:
 
 
 def test_snapshots_are_served_with_since_and_what_could_not_be_rechecked() -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     server.observe_alarms(
@@ -627,7 +627,7 @@ def test_snapshots_are_served_with_since_and_what_could_not_be_rechecked() -> No
 
 
 def test_alarms_snapshot_merges_the_four_sources() -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     disk: dict[str, Any] = item("smart/WFG16T45/reallocated", "sde: reallocated=8", 8)
@@ -698,7 +698,7 @@ def test_alarms_snapshot_merges_the_four_sources() -> None:
 
 
 def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
-    import server
+    from horatio import app as server
 
     state: dict[str, Any] = {
         "status": "ok",
@@ -752,7 +752,7 @@ def test_alarms_snapshot_never_reads_an_unknown_source_as_clear() -> None:
 
 
 def test_services_down_since_is_the_start_of_the_current_run_of_failures() -> None:
-    import server
+    from horatio import app as server
 
     rounds: list[tuple[float, dict[str, bool]]] = [
         (10, {"a": False, "b": True, "c": False}),
@@ -776,7 +776,7 @@ def test_services_down_since_is_the_start_of_the_current_run_of_failures() -> No
 
 
 def test_a_repeated_key_is_covered_like_the_first() -> None:
-    import server
+    from horatio import app as server
 
     first: str = "smart/0000/reallocated"
     # Two drives behind one bridge report the same serial: the collector marks the
@@ -799,7 +799,7 @@ def test_a_repeated_key_is_covered_like_the_first() -> None:
 
 
 def test_one_snapshot_from_a_clock_far_ahead_does_not_expire_a_held_alarm() -> None:
-    import server
+    from horatio import app as server
 
     t: float = 1_790_000_000
     failed: dict[str, Any] = item("smart/S1/health", "sdb: SMART health FAILED")
@@ -826,7 +826,7 @@ def test_one_snapshot_from_a_clock_far_ahead_does_not_expire_a_held_alarm() -> N
 def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     fan: dict[str, Any] = item("fan/cpu", "fan cpu: 0 RPM, below its 300 RPM minimum")
     world: dict[str, Any] = {"hw": {"alarm_items": [fan], "checked": ["fan/cpu"]}}
@@ -857,7 +857,7 @@ def test_the_servers_own_alarm_it_cannot_recheck_is_held_and_served(
 def test_the_servers_own_findings_failing_cost_nothing_else(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     unit: dict[str, Any] = item("unit/x.service")
     monkeypatch.setattr(
@@ -882,7 +882,7 @@ def test_the_servers_own_findings_failing_cost_nothing_else(
 def test_api_alarms_carries_the_servers_own_notes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(
         server,
@@ -909,7 +909,7 @@ def test_api_alarms_carries_the_servers_own_notes(
 def test_duplicate_smart_identity_stays_ambiguous_across_polls(
     tmp_path: Path, missing: str, prior_success: bool
 ) -> None:
-    import server
+    from horatio import app as server
     from tests.collector.test_collect import collect, smart
 
     def report(passed: bool, success: int | None = None) -> dict[str, Any]:

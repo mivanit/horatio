@@ -15,7 +15,7 @@ import pytest
 @pytest.fixture
 def sampler(monkeypatch: pytest.MonkeyPatch) -> None:
     """Recorder settings and host probes that keep a sample off this machine."""
-    import server
+    from horatio import app as server
 
     for name, value in {
         "history_sample_duration": 1,
@@ -43,7 +43,7 @@ def sampler(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("recording", [False, True])
 def test_temporary_glances_client_closes(recording: bool) -> None:
-    import server
+    from horatio import app as server
 
     async def run() -> None:
         with pytest.raises(RuntimeError, match="sample failed"):
@@ -59,7 +59,7 @@ def test_temporary_glances_client_closes(recording: bool) -> None:
 def test_failed_cpu_does_not_hide_independent_samples(
     sampler: None, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    import server
+    from horatio import app as server
 
     seen = []
 
@@ -105,7 +105,7 @@ def collect_reply(
     monkeypatch: pytest.MonkeyPatch,
     reply: Callable[[str], Any],
 ) -> dict[str, Any]:
-    import server
+    from horatio import app as server
 
     async def run() -> dict[str, Any]:
         def handle(request: httpx.Request) -> httpx.Response:
@@ -138,7 +138,7 @@ def healthy_reply(plugin: str) -> Any:
 def test_gpu_history_keeps_vendors_separate(
     sampler: None, monkeypatch: pytest.MonkeyPatch, native: bool
 ) -> None:
-    import server
+    from horatio import app as server
 
     glances = [
         {"gpu_id": "nvidia0", "proc": 20, "temperature": 45},
@@ -192,7 +192,7 @@ def test_gpu_history_keeps_vendors_separate(
 def test_filesystem_history_is_stored_once(
     sampler: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     filesystems = [{"mnt_point": "/", "used": 1024**3, "size": 2 * 1024**3}]
     monkeypatch.setattr(server, "_shape_fs", lambda *args: filesystems)
@@ -223,7 +223,7 @@ def test_bad_filesystem_rows_preserve_other_metrics(
 def test_live_filesystem_rejects_malformed_upstream_as_unavailable(
     sampler: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     async def run() -> None:
         async with httpx.AsyncClient(
@@ -247,8 +247,8 @@ def test_replaced_drive_has_same_evidence_live_and_recorded(
 ) -> None:
     import json
 
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     health = {
         "status": "ok",
@@ -306,7 +306,7 @@ def test_local_reader_failure_costs_only_its_own_source(
     source: str,
     error: Exception,
 ) -> None:
-    import server
+    from horatio import app as server
 
     def broken(*args: Any) -> Any:
         raise error
@@ -327,7 +327,7 @@ def test_network_completeness_is_per_sample_and_direction(
     monkeypatch: pytest.MonkeyPatch,
     bad: Any,
 ) -> None:
-    import server
+    from horatio import app as server
 
     # Assigned, not monkeypatched: the fixture already patched these, and a second
     # patch of a Starlette State attribute is undone as a second delete.
@@ -349,7 +349,7 @@ def test_elapsed_includes_late_collection_without_moving_burst(
     sampler: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     clock = [100.0]
     # Replace only the server's module reference; asyncio keeps its real clock.
@@ -378,7 +378,7 @@ def test_recording_and_live_samples_use_separate_persistent_clients(
     sampler: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     captured: list[dict[str, Any]] = []
     monkeypatch.setattr(server, "append_history_record", captured.append)
@@ -435,7 +435,7 @@ def test_recording_and_live_samples_use_separate_persistent_clients(
 
 def test_recording_works_with_interactive_pool_exhausted(sampler: None) -> None:
     """Real sockets exercise HTTPX pooling, which MockTransport bypasses."""
-    import server
+    from horatio import app as server
 
     async def run() -> None:
         all_held = asyncio.Event()
@@ -506,7 +506,7 @@ def test_recording_works_with_interactive_pool_exhausted(sampler: None) -> None:
 def test_lifespan_cleans_up_clients_when_glances_start_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     clients: list[httpx.AsyncClient] = []
     monkeypatch.setattr(server.APP.state, "glances_port", 12345, raising=False)
@@ -535,7 +535,7 @@ def test_lifespan_cleans_up_clients_when_glances_start_fails(
 def test_lifespan_drains_replaced_recorder_before_closing_clients(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     clients: list[httpx.AsyncClient] = []
     drained: list[bool] = []

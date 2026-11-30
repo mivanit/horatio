@@ -12,7 +12,7 @@ def test_source_layout_preserves_root_state_from_another_working_directory(
     app_dir: Path,
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     config = json.loads((app_dir / "config.json").read_text())
     config["title"] = "Existing installation"
@@ -26,7 +26,7 @@ def test_source_layout_preserves_root_state_from_another_working_directory(
     code = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-import server
+from horatio import app as server
 print(json.dumps({
     "title": server._CONFIG["title"],
     "password": server._verify_password("fixture-password"),
@@ -65,7 +65,7 @@ def test_glances_proxy_is_the_last_api_route() -> None:
     be answered by Glances instead."""
     from fastapi.routing import iter_route_contexts
 
-    import server
+    from horatio import app as server
 
     paths = [route.path for route in iter_route_contexts(server.APP.routes)]
     api = [path for path in paths if path is not None and path.startswith("/api/")]

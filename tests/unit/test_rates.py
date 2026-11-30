@@ -16,7 +16,7 @@ from tests.support import describe, history_line
 
 def test_rate_clamp_unit() -> None:
     """Rate caps: _cfg_num, _clamp_rate, clamp_record_rates, and the read path."""
-    import server
+    from horatio import app as server
 
     # _cfg_num: ints and floats in range pass (as float); bool, strings, 0 and
     # non-finite fall back to the default with a warning.
@@ -117,7 +117,7 @@ def test_rate_clamp_unit() -> None:
 
 def _rate_clamp_record_checks() -> None:
     """clamp_record_rates and the read path, at the default caps."""
-    import server
+    from horatio import app as server
 
     net_cap: float
     dio_cap: float
@@ -239,8 +239,8 @@ def _collect_sample_cap_checks() -> None:
     totals are uncapped sums of the counted (hardware) interfaces, bad rates on
     other interfaces do not lose the record, and the record lists what hit a cap; the log line is for recorded samples
     only. Caps are lowered so the numbers are easy to read."""
-    import server
-    import storage
+    from horatio import app as server
+    from horatio import storage
 
     server.MAX_NETWORK_MBPS, server.MAX_DISK_IO_MBPS = 100.0, 200.0
 

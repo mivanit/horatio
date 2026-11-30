@@ -12,8 +12,8 @@ import pytest
 def test_help_link_survives_narrow_terminal_clipping(
     width: int, style: str, color: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
     import tui
+    from horatio import app as server
 
     monkeypatch.setattr(server.socket, "gethostname", lambda: "long-hostname" * 5)
     frame = server.render_text(
@@ -44,8 +44,8 @@ def test_narrow_terminal_requests_its_actual_width(
 
 def test_tui_unit() -> None:
     """tui.py: terminal detection, escape-safe clipping, URL building; server colour depths."""
-    import server
     import tui
+    from horatio import app as server
 
     tty: dict[str, str] = {"TERM": "xterm-256color"}
     assert tui.detect(tty, True, "UTF-8") == ("unicode", "256"), (

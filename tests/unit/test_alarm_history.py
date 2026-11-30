@@ -14,7 +14,7 @@ STAMP = 1_790_000_000.0
 
 
 def event(at: float, kind: str = "raised", **more: Any) -> dict[str, Any]:
-    import server
+    from horatio import app as server
 
     return {
         "timestamp": server._iso(at),
@@ -30,7 +30,7 @@ def event(at: float, kind: str = "raised", **more: Any) -> dict[str, Any]:
 def test_history_filters_by_time_not_append_order_and_keeps_terminal_context(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     rows = [
         event(STAMP + 20, "cleared", active_for_s=1020),
@@ -48,7 +48,7 @@ def test_history_filters_by_time_not_append_order_and_keeps_terminal_context(
 def test_history_has_no_fifty_event_limit_and_keeps_occurrences_distinct(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     rows = [event(STAMP, "cleared"), event(STAMP + 1, since=STAMP + 1)]
     rows += [
@@ -62,7 +62,7 @@ def test_history_has_no_fifty_event_limit_and_keeps_occurrences_distinct(
 def test_history_bounds_bytes_skips_torn_lines_and_reports_incomplete_data(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     path = tmp_path / "events.jsonl"
     good = json.dumps(event(STAMP)) + "\n"
@@ -77,7 +77,7 @@ def test_history_bounds_bytes_skips_torn_lines_and_reports_incomplete_data(
 def test_history_rejects_invalid_dates_and_preserves_equal_time_order(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     rows = [event(STAMP, "raised"), event(STAMP, "retired", note="replaced fan")]
     path = tmp_path / "events.jsonl"
@@ -99,7 +99,7 @@ def test_history_rejects_invalid_dates_and_preserves_equal_time_order(
 def test_history_read_failure_is_not_empty_history(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import server
+    from horatio import app as server
 
     assert (
         server._read_alarm_history(STAMP, STAMP + 1, tmp_path / "absent")["events"]
@@ -117,7 +117,7 @@ def test_history_read_failure_is_not_empty_history(
 def test_history_read_and_encoding_leave_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     thread = threading.get_ident()
     calls = []

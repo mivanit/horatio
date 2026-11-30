@@ -11,7 +11,7 @@ import pytest
 
 
 def test_source_loss_retains_evidence_without_granting_actions() -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     item = {"key": "journal/x", "text": "I/O failure", "evidence": ["one"]}
@@ -42,7 +42,7 @@ def test_source_loss_retains_evidence_without_granting_actions() -> None:
 
 
 def test_returning_source_uses_current_evidence() -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     server.observe_alarms(
@@ -64,7 +64,7 @@ def test_returning_source_uses_current_evidence() -> None:
 
 @pytest.mark.parametrize("status", ["pending", "error", "stale"])
 def test_partial_dashboard_keeps_supplied_faults(status: str) -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {}
     result = server.alarms_snapshot(
@@ -87,8 +87,8 @@ def test_partial_dashboard_keeps_supplied_faults(status: str) -> None:
 def test_persistence_errors_remain_visible_without_event_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
-    import zfs
+    from horatio import app as server
+    from horatio import zfs
 
     broken = tmp_path / "memory.json"
     broken.write_text('{"broken":')

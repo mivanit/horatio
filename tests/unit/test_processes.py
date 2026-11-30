@@ -15,7 +15,7 @@ from tests.support import describe
 
 def test_process_history_unit() -> None:
     """build_process_records / aggregate_cpu_freq: pure record shaping."""
-    import server
+    from horatio import app as server
 
     def proc(pid: int, cpu: float, rss: int, name: str = "x") -> dict[str, Any]:
         return {
@@ -201,7 +201,7 @@ def test_history_process_sources_unit() -> None:
     """A missing Glances process list must not discard available GPU processes."""
     from unittest.mock import Mock
 
-    import server
+    from horatio import app as server
 
     pid: int = 2**31 - 1  # cannot be a live process on Linux
     gpu_rows: list[dict[str, int | str]] = [

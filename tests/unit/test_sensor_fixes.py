@@ -16,7 +16,7 @@ from tests.unit.test_hwmon import by_type, fan, tree
 
 # ---- 2. a rule with min_rpm for a fan that is missing -----------------------------
 def test_02_missing_fan_with_min_rpm_is_an_alarm() -> None:
-    import hwmon
+    from horatio import hwmon
 
     _, alarms, notes = hwmon.fan_findings(
         [fan("other", 900)], {"cpu": {"min_rpm": 300}}
@@ -25,7 +25,7 @@ def test_02_missing_fan_with_min_rpm_is_an_alarm() -> None:
 
 
 def test_02b_missing_fan_without_min_rpm_stays_a_note() -> None:
-    import hwmon
+    from horatio import hwmon
 
     _, alarms, notes = hwmon.fan_findings([], {"cpu": {"hide_if_zero": False}})
     assert alarms == [] and len(notes) == 1
@@ -33,7 +33,7 @@ def test_02b_missing_fan_without_min_rpm_stays_a_note() -> None:
 
 # ---- 3. a fan that stopped after spinning is shown at 0 ---------------------------
 def test_03_fan_seen_spinning_then_stopped_is_shown(monkeypatch: Any) -> None:
-    import server
+    from horatio import app as server
 
     reads: list[list[dict[str, Any]]] = [
         [fan("f71889ed fan1", 1200), fan("f71889ed fan3", 0)],
@@ -52,7 +52,7 @@ def test_03_fan_seen_spinning_then_stopped_is_shown(monkeypatch: Any) -> None:
 # ---- 4. a GPU fan must not count as the board's Super I/O fans --------------------
 @pytest.mark.parametrize("chip", ["nouveau", "amdgpu", "radeon"])
 def test_04_gpu_fan_does_not_suppress_super_io_hint(tmp_path: Path, chip: str) -> None:
-    import hwmon
+    from horatio import hwmon
 
     tree(tmp_path, {"cpuinfo": "flags\t: fpu sse2", "dmi/chassis_type": "3"})
     rows = [{**fan(f"{chip} fan1", 1500), "chip": chip}]
@@ -62,7 +62,7 @@ def test_04_gpu_fan_does_not_suppress_super_io_hint(tmp_path: Path, chip: str) -
 
 # ---- 5. a rule under the sensor_labels name -------------------------------------
 def test_05_fan_rule_by_sensor_labels_alias(monkeypatch: Any) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [fan("f71889ed fan1", 0)])
     monkeypatch.setattr(server.hwmon, "setup_notes", lambda rows: [])
@@ -76,7 +76,7 @@ def test_05_fan_rule_by_sensor_labels_alias(monkeypatch: Any) -> None:
 def _record(hw_rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
-    import server
+    from horatio import app as server
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={})
@@ -159,13 +159,13 @@ def test_09_null_sections_in_the_sensors_snapshot(key: str) -> None:
 
 
 def test_09b_collector_power_rows_null() -> None:
-    import server
+    from horatio import app as server
 
     assert server.collector_power_rows({"power": None}) == []
 
 
 def test_09c_storage_health_drives_null() -> None:
-    import server
+    from horatio import app as server
 
     def health(path: Any = None, stale: Any = None) -> dict[str, Any]:
         return (
@@ -242,7 +242,7 @@ def _psu(name: str) -> bool:
 
 
 def test_07c_per_psu_input_is_not_a_part() -> None:
-    import server
+    from horatio import app as server
 
     snap = {
         "power": [
@@ -273,7 +273,7 @@ def test_07c_per_psu_input_is_not_a_part() -> None:
 
 # ---- 8. amdgpu APU ---------------------------------------------------------------
 def test_08_amdgpu_apu_ppt_not_double_counted_as_gpu(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     files = {
         "hwmon/hwmon0/name": "k10temp",
@@ -294,7 +294,7 @@ def test_08_amdgpu_apu_ppt_not_double_counted_as_gpu(tmp_path: Path) -> None:
 def test_10_duplicate_chip_names_follow_the_device_not_probe_order(
     tmp_path: Path,
 ) -> None:
-    import hwmon
+    from horatio import hwmon
 
     def layout(root: Path, first: str, second: str) -> dict[str, float]:
         files = {
@@ -327,7 +327,7 @@ def test_10_duplicate_chip_names_follow_the_device_not_probe_order(
 
 # ---- 11. temperature order vs Glances --------------------------------------------
 def test_11_temperature_order_is_glances_natural_order(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     def natural_keys(text: str) -> list[Any]:  # glances.globals.natural_keys
         return [int(c) if c.isdigit() else c for c in re.split(r"(\d+)", text)]
@@ -352,7 +352,7 @@ def test_11_temperature_order_is_glances_natural_order(tmp_path: Path) -> None:
 
 # ---- review follow-ups: alias text, keys, typos, reserved names --------------------
 def test_alias_names_the_alarm_and_the_key_stays_raw() -> None:
-    import hwmon
+    from horatio import hwmon
 
     _, alarms, _ = hwmon.fan_findings(
         [fan("f71889ed fan1", 0)],
@@ -368,7 +368,7 @@ def test_alias_names_the_alarm_and_the_key_stays_raw() -> None:
 
 
 def test_a_ruled_fan_that_stops_answering_keeps_its_key() -> None:
-    import hwmon
+    from horatio import hwmon
 
     _, alarms, _ = hwmon.fan_findings(
         [], {"CPU fan": {"min_rpm": 300}}, aliases={"f71889ed fan1": "CPU fan"}
@@ -377,7 +377,7 @@ def test_a_ruled_fan_that_stops_answering_keeps_its_key() -> None:
 
 
 def test_min_rpm_that_is_not_a_number_is_a_note() -> None:
-    import hwmon
+    from horatio import hwmon
 
     _, alarms, notes = hwmon.fan_findings([fan("cpu", 0)], {"cpu": {"min_rpm": "300"}})
     assert alarms == []
@@ -385,7 +385,7 @@ def test_min_rpm_that_is_not_a_number_is_a_note() -> None:
 
 
 def test_an_unreadable_fan_keeps_its_name(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     files: dict[str, str] = {
         "hwmon/hwmon0/name": "amdgpu",
@@ -401,7 +401,7 @@ def test_an_unreadable_fan_keeps_its_name(tmp_path: Path) -> None:
 def test_sensor_hide_leaves_sensors_out_by_name_or_alias(monkeypatch: Any) -> None:
     import re
 
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(
         server.hwmon,
@@ -423,7 +423,7 @@ def test_sensor_hide_leaves_sensors_out_by_name_or_alias(monkeypatch: Any) -> No
 
 
 def test_sensor_hide_skips_patterns_that_do_not_compile(monkeypatch: Any) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setitem(server._CONFIG, "sensor_hide", ["(", "nouveau", 3])
     assert [p.pattern for p in server._sensor_hide_patterns()] == ["nouveau"]

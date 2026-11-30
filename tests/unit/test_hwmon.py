@@ -60,7 +60,7 @@ NOUVEAU: dict[str, str] = {
 def test_fintek_keeps_glances_temperature_names_and_finds_every_fan(
     tmp_path: Path,
 ) -> None:
-    import hwmon
+    from horatio import hwmon
 
     rows: list[dict[str, Any]] = hwmon.read_sensors(
         tree(tmp_path, {**FINTEK_AMD, **NOUVEAU}) / "hwmon"
@@ -90,7 +90,7 @@ def test_fintek_keeps_glances_temperature_names_and_finds_every_fan(
 
 
 def test_glances_naming_for_labels_duplicates_and_sort_order(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     # A two-socket coretemp box: labelled sensors keep their label,
     # a repeated label gets " 1", " 2"... counted per chip, as Glances does. hwmon10
@@ -122,7 +122,7 @@ def test_glances_naming_for_labels_duplicates_and_sort_order(tmp_path: Path) -> 
 
 
 def test_junk_inputs_are_dropped_without_renaming_the_rest(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     files: dict[str, str] = {
         "hwmon/hwmon0/name": "nct6775",
@@ -140,7 +140,7 @@ def test_junk_inputs_are_dropped_without_renaming_the_rest(tmp_path: Path) -> No
 
 
 def test_laptop_battery_is_not_power_and_names_never_collide(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     files: dict[str, str] = {
         "hwmon/hwmon0/name": "BAT0",
@@ -174,7 +174,7 @@ def test_laptop_battery_is_not_power_and_names_never_collide(tmp_path: Path) -> 
 
 
 def test_thermal_zones_only_when_hwmon_has_no_temperatures(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     files: dict[str, str] = {
         "thermal/thermal_zone0/type": "cpu-thermal",
@@ -192,7 +192,7 @@ def test_thermal_zones_only_when_hwmon_has_no_temperatures(tmp_path: Path) -> No
 
 
 def test_a_missing_tree_and_unreadable_files_cost_nothing(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     assert hwmon.read_sensors(tmp_path / "nothing", tmp_path / "nothing") == []
     files: dict[str, str] = {
@@ -215,7 +215,7 @@ def fan(label: str, rpm: float) -> dict[str, Any]:
 
 
 def test_fan_rules_hide_empty_headers_and_alarm_below_a_minimum() -> None:
-    import hwmon
+    from horatio import hwmon
 
     rows: list[dict[str, Any]] = [
         fan("cpu", 0),
@@ -241,7 +241,7 @@ def test_fan_rules_hide_empty_headers_and_alarm_below_a_minimum() -> None:
 
 
 def test_fan_rules_default_applies_to_every_unnamed_fan() -> None:
-    import hwmon
+    from horatio import hwmon
 
     rows: list[dict[str, Any]] = [fan("a", 0), fan("b", 50)]
     shown, alarms, _ = hwmon.apply_fan_rules(
@@ -257,7 +257,7 @@ def test_fan_rules_default_applies_to_every_unnamed_fan() -> None:
 def test_setup_notes_for_a_vm_and_a_desktop_without_its_super_io_driver(
     tmp_path: Path,
 ) -> None:
-    import hwmon
+    from horatio import hwmon
 
     tree(tmp_path, {"cpuinfo": "flags\t: fpu sse2 hypervisor", "dmi/chassis_type": "1"})
     assert hwmon.setup_notes([], tmp_path / "dmi", tmp_path / "cpuinfo") == [
@@ -285,7 +285,7 @@ def test_server_applies_fan_rules_and_hints_in_one_place(
     import asyncio
     import json
 
-    import server
+    from horatio import app as server
 
     raw: list[dict[str, Any]] = [fan("f71889ed fan1", 0), fan("f71889ed fan2", 0)]
     monkeypatch.setattr(server.hwmon, "read_sensors", lambda: [dict(r) for r in raw])
@@ -301,7 +301,7 @@ def test_server_applies_fan_rules_and_hints_in_one_place(
 
 
 def test_collector_power_rows_read_new_and_old_snapshots() -> None:
-    import server
+    from horatio import app as server
 
     new: dict[str, Any] = {
         "power": [
@@ -336,7 +336,7 @@ def test_collector_power_rows_read_new_and_old_snapshots() -> None:
 
 
 def test_fan_alarms_are_keyed_by_the_fan_not_by_its_reading() -> None:
-    import hwmon
+    from horatio import hwmon
 
     rules: dict[str, Any] = {
         "cpu": {"min_rpm": 300},
@@ -358,7 +358,7 @@ def test_fan_alarms_are_keyed_by_the_fan_not_by_its_reading() -> None:
 
 
 def test_missing_fan_uses_the_same_effective_rule_as_a_present_fan() -> None:
-    import hwmon
+    from horatio import hwmon
 
     alias = {"raw": "CPU"}
     cases = [
@@ -381,8 +381,8 @@ def test_missing_fan_uses_the_same_effective_rule_as_a_present_fan() -> None:
 
 
 def test_default_only_missing_fan_holds_until_rule_is_disabled() -> None:
-    import hwmon
-    import server
+    from horatio import app as server
+    from horatio import hwmon
 
     identity = "@pci0000:00/0000:01:00.0/amdgpu/fan1"
     row = {**fan("amdgpu fan1", 0), "id": identity}
@@ -403,8 +403,8 @@ def test_default_only_missing_fan_holds_until_rule_is_disabled() -> None:
 def test_device_disappearance_and_reprobe_never_transfer_a_fan_rule(
     tmp_path: Path,
 ) -> None:
-    import hwmon
-    import server
+    from horatio import app as server
+    from horatio import hwmon
 
     def read(root: Path, devices: list[tuple[str, int]]) -> list[dict[str, Any]]:
         files: dict[str, str] = {}
@@ -441,7 +441,7 @@ def test_device_disappearance_and_reprobe_never_transfer_a_fan_rule(
 
 
 def test_stable_alias_and_spinning_state_follow_physical_fan() -> None:
-    import hwmon
+    from horatio import hwmon
 
     identity = "@platform/fan-controller/controller/fan1"
     row = {**fan("CPU Fan", 0), "id": identity}
@@ -461,7 +461,7 @@ def test_stable_alias_and_spinning_state_follow_physical_fan() -> None:
 
 
 def test_class_symlink_identity_ignores_probe_number(tmp_path: Path) -> None:
-    import hwmon
+    from horatio import hwmon
 
     identifiers = []
     for boot, number in (("first", 2), ("second", 9)):
@@ -479,7 +479,7 @@ def test_class_symlink_identity_ignores_probe_number(tmp_path: Path) -> None:
 
 
 def test_an_ambiguous_alias_never_selects_a_physical_fan() -> None:
-    import hwmon
+    from horatio import hwmon
 
     ids = ["@devices/a/controller/fan1", "@devices/b/controller/fan1"]
     rows = [{**fan("CPU Fan", 1000), "id": identity} for identity in ids]
@@ -493,7 +493,7 @@ def test_an_ambiguous_alias_never_selects_a_physical_fan() -> None:
 
 
 def test_invalid_minimum_is_unknown_but_null_deliberately_disables() -> None:
-    import hwmon
+    from horatio import hwmon
 
     for rows in ([], [fan("cpu", 0)]):
         _, alarms, notes, checked = hwmon.fan_status(rows, {"cpu": {"min_rpm": "300"}})
@@ -506,7 +506,7 @@ def test_invalid_minimum_is_unknown_but_null_deliberately_disables() -> None:
 def test_usb_hid_identity_uses_host_port_and_interface_not_probe_counters(
     tmp_path: Path,
 ) -> None:
-    import hwmon
+    from horatio import hwmon
 
     def identity(
         root: Path,
@@ -539,7 +539,7 @@ def test_usb_hid_identity_uses_host_port_and_interface_not_probe_counters(
 def test_i2c_identity_retains_controller_address_and_mux_channel(
     tmp_path: Path,
 ) -> None:
-    import hwmon
+    from horatio import hwmon
 
     def identity(
         root: Path,
@@ -578,7 +578,7 @@ def test_i2c_identity_retains_controller_address_and_mux_channel(
 
 
 def test_old_history_alias_and_physical_alias_count_as_one_target() -> None:
-    import hwmon
+    from horatio import hwmon
 
     identity = "@platform/controller/controller/fan1"
     row = {**fan("controller fan1", 900), "id": identity}
@@ -597,7 +597,7 @@ def test_old_history_alias_and_physical_alias_count_as_one_target() -> None:
 
 
 def test_history_alias_does_not_override_a_conflicting_physical_target() -> None:
-    import hwmon
+    from horatio import hwmon
 
     first = "@platform/a/controller/fan1"
     second = "@platform/b/controller/fan1"
@@ -614,8 +614,8 @@ def test_history_alias_does_not_override_a_conflicting_physical_target() -> None
 def test_unidentified_fan_reports_current_low_reading_without_clearing_history() -> (
     None
 ):
-    import hwmon
-    import server
+    from horatio import app as server
+    from horatio import hwmon
 
     row = {**fan("controller fan1", 0), "id": None}
     legacy = "fan/controller fan1"
@@ -639,7 +639,7 @@ def test_unidentified_fan_reports_current_low_reading_without_clearing_history()
 
 
 def test_huge_integer_minimum_is_reported_as_invalid_configuration() -> None:
-    import hwmon
+    from horatio import hwmon
 
     huge = 10**1000
     assert hwmon._minimum({"min_rpm": huge}) is None

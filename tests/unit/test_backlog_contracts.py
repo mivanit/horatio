@@ -13,7 +13,7 @@ import pytest
 def test_future_snapshot_cannot_supply_fresh_alarms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server.time, "time", lambda: 1000)
     path = tmp_path / "snapshot.json"
@@ -26,7 +26,7 @@ def test_future_snapshot_cannot_supply_fresh_alarms(
 
 
 def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> None:
-    import server
+    from horatio import app as server
 
     memory: dict[str, Any] = {
         "dashboard": {
@@ -45,7 +45,7 @@ def test_alarm_memory_round_trip_retains_valid_observation(tmp_path: Path) -> No
 
 
 def test_gpu_identity_survives_index_change() -> None:
-    import server
+    from horatio import app as server
 
     first = server.build_gpu_records(
         [{"index": 0, "uuid": "GPU-a", "util_percent": 10}], []
@@ -62,7 +62,7 @@ def test_gpu_identity_survives_index_change() -> None:
 def test_history_storage_counts_archives_without_changing_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import server
+    from horatio import app as server
 
     files = {
         "history.jsonl": b"abc",
@@ -84,7 +84,7 @@ def test_history_storage_counts_archives_without_changing_files(
 def test_service_history_keeps_startup_uncertainty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     monkeypatch.setattr(server.time, "time", lambda: 10000)
     monkeypatch.setattr(server, "_services_uncertain_before", 8000)
@@ -96,7 +96,7 @@ def test_service_history_keeps_startup_uncertainty(
 
 @pytest.mark.parametrize("broken", ["vdevs", "scan_stats"])
 def test_partial_pool_checks_are_explicit_without_old_faults(broken: str) -> None:
-    import zfs
+    from horatio import zfs
     from tests.support import ROOT
 
     pool = json.loads((ROOT / "tests/fixtures/zfs/healthy.json").read_text())["pools"][
@@ -115,7 +115,7 @@ def test_partial_pool_checks_are_explicit_without_old_faults(broken: str) -> Non
 def test_service_startup_read_failure_reaches_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     def fail_read(cutoff: float) -> tuple[list[Any], bool]:
         raise OSError("fixture read failure")

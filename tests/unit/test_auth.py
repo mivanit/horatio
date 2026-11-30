@@ -11,7 +11,7 @@ def test_auth_throttle_unit() -> None:
     """_verify_password_throttled under a concurrent burst: the lockout counts
     attempts before the KDF, so only AUTH_MAX_FAILS guesses reach it, one at a
     time, and the rest get 429 at once."""
-    import server
+    from horatio import app as server
 
     running: dict[str, int] = {"now": 0, "max": 0, "calls": 0}
 

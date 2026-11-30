@@ -12,7 +12,7 @@ import pytest
 
 
 def test_sources_units_and_names_cannot_overwrite_each_other() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     rows = [
         m.reading(source, metric, "channel", "GPU 0 fan", value, unit)
@@ -34,7 +34,7 @@ def test_sources_units_and_names_cannot_overwrite_each_other() -> None:
 
 
 def test_renames_and_gpu_index_changes_preserve_evidenced_identity() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     raw = {
         "id": "@pci/device/chip/temp1",
@@ -56,7 +56,7 @@ def test_renames_and_gpu_index_changes_preserve_evidenced_identity() -> None:
 
 
 def test_bmc_label_disambiguation_does_not_change_identity() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     raw = {"name": "Fan", "label": "Fan", "entity": "7.1", "value": 1000}
     before = m.collector({"status": "ok", "fans": [raw]}, "a")[0]
@@ -68,7 +68,7 @@ def test_bmc_label_disambiguation_does_not_change_identity() -> None:
 
 
 def test_absent_collector_gpu_section_keeps_independent_gpu_readings() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     rows = m.gpu(
         [{"index": 0, "temperature": 45}],
@@ -80,7 +80,7 @@ def test_absent_collector_gpu_section_keeps_independent_gpu_readings() -> None:
 
 
 def test_power_total_is_measured_never_sum_max_or_residual() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     rows = [
         m.reading("bmc", "power", "meter", "System Power", 200, "W", role="total"),
@@ -101,7 +101,7 @@ def test_power_total_is_measured_never_sum_max_or_residual() -> None:
 
 
 def test_duplicate_unknown_channels_are_observation_scoped_not_overwritten() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     rows = [m.reading("bmc", "temps", "unknown", "Same", v, "C") for v in (40, 50)]
     first, second = m.record(rows, "first"), m.record(rows, "second")
@@ -114,7 +114,7 @@ def test_duplicate_unknown_channels_are_observation_scoped_not_overwritten() -> 
 
 
 def test_invalid_values_remain_gaps_and_zero_is_a_reading() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     for value in (None, float("nan"), float("inf"), -1, True):
         assert m.reading("hwmon", "power", "x", "Power", value, "W")["value"] is None
@@ -123,7 +123,7 @@ def test_invalid_values_remain_gaps_and_zero_is_a_reading() -> None:
 
 
 def test_smart_temperatures_use_only_current_associated_rows() -> None:
-    import measurements as m
+    from horatio import measurements as m
 
     current = {
         "device": "sda",
@@ -147,8 +147,8 @@ def test_smart_temperatures_use_only_current_associated_rows() -> None:
 
 
 def test_smart_history_preserves_inventory_identity_with_duplicate_serials() -> None:
-    import measurements as m
-    import storage
+    from horatio import measurements as m
+    from horatio import storage
 
     inventory = storage.Inventory(
         {
@@ -207,8 +207,8 @@ def test_smart_history_preserves_inventory_identity_with_duplicate_serials() -> 
 def test_history_projection_and_text_preserve_descriptors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import measurements as m
-    import server
+    from horatio import app as server
+    from horatio import measurements as m
 
     temp = m.reading("bmc", "temps", "probe", "Board", 45, "C", warning=40)
     power = m.reading("bmc", "power", "meter", "System Power", 200, "W", role="total")
@@ -269,7 +269,7 @@ def test_recorder_uses_same_normalization_as_api() -> None:
 def test_gpu_proxy_descriptors_and_response_length(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     raw = [
         {"gpu_id": "nvidia0", "name": "Tesla P40", "temperature": 45},

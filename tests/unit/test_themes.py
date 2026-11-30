@@ -7,7 +7,7 @@ import httpx
 
 
 def get(path: str) -> httpx.Response:
-    import server
+    from horatio import app as server
 
     async def request() -> httpx.Response:
         transport: httpx.ASGITransport = httpx.ASGITransport(app=server.APP)

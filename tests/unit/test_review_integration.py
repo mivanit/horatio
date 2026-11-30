@@ -15,7 +15,7 @@ import pytest
 def test_aggregate_dependencies_survive_partial_reports_and_restart(
     tmp_path: Path,
 ) -> None:
-    import server
+    from horatio import app as server
 
     item = {"key": "sum", "text": "aggregate fault", "requires": ["a", "b"]}
     known = server.track_alarms({}, [item], [], 1000, 3)[0]
@@ -36,7 +36,7 @@ def test_aggregate_dependencies_survive_partial_reports_and_restart(
 def test_hiding_a_fan_retires_its_rule_and_remembered_alarm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     identity = "@pci0000:00/0000:01:00.0/example/fan1"
     monkeypatch.setattr(server, "TEMP_LABELS", {identity: "CPU fan"})
@@ -71,7 +71,7 @@ def test_hiding_a_fan_retires_its_rule_and_remembered_alarm(
 def test_hidden_missing_fan_recognizes_legacy_display_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import server
+    from horatio import app as server
 
     identity = "@pci0000:00/0000:01:00.0/example/fan1"
     monkeypatch.setattr(server, "TEMP_LABELS", {"example fan1": "CPU fan"})
@@ -95,7 +95,7 @@ def test_hidden_missing_fan_recognizes_legacy_display_alias(
 
 @pytest.mark.parametrize("marked", [True, False])
 def test_partial_psu_inputs_never_become_a_total(marked: bool) -> None:
-    import server
+    from horatio import app as server
 
     rows: list[dict[str, Any]] = [
         {"label": "PS1 Input Power", "value": 100, "unit": "W", "psu_input": True},
@@ -121,8 +121,8 @@ def test_partial_psu_inputs_never_become_a_total(marked: bool) -> None:
 def test_apis_serve_pending_and_cached_checks_without_running_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import hostcheck
-    import server
+    from horatio import app as server
+    from horatio import hostcheck
 
     def unexpected() -> Any:
         raise AssertionError("an HTTP request refreshed expensive checks")
@@ -161,7 +161,7 @@ def test_apis_serve_pending_and_cached_checks_without_running_tools(
 def test_mismatch_deduplication_preserves_collector_evidence_without_host_inference() -> (
     None
 ):
-    import server
+    from horatio import app as server
 
     mismatch = {"key": "gpu/driver-mismatch", "text": "NVML mismatch"}
     sensors = {
