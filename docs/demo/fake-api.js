@@ -172,10 +172,38 @@
   const now = () => Date.now() / 1000;
   const iso = t => new Date(t * 1000).toISOString();
 
+  // One anchored storage story: upload 600 GiB, delete 240 GiB, then prune
+  // the snapshots retaining those deleted files. Refreshes replay the same story.
+  function storageSpace(t) {
+    const hours = (t - ALARM_ANCHOR) / 3600;
+    const uploaded = Math.round(600 * GiB * clamp((hours + 18) / 4, 0, 1));
+    const deleted = Math.round(240 * GiB * clamp(hours + 8, 0, 1));
+    const pruned = clamp(hours + 4, 0, 1);
+    const referenced = 3.2e12 + uploaded - deleted;
+    const snapshots = 12 * GiB + Math.round(deleted * (1 - pruned));
+    const children = [
+      { id: 'demo-fs:tank/library', name: 'tank/library', mountpoint: '/tank/library',
+        used_bytes: referenced + snapshots, referenced_bytes: referenced, usedbysnapshots_bytes: snapshots },
+      { id: 'demo-fs:tank/archive', name: 'tank/archive', mountpoint: null,
+        used_bytes: 420 * GiB, referenced_bytes: 400 * GiB, usedbysnapshots_bytes: 20 * GiB },
+    ];
+    // The unmounted parent includes both children; it is not another allocation
+    // to add to them. Pool allocation also includes a small metadata overhead.
+    const parent = { id: 'demo-fs:tank', name: 'tank', mountpoint: null,
+      used_bytes: GiB + children.reduce((sum, d) => sum + d.used_bytes, 0),
+      referenced_bytes: GiB, usedbysnapshots_bytes: 0 };
+    const size = 7.9e12, used = parent.used_bytes + 8 * GiB, free = size - used;
+    return { size, used, free,
+      datasets: [parent, ...children].map(d => ({ ...d, pool: 'tank', available_bytes: free })) };
+  }
+
   function fsRows(t) {
+    const zfs = storageSpace(t);
     return FILESYSTEMS.map((f, i) => {
       // /mnt/storage grows slowly (with a daily ripple of downloads); the others barely move.
-      const used = f.used * (1 + (i === 1 ? 0.002 * noise('grow', t, 86400) : 0.0005 * noise('grow' + i, t, 3600)));
+      const dataset = f.fs === 'zfs' ? zfs.datasets.find(d => d.name === f.device) : null;
+      const used = dataset ? dataset.referenced_bytes
+        : f.used * (1 + (i === 1 ? 0.002 * noise('grow', t, 86400) : 0.0005 * noise('grow' + i, t, 3600)));
       const inodesUsed = Math.round(f.inodes * (0.03 + 0.01 * i));
       return {
         device_name: f.fs === 'zfs' ? f.device : '/dev/' + f.device, fs_type: f.fs, mnt_point: f.mnt,
@@ -185,8 +213,8 @@
         io_status: f.fs === 'zfs' ? 'ok' : 'unsupported',
         size: f.size, used, free: f.size - used, percent: r1(used / f.size * 100),
         inodes_used: f.inodes ? inodesUsed : null, inodes_percent: f.inodes ? r1(inodesUsed / f.inodes * 100) : null, key: 'mnt_point',
-        ...(f.fs === 'zfs' ? { size: null, percent: null, free: 4.1e12, pool: 'tank', io_basis: 'zfs_objset_bytes',
-          dataset_used_bytes: used + 12 * GiB, usedbysnapshots_bytes: 12 * GiB } : {}),
+        ...(dataset ? { size: null, percent: null, free: dataset.available_bytes, pool: 'tank', io_basis: 'zfs_objset_bytes',
+          dataset_used_bytes: dataset.used_bytes, usedbysnapshots_bytes: dataset.usedbysnapshots_bytes } : {}),
       };
     });
   }
@@ -222,18 +250,15 @@
 
   function poolSummary(t) {
     const created = Math.floor(t / 3600) * 3600;
+    const space = storageSpace(t);
     return { status: 'ok', observed_at: t, capacity_status: 'ok', datasets_status: 'ok',
-      pools: [{ name: 'tank', id: 'zpool:demo-tank', state: 'ONLINE', size_bytes: 7.9e12,
-        used_bytes: 3.8e12, free_bytes: 4.1e12, percent: 48, capacity_severity: 'ok', errors: 0, data_errors: 0,
+      pools: [{ name: 'tank', id: 'zpool:demo-tank', state: 'ONLINE', size_bytes: space.size,
+        used_bytes: space.used, free_bytes: space.free, percent: r1(space.used / space.size * 100), capacity_severity: 'ok', errors: 0, data_errors: 0,
         scan: { function: 'SCRUB', state: 'FINISHED', end_time: t - 86400 } }],
       snapshots: [{ dataset: 'tank/library', pattern: 'autosnap_*', status: 'ok',
         latest: 'tank/library@autosnap_' + iso(created), created_at: created, age_seconds: t - created,
         max_age_hours: 2, grace_minutes: 15 }],
-      datasets: fsRows(t).filter(f => f.fs_type === 'zfs').map(f => ({
-        id: f.id, name: f.device_name, mountpoint: f.mnt_point,
-        used_bytes: f.dataset_used_bytes, referenced_bytes: f.used,
-        available_bytes: f.free, usedbysnapshots_bytes: f.usedbysnapshots_bytes,
-      })),
+      datasets: space.datasets,
     };
   }
 

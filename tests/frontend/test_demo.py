@@ -122,6 +122,49 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   assert(hist.count >= 140 && hist.count <= 145, `24 h at 600 s is ~144 records, got ${hist.count}`);
   assert.equal(hist.records[0].temps, undefined, 'side fields stay out of /api/history');
   assert(hist.records.at(-1).gpus.length === 2 && hist.records.at(-1).ping['1.1.1.1']);
+  // Space history tells a consistent story, not merely a set of nonempty lines.
+  // The fixed stages lie well inside the default 24h range at every wall clock.
+  const GiB = 1024 ** 3;
+  const sampleAgo = hours => hist.records.find(r => Date.parse(r.timestamp) / 1000 >= hist.now - hours * 3600);
+  const dataset = (r, name) => r.zfs.datasets.find(d => d.name === name);
+  const beforeUpload = sampleAgo(19), uploaded = sampleAgo(13), deleted = sampleAgo(6), pruned = sampleAgo(2);
+  const library = r => dataset(r, 'tank/library');
+  assert.equal(library(uploaded).referenced_bytes - library(beforeUpload).referenced_bytes, 600 * GiB);
+  assert.equal(library(uploaded).referenced_bytes - library(deleted).referenced_bytes, 240 * GiB);
+  assert.equal(library(deleted).used_bytes, library(uploaded).used_bytes, 'snapshots retain the deleted files');
+  assert.equal(library(deleted).usedbysnapshots_bytes - library(uploaded).usedbysnapshots_bytes, 240 * GiB);
+  assert.equal(library(deleted).used_bytes - library(pruned).used_bytes, 240 * GiB, 'pruning releases retained space');
+  assert.equal(deleted.zfs.pools[0].used_bytes - pruned.zfs.pools[0].used_bytes, 240 * GiB);
+  const hardwareSizes = hist.records[0].physical_drives.map(d => [d.id, d.size_bytes]);
+  for (const r of hist.records) {
+    const pool = r.zfs.pools[0], root = dataset(r, 'tank'), leaf = library(r), archive = dataset(r, 'tank/archive');
+    assert.equal(pool.used_bytes + pool.free_bytes, pool.size_bytes);
+    assert(pool.free_bytes > 0 && pool.percent > 0 && pool.percent < 100);
+    assert.equal(root.used_bytes, root.referenced_bytes + root.usedbysnapshots_bytes + leaf.used_bytes + archive.used_bytes);
+    assert.equal(pool.used_bytes, root.used_bytes + 8 * GiB, 'pool adds metadata once, not parent and children twice');
+    assert.deepEqual(r.physical_drives.map(d => [d.id, d.size_bytes]), hardwareSizes, 'hardware capacity stays fixed');
+    assert.deepEqual(Array.from(r.zfs.datasets, d => d.id), ['demo-fs:tank', 'demo-fs:tank/library', 'demo-fs:tank/archive']);
+    const mounted = r.filesystems.find(f => f.device_name === leaf.name);
+    assert.equal(mounted.id, leaf.id, 'the existing mounted dataset identity is preserved');
+    assert.equal(mounted.used, leaf.referenced_bytes);
+    assert.equal(mounted.dataset_used_bytes, leaf.used_bytes);
+    assert.equal(mounted.usedbysnapshots_bytes, leaf.usedbysnapshots_bytes);
+    assert.equal(mounted.free, leaf.available_bytes);
+    assert(!r.filesystems.some(f => f.device_name === root.name || f.device_name === archive.name),
+      'unmounted datasets have history without invented mounts');
+    assert(r.zfs.datasets.every(d => d.available_bytes === pool.free_bytes && d.used_bytes >= d.referenced_bytes));
+  }
+  assert.deepEqual(route('GET', '/api/history', new URLSearchParams('hours=24'))[1].records.map(r => r.zfs),
+    hist.records.map(r => r.zfs), 'reopening history does not shift the storage story');
+  const originalClock = clock;
+  for (const r of [beforeUpload, uploaded, deleted, pruned]) {
+    clock = Date.parse(r.timestamp);
+    assert.deepEqual(route('GET', '/api/storage-health', new URLSearchParams())[1].zfs, r.zfs,
+      'live pool/dataset observations agree with the recorded time');
+    assert.deepEqual(route('GET', '/api/4/fs', new URLSearchParams())[1], r.filesystems,
+      'live filesystem observations agree with the recorded time');
+  }
+  clock = originalClock;
   // The demo shows plugin cards: configured, listed, drawn with live charts,
   // with history and a row on the Alarms card while one is at warning.
   const config = route('GET', '/config.json', new URLSearchParams())[1];
