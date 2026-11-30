@@ -32,6 +32,9 @@ All themes use local styling and installed fonts; none downloads artwork or font
 | `pixel-desk` | Early desktop, striped titles, stippled background and square controls |
 | `tabtop` | Warm gray panels with yellow title tabs |
 | `ripple` | Liquid-glass-inspired highlights, translucent frames and floating controls |
+| `wiretap` | Numbered violet modules, acid-green accents and chunky workstation controls |
+| `vector` | Luminous double frames, hard corners and segmented usage bars on black |
+| `afterglow` | Charcoal panels, thin cyan seams, quiet controls and larger headline readings |
 | `classic` | Beveled gray windows, navy title bars and a teal desktop |
 | `high-contrast` | Black and white, heavier edges and larger labels |
 | `print` | Black ink on white, no motion; reports, printing and e-ink |
@@ -46,6 +49,11 @@ and respect `prefers-reduced-transparency`.
 
 Classic places controls and refresh timers in a blue gradient bar, followed by
 a pale-blue title/readings strip, both contained inside the beveled frame.
+
+Wiretap, Vector and Afterglow use static CSS borders, gradients and small edge
+shadows. Text and chart traces stay sharp; there are no extra animations,
+backdrop filters, downloaded fonts or artwork. Warning and error frames retain
+their status colors, even when the decorative palette uses several accents.
 
 ## Checking themes
 

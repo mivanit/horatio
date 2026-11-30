@@ -1,0 +1,110 @@
+/* Wiretap: A customized late-night workstation: violet panels, acid-green plots and numbered modules.
+   Original CSS only; no external assets or animated effects. See themes/README.md. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-body: #0d0914;
+  --bg-card: #17101f;
+  --bg-elevated: #24162f;
+  --bg-input: #2a1b37;
+  --bg-input-hover: #382349;
+  --bg-bar: #30213c;
+
+  /* Edges */
+  --border-color: #503964;
+  --border-subtle: #654680;
+  --border-strong: #936bb1;
+  --border-strong-hover: #d6a8ff;
+
+  /* Text */
+  --text-primary: #f3edf9;
+  --text-secondary: #ddcaec;
+  --text-muted: #c7acdf;
+  --text-dim: #c7acdf;
+  --text-faint: #c7acdf;
+  --text-title: #f3edf9;
+  --text-bad: #ffa5b5;
+  --text-input: #f3edf9;
+
+  /* Status */
+  --color-success: #b7f35a;
+  --color-error: #ff879e;
+  --color-error-light: #ffa5b5;
+  --color-warning: #ffc26a;
+  --color-partial: #f4de79;
+  --color-proc-running: #b7f35a;
+
+  /* Chart series */
+  --color-download: #80e8f0;
+  --color-upload: #ffc26a;
+  --color-read: #b7f35a;
+  --color-write: #ff879e;
+  --color-gpu: #d5a1ff;
+  --color-cpu-cores: #8ce2ad;
+  --color-cpu-freq: #96c9ff;
+  --color-gpu-mem: #ffa1d5;
+  --color-swap: #b4a4ee;
+  --color-ping-0: #ffc26a;
+  --color-ping-1: #d5a1ff;
+  --color-ping-2: #80e8f0;
+  --color-temp-mid: #f4de79;
+  --color-load-5m: #f4de79;
+  --color-load-15m: #eebd8f;
+  --color-accent: #b7f35a;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #b7f35a;
+  --scale-mid: #ffc26a;
+  --scale-high: #ff879e;
+  --scale-idle: #acbba3;
+  --scale-info-low: #b3adcf;
+  --scale-info-high: #96c9ff;
+  --scale-mem-0: #acbba3;
+  --scale-mem-1: #8ce2ad;
+  --scale-mem-2: #b7f35a;
+  --scale-mem-3: #f4de79;
+  --scale-mem-4: #ffc26a;
+  --scale-mem-5: #ffad7f;
+  --scale-mem-6: #ff9a8b;
+  --scale-mem-7: #ff879e;
+
+  --radius-xl: 0;
+  --shadow-color: rgba(0, 0, 0, 0.55);
+  --font-family: ui-monospace, 'Courier New', monospace;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-lg: 0;
+  --chart-radius: 0;
+}
+
+/* Number real panels; no fake logs or decorative metrics. */
+.grid { counter-reset: wiretap-panel; }
+.grid > .card { counter-increment: wiretap-panel; }
+.card { padding: 14px; border-color: var(--border-strong); box-shadow: 4px 4px 0 var(--shadow-color); }
+.card-toolbar { margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px dashed var(--border-strong); }
+.card-header {
+  padding: 8px; border-left: 4px solid var(--color-accent);
+  background: linear-gradient(100deg, #352045, #24162f);
+}
+.card h2 { color: #c6ff83; font-weight: 700; letter-spacing: 0.05em; font-size: 13px; }
+.card h2::before { content: counter(wiretap-panel, decimal-leading-zero) ' / '; color: #e0b3ff; }
+.card:nth-child(3n + 2) .card-header { border-left-color: var(--color-gpu); }
+.card:nth-child(3n) .card-header { border-left-color: var(--color-warning); }
+.card[data-card-id="cpu"] .value, .card[data-card-id="mem"] .value { font-size: 20px; font-weight: 700; }
+.card-toolbar button {
+  border: 1px solid var(--border-strong); background: var(--bg-input);
+  color: var(--text-secondary); box-shadow: 2px 2px 0 var(--shadow-color);
+}
+.card-toolbar button:hover { color: var(--color-accent); border-color: var(--color-accent); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--color-accent); border-color: var(--color-accent); box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+.data-table th { color: #e0b3ff; }
+.top-controls { border-bottom: 3px double var(--border-strong); padding-bottom: 12px; }
+/* Strong sidebars distinguish warnings from the decorative title accents. */
+.card.warning { border-left: 5px solid var(--color-warning); }
+.card.critical, .card.no-data { border-left: 5px solid var(--color-error); }
+.card.warning .card-toolbar { border-bottom-style: solid; border-bottom-color: var(--color-warning); }
+::selection { background: #b7f35a; color: #17101f; }

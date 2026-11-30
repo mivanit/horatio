@@ -1,0 +1,107 @@
+/* Vector: Luminous geometry on a black field: double frames, hard corners and segmented bars.
+   Original CSS only; no external assets or animated effects. See themes/README.md. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-body: #010508;
+  --bg-card: #030a10;
+  --bg-elevated: #081720;
+  --bg-input: #0d222d;
+  --bg-input-hover: #143442;
+  --bg-bar: #102b38;
+
+  /* Edges */
+  --border-color: #244a59;
+  --border-subtle: #365f70;
+  --border-strong: #5bafc7;
+  --border-strong-hover: #9befff;
+
+  /* Text */
+  --text-primary: #e0faff;
+  --text-secondary: #bfeef8;
+  --text-muted: #a3cbd7;
+  --text-dim: #a3cbd7;
+  --text-faint: #a3cbd7;
+  --text-title: #e0faff;
+  --text-bad: #ffa0a8;
+  --text-input: #d6f6ff;
+
+  /* Status */
+  --color-success: #8ef0c7;
+  --color-error: #ff8794;
+  --color-error-light: #ffa0a8;
+  --color-warning: #ffbd73;
+  --color-partial: #ebd887;
+  --color-proc-running: #8ef0c7;
+
+  /* Chart series */
+  --color-download: #80eaff;
+  --color-upload: #ffbd73;
+  --color-read: #b7ee89;
+  --color-write: #ff8794;
+  --color-gpu: #b9b0ff;
+  --color-cpu-cores: #8ef0c7;
+  --color-cpu-freq: #8dbfff;
+  --color-gpu-mem: #f5b0e2;
+  --color-swap: #d5bdff;
+  --color-ping-0: #ffbd73;
+  --color-ping-1: #b9b0ff;
+  --color-ping-2: #80eaff;
+  --color-temp-mid: #ebd887;
+  --color-load-5m: #ebd887;
+  --color-load-15m: #e7b295;
+  --color-accent: #80eaff;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #8ef0c7;
+  --scale-mid: #ffbd73;
+  --scale-high: #ff8794;
+  --scale-idle: #94b9c0;
+  --scale-info-low: #a6baca;
+  --scale-info-high: #80eaff;
+  --scale-mem-0: #94b9c0;
+  --scale-mem-1: #8ef0c7;
+  --scale-mem-2: #b7ee89;
+  --scale-mem-3: #ebd887;
+  --scale-mem-4: #ffbd73;
+  --scale-mem-5: #ffae86;
+  --scale-mem-6: #ff9890;
+  --scale-mem-7: #ff8794;
+
+  --radius-xl: 0;
+  --shadow-color: rgba(80, 208, 240, 0.16);
+  --font-family: ui-monospace, 'Courier New', monospace;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-lg: 0;
+  --chart-radius: 0;
+}
+
+/* Glow belongs to the frame; text and canvas pixels stay sharp. */
+.card { border: 3px double var(--color-accent); box-shadow: 0 0 8px var(--shadow-color); padding: 16px; }
+.top-controls { padding-block: 10px; border-block: 2px solid var(--color-accent); }
+.card-toolbar { margin-top: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border-strong); }
+.card-header { border-bottom: 2px solid var(--color-accent); padding-bottom: 8px; }
+.card h2 { color: var(--text-title); font-weight: 700; letter-spacing: 0.12em; font-size: 13px; }
+.card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+  background: var(--bg-card); border: 1px solid var(--border-strong); color: var(--text-primary);
+}
+.card-toolbar button:hover { border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  border-color: var(--color-accent); background: var(--bg-input-hover); box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+.dropdown-picker, .history-settings-popup { border: 3px double var(--color-accent); }
+/* Segment the existing fill, so the endpoint still represents the real value. */
+.drive-usage-bar { position: relative; }
+.drive-usage-bar::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 7px, var(--bg-card) 7px 9px);
+}
+.card.warning { border-color: var(--color-warning); }
+.card.critical, .card.no-data { border-color: var(--color-error); }
+.card.warning .card-header { border-bottom-color: var(--color-warning); }
+.card.critical .card-header, .card.no-data .card-header { border-bottom-color: var(--color-error); }
+::selection { background: #80eaff; color: #030a10; }

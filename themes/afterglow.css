@@ -1,0 +1,108 @@
+/* Afterglow: Quiet charcoal panels, precise cyan seams and a restrained glow at the edges.
+   Original CSS only; no external assets or animated effects. See themes/README.md. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-body: #05090c;
+  --bg-card: #0b1218;
+  --bg-elevated: #111e27;
+  --bg-input: #142632;
+  --bg-input-hover: #1b3342;
+  --bg-bar: #172c37;
+
+  /* Edges */
+  --border-color: #263f4c;
+  --border-subtle: #314d5d;
+  --border-strong: #4b7a90;
+  --border-strong-hover: #83d9ed;
+
+  /* Text */
+  --text-primary: #e8f7fc;
+  --text-secondary: #c4dfe8;
+  --text-muted: #a4bdc9;
+  --text-dim: #a4bdc9;
+  --text-faint: #a4bdc9;
+  --text-title: #e8f7fc;
+  --text-bad: #ffa6aa;
+  --text-input: #dceef5;
+
+  /* Status */
+  --color-success: #93dfbb;
+  --color-error: #ff8b98;
+  --color-error-light: #ffa6aa;
+  --color-warning: #ffb56b;
+  --color-partial: #f2ce8a;
+  --color-proc-running: #93dfbb;
+
+  /* Chart series */
+  --color-download: #8ce4f5;
+  --color-upload: #b9afff;
+  --color-read: #93dfbb;
+  --color-write: #ff8b98;
+  --color-gpu: #c0b5ed;
+  --color-cpu-cores: #82d7c8;
+  --color-cpu-freq: #9dc6f3;
+  --color-gpu-mem: #eab2d7;
+  --color-swap: #bbaaca;
+  --color-ping-0: #ffb56b;
+  --color-ping-1: #c0b5ed;
+  --color-ping-2: #8ce4f5;
+  --color-temp-mid: #f2ce8a;
+  --color-load-5m: #f2ce8a;
+  --color-load-15m: #e5bc96;
+  --color-accent: #8ce4f5;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #93dfbb;
+  --scale-mid: #ffb56b;
+  --scale-high: #ff8b98;
+  --scale-idle: #9aafb5;
+  --scale-info-low: #a4bdc9;
+  --scale-info-high: #8ce4f5;
+  --scale-mem-0: #9aafb5;
+  --scale-mem-1: #93dfbb;
+  --scale-mem-2: #bedf9f;
+  --scale-mem-3: #f2ce8a;
+  --scale-mem-4: #ffb56b;
+  --scale-mem-5: #f5ae8a;
+  --scale-mem-6: #f09b9a;
+  --scale-mem-7: #ff8b98;
+
+  --radius-xl: 2px;
+  --shadow-color: rgba(80, 195, 225, 0.14);
+  --font-family: system-ui, sans-serif;
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius: 3px;
+  --radius-lg: 4px;
+  --chart-radius: 2;
+}
+
+body { background: radial-gradient(ellipse at 50% 0, #10212c, var(--bg-body) 60%); background-attachment: fixed; }
+.card { border-color: var(--border-strong); box-shadow: 0 3px 12px #00000045; }
+/* A short illuminated seam and a simulated cut corner, without clipping focus
+   outlines or creating another composited/filter layer. */
+.card::before {
+  content: ''; position: absolute; top: -1px; left: 20px; width: 36px; height: 2px;
+  background: var(--color-accent); box-shadow: 0 0 7px var(--shadow-color); pointer-events: none;
+}
+.card:not(.warning):not(.critical):not(.no-data)::after {
+  content: ''; position: absolute; top: -1px; right: -1px; width: 12px; height: 12px; pointer-events: none;
+  background: linear-gradient(45deg, transparent 46%, var(--border-strong) 47% 53%, var(--bg-body) 54%);
+}
+.card-header { padding-block: 4px 12px; border-bottom: 1px solid var(--border-color); }
+.card h2 { color: var(--text-secondary); font-size: 12px; letter-spacing: 0.12em; }
+.card[data-card-id="cpu"] .value, .card[data-card-id="mem"] .value { font-size: 24px; font-weight: 300; }
+.card-toolbar { margin-top: 0; padding-bottom: 4px; }
+.card-toolbar button { border: 1px solid transparent; }
+.card-toolbar button:hover { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--color-accent); background: var(--bg-input); box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+.chart-container, .history-chart-container { background: var(--bg-card); }
+.top-controls { padding-bottom: 14px; border-bottom: 1px solid var(--border-strong); }
+.dropdown-picker, .history-settings-popup { border-color: var(--border-strong); box-shadow: 0 8px 20px #00000066; }
+.card.warning::before { width: 64px; background: var(--color-warning); box-shadow: none; }
+.card.critical::before, .card.no-data::before { width: 64px; background: var(--color-error); box-shadow: none; }
+::selection { background: #8ce4f5; color: #0b1218; }
