@@ -209,6 +209,27 @@ try:
     FILESYSTEM_ALARMS: Final[dict[str, dict[str, float]]] = (
         hostcheck.filesystem_alarm_settings(_CONFIG.get("filesystem_alarms", {}))
     )
+    ALARM_HELD_EXPIRE_DAYS = _CONFIG.get("alarm_held_expire_days", 30)
+    if ALARM_HELD_EXPIRE_DAYS is not None and (
+        isinstance(ALARM_HELD_EXPIRE_DAYS, bool)
+        or not isinstance(ALARM_HELD_EXPIRE_DAYS, (int, float))
+        or not 0 < ALARM_HELD_EXPIRE_DAYS <= 36500
+    ):
+        raise ValueError(
+            "alarm_held_expire_days must be a positive number up to 36500, or null"
+        )
+    _power_components = _CONFIG.get("power_components", {})
+    if not isinstance(_power_components, dict) or any(
+        not isinstance(_power_components.get(key, []), list)
+        or any(
+            not isinstance(s, str) or not s or ":" not in s
+            for s in _power_components.get(key, [])
+        )
+        for key in ("include", "exclude")
+    ):
+        raise ValueError(
+            "power_components include/exclude must be lists of source:selector strings"
+        )
     if not isinstance(_CONFIG.get("alarm_latch", []), list) or any(
         not isinstance(p, str)
         or ":" not in p

@@ -128,6 +128,7 @@ def test_gone_is_cleared_only_when_checked() -> None:
     # A prefix covers a key only at a "/" boundary.
     assert alarm_state.track_alarms(known, [], ["smart/S", "uni"], 1000, 1)[1] == []
     # Asleep for more than 30 days: dropped, and the log says so.
+    assert alarm_state.ALARM_HELD_EXPIRE_SEC is not None
     late: float = 1000 + alarm_state.ALARM_HELD_EXPIRE_SEC + 1
     after, events = alarm_state.track_alarms(after, [], [], late, 1)
     assert after == {} and kinds(events) == [("expired", "smart/S1/health")]
@@ -880,6 +881,7 @@ def test_one_snapshot_from_a_clock_far_ahead_does_not_expire_a_held_alarm() -> N
     assert memory["state"]["alarms"]["smart/S1/health"]["since"] == t
     # Really unchecked for 30 days, over several snapshots: it does expire.
     events: list[dict[str, Any]] = []
+    assert alarm_state.ALARM_HELD_EXPIRE_SEC is not None
     for n in range(1, 5):
         events += alarm_state.observe_alarms(
             memory,

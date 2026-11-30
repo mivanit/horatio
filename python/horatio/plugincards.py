@@ -1050,10 +1050,15 @@ def _alarm_observation(st: EntryState) -> AlarmObservation:
     """Capture the completed run, independently of the runner's live deadline."""
     assert st.ts is not None
     return AlarmObservation(
-        st.entry.id, st.run_seq, st.ts, st.status == "ok",
-        tuple(_alarm_row(fid, card, st.ts, False)
-              for fid, card in st.cards.items()
-              if st.status == "ok" and card["level"] in ("warning", "critical")),
+        st.entry.id,
+        st.run_seq,
+        st.ts,
+        st.status == "ok",
+        tuple(
+            _alarm_row(fid, card, st.ts, False)
+            for fid, card in st.cards.items()
+            if st.status == "ok" and card["level"] in ("warning", "critical")
+        ),
     )
 
 

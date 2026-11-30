@@ -257,20 +257,16 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
     case 'processes':
       return record.processes ?? null;  // array of {pid, name, cpu_percent, rss_mb, ...}, only when logging is on
     case 'drive-usage':
-      return Array.isArray(record.filesystems) ? record.filesystems.map(d => ({
-        id: d.id, name: d.name || d.mnt_point, mount: d.mnt_point, percent: d.percent,
-        gb: Number.isFinite(d.used) ? d.used / 1024**3 : null,
-        free_gb: Number.isFinite(d.free) ? d.free / 1024**3 : null,
-        total_gb: Number.isFinite(d.size) ? d.size / 1024**3 : null,
-        inodes_percent: d.inodes_percent, inodes_used: d.inodes_used,
-        read_mbps: d.read_mbps ?? null, write_mbps: d.write_mbps ?? null,
-      })) : record.drives?.map(d => ({ ...d, id: 'legacy:' + d.mount, name: d.mount + ' (legacy)', gb: d.used_gb })) ?? null;
+      return filesystemHistoryRows(record);
     case 'physical-drives':
-      return record.physical_drives?.map(d => ({ ...d,
+      return record.physical_drives?.flatMap(d => [{ ...d,
         size_gb: Number.isFinite(d.size_bytes) ? d.size_bytes / 1024**3 : null,
         read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
         test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
-      })) ?? null;
+      }, ...driveCapacityRows(d, record.filesystems, record.zfs).map(row => ({
+        id: row.id, name: row.name, resource_used_gb: row.used_gb,
+        resource_size_gb: row.size_gb, resource_percent: row.percent,
+      }))]) ?? null;
     case 'physical-drive-fill':
       return record.physical_drives?.flatMap(d => driveCapacityRows(d, record.filesystems, record.zfs)) ?? null;
     case 'zfs-datasets':
@@ -308,6 +304,34 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       }
       return null;
   }
+}
+
+function filesystemHistoryRows(record) {
+  const gib = value => Number.isFinite(value) ? value / 1024**3 : null;
+  // Legacy reported usage remains a separate, explicitly labelled series. No
+  // inference of dataset-inclusive usage or modern identity from old mount names.
+  const rows = Array.isArray(record.filesystems) ? record.filesystems.map(d => ({
+    id: d.id, name: d.name || d.mnt_point, mount: d.mnt_point, percent: d.percent,
+    dataset_name: d.fs_type === 'zfs' ? d.device_name : null,
+    gb: gib(d.used),
+    used_gb: gib(d.fs_type === 'zfs' ? d.dataset_used_bytes : d.used),
+    snapshots_gb: gib(d.usedbysnapshots_bytes),
+    free_gb: gib(d.free), total_gb: gib(d.size),
+    inodes_percent: d.inodes_percent, inodes_used: d.inodes_used,
+    read_mbps: d.read_mbps ?? null, write_mbps: d.write_mbps ?? null,
+  })) : record.drives?.map(d => ({ ...d, id: 'legacy:' + d.mount,
+    name: d.mount + ' (legacy)', gb: d.used_gb, used_gb: d.used_gb })) || [];
+  const indexed = new Map(rows.map(row => [row.id, row]));
+  if (record.zfs?.status !== 'stale' && record.zfs?.datasets_status === 'ok') {
+    for (const d of record.zfs.datasets || []) {
+      const row = indexed.get(d.id);
+      if (row) Object.assign(row, { dataset_name: d.name, used_gb: gib(d.used_bytes), snapshots_gb: gib(d.usedbysnapshots_bytes) });
+      else rows.push({ id: d.id, name: d.name, dataset_name: d.name,
+        gb: gib(d.referenced_bytes), used_gb: gib(d.used_bytes),
+        snapshots_gb: gib(d.usedbysnapshots_bytes), free_gb: gib(d.available_bytes) });
+    }
+  }
+  return rows;
 }
 
 // Create a history chart
@@ -417,7 +441,9 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
         if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'physical-drive-fill', 'zfs', 'zfs-datasets', 'zfs-snapshots'].includes(metric)) {
           diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)')
-            : metric === 'network-interfaces' ? networkDisplayName(row) : row.name || row.mount || id);
+            : metric === 'network-interfaces' ? networkDisplayName(row)
+            : metric === 'drive-usage' && ['used_gb', 'snapshots_gb'].includes(selectedField?.key) && row.dataset_name ? row.dataset_name
+            : row.name || row.mount || id);
           if (id) deviceNames.add(id);
         }
       }
@@ -890,6 +916,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
 
   const metricInfo = HISTORY_METRICS[metric];
   if (!metricInfo || !historyMetricAvailable(metric)) return;
+  const fields = metricInfo.fieldSelect?.filter(field => !field.requires || historyMetricAvailable(field.requires));
 
   const cardId = `history-${metric}-${Date.now()}`;
   const canvasId = `chart-${cardId}`;
@@ -899,6 +926,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   card.className = 'card card-full-width history-card loading';
   card.dataset.historyMetric = metric;
   card.dataset.historyId = cardId;
+  if (metricInfo.help) card.dataset.help = metricInfo.help;
 
   // Build datalist options for presets
   const datalistId = `history-presets-${cardId}`;
@@ -921,7 +949,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
         <button class="mode-toggle-btn" title="${escapeHtml(metricInfo.modeToggle.title)}">${escapeHtml(metricInfo.modeToggle.mode)}</button>` : '';
   // Which per-process stat to draw (HISTORY_METRICS[..].fieldSelect).
   const fieldSelect = metricInfo.fieldSelect ? `
-        <select class="field-select" title="Which stat to draw">${metricInfo.fieldSelect.map(f =>
+        <select class="field-select" title="Which stat to draw">${fields.map(f =>
           `<option value="${escapeHtml(f.key)}">${escapeHtml(f.label)}</option>`).join('')}</select>` : '';
   // Trace selection: "none" then a legend click is the quick way to look at one trace.
   const traceButtons = metricInfo.grid ? '' : `
@@ -965,7 +993,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   // loadSeq: monotonic per-card counter; loadHistoryData drops any response
   // that is no longer the newest request for this card (see there).
   // unitType: 'percent' | 'gb' for hasUnitToggle metrics, the selected field's key for fieldSelect ones.
-  const entry = { card, chart: null, debounceTimer: null, unitType: metricInfo.fieldSelect ? metricInfo.fieldSelect[0].key : 'percent', mode: '', loadSeq: 0 };
+  const entry = { card, chart: null, debounceTimer: null, unitType: fields ? fields[0].key : 'percent', mode: '', loadSeq: 0 };
   historyCards.set(metric, entry);
 
   const rangeInput = card.querySelector('.history-range-input');
@@ -1056,7 +1084,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
       unitBtn.textContent = metricInfo.altUnit.trim();
       entry.unitType = 'gb';
     }
-    if (metricInfo.fieldSelect?.some(f => f.key === saved.unit)) {
+    if (fields?.some(f => f.key === saved.unit)) {
       card.querySelector('.field-select').value = saved.unit;
       entry.unitType = saved.unit;
     }
@@ -1212,7 +1240,10 @@ async function loadHistoryData(metric, hours, data) {
   if ((HISTORY_METRICS[metric].fieldSelect || HISTORY_METRICS[metric].seriesDict) && !entry.chart.data.datasets.length) {
     entry.chart.destroy();
     entry.chart = null;
-    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';
+    const reported = metric === 'drive-usage' && entry.unitType === 'used_gb'
+      && data.records.some(record => filesystemHistoryRows(record).some(row => Number.isFinite(row.gb)));
+    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p>'
+      + (reported ? '<p class="hint">Choose Reported used / referenced to see the recorded filesystem readings.</p>' : '') + '</div>';
   }
 
   // Restore min/max toggle state. The rebuilt chart starts from the metric's
@@ -1245,7 +1276,7 @@ function removeHistoryCard(metric) {
 
 // Show history for all metrics
 function showAllHistory() {
-  const metrics = Object.keys(HISTORY_METRICS).filter(historyMetricAvailable);
+  const metrics = Object.keys(HISTORY_METRICS).filter(metric => !HISTORY_METRICS[metric].legacyView && historyMetricAvailable(metric));
   metrics.forEach(metric => {
     if (!historyCards.has(metric)) {
       createHistoryCard(metric);
@@ -1309,35 +1340,24 @@ function restoreHistoryCards() {
   }
 }
 
-function historyButtonMetrics(button) {
-  return (button.dataset.historyOptions || button.dataset.historyMetric).split(/\s+/)
-    .filter(historyMetricAvailable);
-}
-
 function updateHistoryButtons() {
   document.querySelectorAll('button[data-history-metric]').forEach(button => {
-    button.classList.toggle('active', historyButtonMetrics(button).some(metric => historyCards.has(metric)));
+    button.classList.toggle('active', historyCards.has(button.dataset.historyMetric));
   });
 }
 
 function openCardHistory(button) {
-  const metrics = historyButtonMetrics(button);
-  const toggle = metric => {
-    // Alarm browsing reads its existing log; it must not trigger metric recording.
-    if (metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
+  const metric = button.dataset.historyMetric;
+  if (!historyMetricAvailable(metric)) return;
+  // Alarm browsing reads its existing log; it must not trigger metric recording.
+  if (metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
 
-    if (historyCards.has(metric)) {
-      removeHistoryCard(metric);
-      saveHistoryCards();
-    } else {
-      createHistoryCard(metric);
-    }
-  };
-  if (metrics.length === 1) toggle(metrics[0]);
-  else if (metrics.length) createDropdownPicker(button, {
-    options: metrics.map(metric => ({ value: metric, label: HISTORY_METRICS[metric].name, checked: historyCards.has(metric) })),
-    onSelect: toggle,
-  });
+  if (historyCards.has(metric)) {
+    removeHistoryCard(metric);
+    saveHistoryCards();
+  } else {
+    createHistoryCard(metric);
+  }
 }
 
 // Set up history button handlers (event delegation)

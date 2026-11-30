@@ -221,14 +221,15 @@ installer's `.build` stamp; it is `unknown` when no Git build stamp is available
 
 ### History identities across upgrades
 
-To chart space over time, use **H** on Filesystems to choose filesystem or ZFS
-dataset history, **H** on Physical Drives to choose fill or hardware history, and
-**H** on ZFS Pools for pool history. New space charts start with used GiB; the
-field selector also offers other available quantities, including filesystem/pool
-size or dataset referenced/snapshot usage. Existing saved field selections are
-preserved. Drive-fill series describe the associated filesystem or pool, not
-physical block allocation; do not sum them across mirror members. Older records
-without the requested readings remain gaps.
+Use **H** on Filesystems, Physical Drives or ZFS Pools to chart space over time.
+The field selector switches between usage and other measurements. Filesystem
+history also includes unmounted ZFS datasets; drive history also offers hardware
+capacity and associated resource fill. New space views start in GiB. Older saved
+split views and their field selections remain available, while Show All opens the
+consolidated primary views. Device Activity and Snapshot Freshness stay separate.
+Drive-fill series describe a filesystem or pool, not physical block allocation;
+do not sum them across mirror members. Legacy usage curves retain their original
+reported meaning and label. Missing newer measurements remain gaps.
 
 New Python sensor records use `sensor_schema: 1` with source-qualified IDs and
 recorded labels, units and thresholds. GPU UUIDs and SMART serials provide hardware
@@ -271,17 +272,17 @@ Non-ZFS filesystem byte/inode capacity checks also use this lifecycle, as
 
 `events.jsonl` covers hardware and host alarms: the two root collectors' (by the `key`
 each gives in `alarm_items`) and the server's own fan rules and host checks. Each line has `timestamp`,
-`source` (`state`, `sensors` or `dashboard`) and `event`:
+`source` (`state`, `sensors`, `dashboard` or `plugin_cards`) and `event`:
 
 | `event` | when | other fields |
 |---|---|---|
 | `raised` | an alarm appears | `key`, `text`, `value`, `since`; `initial: true` when it was already there the first time its source was seen |
-| `changed` | its reading changes, or new journal/SEL evidence arrives | occurrence fields, plus `was` for a value change or `reason: "new_evidence"` and `evidence` for new entries |
+| `changed` | its reading or severity changes, or new evidence arrives | occurrence fields; severity changes include `reason: "severity"`, `was` and `severity`; new evidence includes `reason: "new_evidence"` and `evidence` |
 | `cleared` | it is gone, and the snapshot says it `checked` for it | the same, plus `active_for_s`; `after_boot: true` when the box rebooted in between (counters that reset at boot) |
-| `expired` | it could not be re-checked for 30 days and at least 3 snapshots (a drive that is gone) | the same, plus `unchecked_since` |
-| `retired` | an operator or local agent explicitly closes a held alarm | occurrence fields, `unchecked_since`, optional `note`, and `action_id` for file actions; this records closure, not proof of recovery |
+| `expired` | it could not be re-checked for `alarm_held_expire_days` (default 30) and at least 3 snapshots; `null` disables expiry (a drive that is gone) | the same, plus `unchecked_since` |
+| `retired` | an operator or local agent explicitly closes a held or resolved latched alarm | occurrence fields, `unchecked_since` or `cleared_at` for a resolved latch, optional `note`, and `action_id` for file actions; this records closure, not proof of recovery |
 | `reviewed` | an operator marks journal/BMC evidence as reviewed | occurrence identifiers, reviewed evidence and optional `note` |
-| `reopened` | new evidence arrives, or complete evidence becomes unavailable after review | occurrence identifiers and reason; the alarm needs attention again |
+| `reopened` | new evidence arrives, review evidence becomes unavailable, or a latched fault returns | occurrence identifiers and reason; the alarm needs attention again |
 | `boot` | the 15-min snapshot shows a new boot | `id`, `kernel`, `previous: {clean, ended, kernel}` |
 | `gap` | a source was not seen for more than three of its intervals (box off, timer stopped), or the server itself was not running | `from`, `to` |
 

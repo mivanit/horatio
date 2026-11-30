@@ -1,5 +1,7 @@
 {
   "alarm_latch": [],
+  "alarm_held_expire_days": 30,
+  "power_components": { "include": [], "exclude": [] },
   "filesystem_alarms": {
     "capacity": { "warning_percent": 85, "critical_percent": 95 },
     "inodes": { "warning_percent": 85, "critical_percent": 95 }

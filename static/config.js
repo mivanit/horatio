@@ -552,12 +552,15 @@ const HISTORY_METRICS = {
     perDevice: true
   },
   'drive-usage': {
-    name: 'Filesystems',
+    name: 'Filesystems / Datasets',
+    help: 'Used space includes children and snapshots for ZFS datasets when recorded; parent and child usage overlaps, so do not sum it. Reported used / referenced keeps the original filesystem reading. Legacy traces keep their original reported usage and cannot reconstruct dataset-inclusive totals. Unmounted datasets are included. Available space may be shared; missing measurements remain gaps.',
     color: getCssColor('--color-download'),
     unit: ' GiB',
     perDevice: true,
     fieldSelect: [
-      { key: 'gb', label: 'Used / referenced (GiB)', unit: ' GiB' },
+      { key: 'used_gb', label: 'Used, including dataset children/snapshots (GiB)', unit: ' GiB' },
+      { key: 'gb', label: 'Reported used / referenced (GiB)', unit: ' GiB' },
+      { key: 'snapshots_gb', label: 'Dataset snapshots (GiB)', unit: ' GiB', requires: 'zfs' },
       { key: 'percent', label: 'Space %', unit: '%' },
       { key: 'free_gb', label: 'Available (GiB)', unit: ' GiB' },
       { key: 'total_gb', label: 'Size (GiB)', unit: ' GiB' },
@@ -569,7 +572,11 @@ const HISTORY_METRICS = {
   },
   'physical-drives': {
     name: 'Physical Drives', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
+    help: 'Hardware fields belong to each physical device. Associated capacity fields describe each filesystem or pool it holds, using fresh membership evidence. The same resource can appear under several mirror members: these are repeated measurements, not physical allocations to sum. Missing membership leaves a gap; filesystem and pool histories remain independently available.',
     fieldSelect: [
+      { key: 'resource_used_gb', label: 'Associated filesystem / pool used (GiB)', unit: ' GiB' },
+      { key: 'resource_size_gb', label: 'Associated filesystem / pool size (GiB)', unit: ' GiB' },
+      { key: 'resource_percent', label: 'Associated filesystem / pool fill %', unit: '%' },
       { key: 'size_gb', label: 'Hardware size (GiB)', unit: ' GiB' },
       { key: 'temperature_c', label: 'Temperature', unit: '°C' },
       { key: 'read_mbps', label: 'Read (MB/s)', unit: ' MB/s' },
@@ -579,6 +586,7 @@ const HISTORY_METRICS = {
   },
   zfs: {
     name: 'ZFS Pools', color: getCssColor('--color-download'), unit: ' GiB', perDevice: true,
+    help: 'Allocated, free and total space for each pool. Pool allocation is distinct from dataset usage and cannot be calculated by adding parent and child datasets.',
     fieldSelect: [
       { key: 'used_gb', label: 'Allocated (GiB)', unit: ' GiB' },
       { key: 'percent', label: 'Capacity %', unit: '%' },
@@ -591,6 +599,7 @@ const HISTORY_METRICS = {
     fieldSelect: [{ key: 'age_hours', label: 'Newest qualifying snapshot age', unit: ' h' }],
   },
   'physical-drive-fill': {
+    legacyView: true,
     name: 'Physical Drive Fill', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
     fieldSelect: [
       { key: 'used_gb', label: 'Used (GiB)', unit: ' GiB' },
@@ -599,6 +608,7 @@ const HISTORY_METRICS = {
     ],
   },
   'zfs-datasets': {
+    legacyView: true,
     name: 'ZFS Datasets', color: getCssColor('--color-download'), unit: ' GiB', perDevice: true,
     fieldSelect: [
       { key: 'used_gb', label: 'Used, including children and snapshots (GiB)', unit: ' GiB' },

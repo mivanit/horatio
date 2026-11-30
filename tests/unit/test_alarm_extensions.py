@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -107,10 +108,10 @@ def test_plugin_observations_are_persisted_without_waiting_for_tracker(
 
     state = plugin_state()
     monkeypatch.setattr(p, "STATES", {"nas": state})
-    asyncio.run(alarms.observe_plugin_alarms())
+    asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
     since = a._load_alarm_memory()["plugin_cards"]["alarms"]["card/nas.jobs"]["since"]
     set_level(state, "ok", STAMP + 1)
-    asyncio.run(alarms.observe_plugin_alarms())
+    asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
     assert not a._load_alarm_memory()["plugin_cards"]["alarms"]
     events = a._read_events()
     assert [e["event"] for e in events] == ["raised", "cleared"]
@@ -292,6 +293,11 @@ def test_dataset_identity_survives_stale_and_failed_cache(
         (hostcheck.Findings(), {"datasets": [dataset], "datasets_status": "ok"}),
     )
     monkeypatch.setitem(system._zfs_cache, "at", system.time.monotonic())
+    monkeypatch.setattr(
+        system,
+        "_zfs_dataset_identities",
+        {dataset["name"]: {"name": dataset["name"], "id": dataset["id"]}},
+    )
     rows = [
         {
             "device_name": "tank/library",
@@ -315,3 +321,231 @@ def test_dataset_identity_survives_stale_and_failed_cache(
         (hostcheck.Findings(), {"datasets": [], "datasets_status": "error"}),
     )
     assert system._shape_fs(rows, rates)[0]["id"] == current["id"]
+
+
+def test_runner_records_completed_alarm_after_waiting_past_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state as a
+    from horatio import alarms
+    from horatio import plugincards as p
+
+    state = p.EntryState(plugin_state().entry)
+    monkeypatch.setattr(p, "STATES", {"nas": state})
+
+    async def scenario() -> None:
+        completed = asyncio.Event()
+        levels = iter(["warning", "ok"])
+        recorded = []
+        sleep = asyncio.sleep
+
+        async def quick_sleep(seconds: float) -> None:
+            await sleep(0)
+
+        async def run(st: Any, path: Any) -> None:
+            set_level(st, next(levels), STAMP + st.run_seq)
+            completed.set()
+
+        async def observe(observation: Any) -> None:
+            await alarms.observe_plugin_alarms(observation)
+            recorded.append(observation)
+            if len(recorded) == 2:
+                raise asyncio.CancelledError
+
+        monkeypatch.setattr(p, "run_entry", run)
+        monkeypatch.setattr(p.asyncio, "sleep", quick_sleep)
+        await alarms._alarm_update_lock.acquire()
+        task = asyncio.create_task(p._entry_loop(state, p.PLUGINS_DIR, observe))
+        await completed.wait()
+        # Deterministically simulate the deadline elapsing during lock contention.
+        state.deadline = -1
+        assert state.status == "ok" and p.current(state)[0] == "error"
+        alarms._alarm_update_lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        assert [e["event"] for e in a._read_events()] == ["raised", "cleared"]
+        assert a._read_events()[0]["since"] == STAMP
+        assert not a._alarm_memory["plugin_cards"]["alarms"]
+
+    asyncio.run(scenario())
+
+
+def test_plugin_callback_does_not_replay_retired_run_or_other_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state as a
+    from horatio import alarms
+    from horatio import plugincards as p
+
+    state = plugin_state()
+    monkeypatch.setattr(p, "STATES", {"nas": state})
+    memory: dict[str, Any] = {}
+    original = state.alarm_observation
+    assert original is not None
+    assert len(alarms._observe_plugins(memory, STAMP)) == 1
+    assert not alarms._apply_plugin_observation(memory, original)
+    state.deadline = -1
+    alarms._observe_plugins(memory, STAMP + 1)
+    a._alarm_memory = memory
+    response = asyncio.run(
+        alarms._apply_alarm_action(
+            "retire",
+            {
+                "source": "plugin_cards",
+                "key": "card/nas.jobs",
+                "since": STAMP,
+                "unchecked_since": STAMP + 1,
+            },
+        )
+    )
+    assert response.status_code == 200
+    asyncio.run(alarms.observe_plugin_alarms(original))
+    assert not a._alarm_memory["plugin_cards"]["alarms"]
+    # Extending the runner's deadline does not make its old completed fault new.
+    state.deadline = None
+    from horatio import services, system
+
+    monkeypatch.setattr(
+        a,
+        "server_findings",
+        lambda *args: {"status": "ok", "alarm_items": [], "notes": []},
+    )
+    monkeypatch.setattr(
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
+    )
+
+    async def no_services(now: float) -> dict[str, Any]:
+        return {"targets": [], "stale": False}
+
+    monkeypatch.setattr(services, "services_snapshot", no_services)
+    body = json.loads(bytes(asyncio.run(alarms.alarms()).body))
+    assert not [row for row in body["active"] if row["source"] == "plugin_cards"]
+    other = p.AlarmObservation(
+        "other",
+        1,
+        STAMP + 10,
+        True,
+        ({"key": "card/other.job", "text": "critical", "severity": "critical"},),
+    )
+    first_other = alarms._apply_plugin_observation(a._alarm_memory, other)
+    assert first_other[0]["initial"] is True
+    delayed = p.AlarmObservation("nas", 2, STAMP + 2, True, original.items)
+    alarms._apply_plugin_observation(a._alarm_memory, delayed)
+    assert a._alarm_memory["plugin_cards"]["ts"] == STAMP + 10
+    assert (
+        a._alarm_memory["plugin_cards"]["alarms"]["card/other.job"]["severity"]
+        == "critical"
+    )
+
+
+@pytest.mark.parametrize("expiry", [None, 60, 30 * 86400])
+def test_held_expiry_only_expires_unchecked_occurrences(expiry: float | None) -> None:
+    from horatio import alarm_state as a
+
+    fault = {"key": "disk/x", "text": "fault"}
+    known = a.track_alarms(None, [fault], [], 100, 1)[0]
+    known = a.track_alarms(known, [], [], 200, 1, held_expire_sec=expiry)[0]
+    far = 200 + (expiry or 1e8) + 1
+    known, events = a.track_alarms(known, [], [], far, 1, held_expire_sec=expiry)
+    assert not events and known  # At least three unchecked observations.
+    known, events = a.track_alarms(known, [], [], far + 1, 1, held_expire_sec=expiry)
+    assert [e["event"] for e in events] == ([] if expiry is None else ["expired"])
+    assert bool(known) is (expiry is None)
+    known = a.track_alarms(None, [fault], [], 100, 3)[0]
+    known = a.track_alarms(known, [], [], 200, 3)[0]
+    known = a.track_alarms(known, [], ["disk/x"], far, 3)[0]
+    known = a.track_alarms(known, [], [], far + 1, 3, held_expire_sec=expiry)[0]
+    assert known["disk/x"]["unchecked_since"] == far + 1
+    known = a.track_alarms(known, [fault], [], far + 2, 3, held_expire_sec=expiry)[0]
+    assert "unchecked_since" not in known["disk/x"]
+
+
+def test_zfs_identity_census_replaces_renamed_and_deleted_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    from horatio import hostcheck, storage, system, zfs
+
+    importlib.reload(
+        system
+    )  # Restore get_zfs, normally stubbed to avoid host commands.
+    monkeypatch.setattr(zfs, "zfs_findings", lambda *args: (hostcheck.Findings(), {}))
+    summary: dict[str, Any] = {
+        "datasets_status": "ok",
+        "datasets": [{"name": "tank/old", "id": "zfs:42"}],
+    }
+    monkeypatch.setattr(
+        zfs, "storage_details", lambda *args: (hostcheck.Findings(), summary)
+    )
+
+    def refresh() -> None:
+        system._zfs_cache["at"] = -float("inf")
+        system.get_zfs()
+
+    refresh()
+    assert "tank/old" in system._zfs_dataset_identities
+    summary["datasets"] = [{"name": "tank/new", "id": "zfs:42"}]
+    refresh()
+    assert list(system._zfs_dataset_identities) == ["tank/new"]
+    summary.update(datasets_status="error", datasets=[])
+    refresh()
+    rows = storage.filesystem_rows(
+        [
+            {"device_name": name, "fs_type": "zfs", "mnt_point": "/" + name}
+            for name in ("tank/new", "tank/old")
+        ],
+        {"include": ["*"], "exclude": [], "labels": {}},
+        list(system._zfs_dataset_identities.values()),
+        "",
+    )
+    assert len(rows) == 2 and len({r["id"] for r in rows}) == 2
+    summary.update(datasets_status="ok", datasets=[])
+    refresh()
+    assert system._zfs_dataset_identities == {}
+
+
+@pytest.mark.parametrize(
+    "setting,value,valid",
+    [
+        ("alarm_held_expire_days", None, True),
+        ("alarm_held_expire_days", 0.5, True),
+        ("alarm_held_expire_days", 0, False),
+        ("alarm_held_expire_days", True, False),
+        ("alarm_held_expire_days", "never", False),
+        (
+            "power_components",
+            {"include": ["hwmon:Peripheral Power"], "exclude": ["rapl:DRAM 0"]},
+            True,
+        ),
+        ("power_components", {"include": "CPU"}, False),
+        ("power_components", {"exclude": [False]}, False),
+    ],
+)
+def test_alarm_expiry_and_power_configuration(
+    app_dir: Path, setting: str, value: Any, valid: bool
+) -> None:
+    import os
+    import subprocess
+    import sys
+
+    config = json.loads((app_dir / "config.json").read_text())
+    config[setting] = value
+    (app_dir / "config.json").write_text(json.dumps(config))
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from horatio.alarm_state import ALARM_HELD_EXPIRE_SEC; print(ALARM_HELD_EXPIRE_SEC)",
+        ],
+        env={**os.environ, "PYTHONPATH": str(app_dir / "python")},
+        cwd=app_dir,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert (result.returncode == 0) is valid, result.stderr
+    if valid and setting == "alarm_held_expire_days":
+        assert result.stdout.strip() == (
+            "None" if value is None else str(value * 86400)
+        )

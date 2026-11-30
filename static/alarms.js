@@ -104,8 +104,10 @@ function renderHardware(data) {
 
   // Header: the verdict, and the snapshot's OWN age (not when it was fetched).
   const valueEl = document.getElementById('hardware-value');
+  const clearedCount = unchecked.filter(row => Number.isFinite(row.cleared_at)).length;
+  const heldCount = unchecked.length - clearedCount;
   valueEl.textContent = alarms.length ? `${alarms.length} issue${alarms.length === 1 ? '' : 's'}` :
-    unchecked.length ? `${unchecked.length} ${unchecked.some(row => row.cleared_at) ? 'awaiting closure' : 'unchecked'}` : stateUnknown ? 'snapshot unavailable' :
+    unchecked.length ? [heldCount ? `${heldCount} unchecked` : '', clearedCount ? `${clearedCount} awaiting closure` : ''].filter(Boolean).join(' · ') : stateUnknown ? 'snapshot unavailable' :
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
     stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
     pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
@@ -701,10 +703,15 @@ function alarmHistoryHTML(entry, width) {
     const events = [...selected.events].reverse().map(event => {
       const observed = Number.isFinite(event.since) ? `<span>First observed: ${escapeHtml(alarmTime(event.since))}${event.since < from ? ' (before this range)' : ''}</span>` : '';
       const interval = Number.isFinite(event.active_for_s) && event.active_for_s >= 0 ? `<span>Observed interval: ${alarmInterval(event.active_for_s)}</span>` : '';
+      const severity = event.reason === 'severity'
+        ? `${event.was || 'unknown'} → ${event.severity || 'unknown'}`
+        : event.severity || '';
+      const level = severity ? `<span>Severity: ${escapeHtml(severity)}</span>` : '';
+      const initial = event.initial_severity ? `<span>Initial severity: ${escapeHtml(event.initial_severity)}</span>` : '';
       const id = escapeHtml(JSON.stringify([selected.id, event.timestamp, event.event, event.since]));
       return `<li><details class="alarm-event" data-alarm-event="${id}">
         <summary><strong>${escapeHtml(alarmEventLabel(event))}</strong> <time>${escapeHtml(alarmTime(Date.parse(event.timestamp) / 1000))}</time></summary>
-        <div class="alarm-event-meta"><div>${escapeHtml(event.text)}</div>${observed}${interval}</div></details>
+        <div class="alarm-event-meta"><div>${escapeHtml(event.text)}</div>${level}${initial}${observed}${interval}</div></details>
         ${event.note ? `<p class="alarm-note">${escapeHtml(event.note)}</p>` : ''}</li>`;
     }).join('');
     details = `<h3>${escapeHtml(selected.text)}</h3>
@@ -884,15 +891,31 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
   return rows;
 }
 
-// Only known CPU packages and discrete GPU boards contribute to the fallback.
+// Stable source/locator selectors omit the boot suffix of normalized IDs.
+function powerComponentSelector(row) {
+  let locator = row.selector || row.label;
+  try {
+    const id = JSON.parse(row.id);
+    if (!row.selector && Array.isArray(id) && id[0] === 'sensor-v1') locator = typeof id[3] === 'string' ? id[3] : JSON.stringify(id[3]);
+  } catch (_) { /* Older collectors have only a source and original label. */ }
+  return `${row.source}:${locator}`;
+}
+
+// CPU packages, separate RAPL DRAM domains and discrete GPU boards are known
+// components. Overrides select other independent meters without changing history.
 // Duplicate meters for one component use the larger reading, never their sum.
 function powerComponents(rows) {
   const parts = new Map();
+  const rules = dashboardConfig.power_components || {};
+  const matches = (list, row) => Array.isArray(list) && list.some(s => s === powerComponentSelector(row) || s === `${row.source}:${row.label}`);
   for (const row of rows) {
     if (!Number.isFinite(row.value) || row.value < 0 || row.role !== 'reading') continue;
+    if (matches(rules.exclude, row)) continue;
     const cpu = ['rapl', 'hwmon'].includes(row.source) && /^CPU(?:\s+(\d+))?(?:\s*\([^)]*\))?$/.exec(row.label);
+    const dram = row.source === 'rapl' && /^DRAM\s+(\d+)$/.exec(row.label);
     const gpu = row.source === 'nvidia' && /^GPU\s+(\d+)$/.exec(row.label);
-    const key = cpu ? `cpu:${cpu[1] || '0'}` : gpu ? `gpu:${row.gpu_index ?? gpu[1]}` : null;
+    const key = cpu ? `cpu:${cpu[1] || '0'}` : dram ? `dram:${dram[1]}` : gpu ? `gpu:${row.gpu_index ?? gpu[1]}`
+      : matches(rules.include, row) ? powerComponentSelector(row) : null;
     if (key && (!parts.has(key) || parts.get(key).value < row.value)) parts.set(key, row);
   }
   return [...parts.values()];
@@ -927,7 +950,7 @@ function renderPowerReadings(rows) {
     `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
   ).join('') + '</div>');
   setHtml(document.getElementById('power-readings'), rows.map(row => {
-    const detail = [row.source, row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
+    const detail = [powerComponentSelector(row), row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
     return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(measurementDisplayLabel(row))}</span><span>${Number.isFinite(row.value) ? row.value.toFixed(0) : '--'} W</span></div><div class="mail-muted">${escapeHtml(detail)}</div></div>`;
   }).join('') + (total && componentWatts > total.value ? '<p>Component readings exceed the whole-machine meter; showing that meter alone.</p>' : ''));
   const value = document.getElementById('power-value');
@@ -935,7 +958,7 @@ function renderPowerReadings(rows) {
     : parts.length ? `≥ ${Math.floor(componentWatts)} W` : 'Total unavailable';
   const warningWatts = powerWarningWatts(rows, total);
   const over = psu && warningWatts >= psu * warning;
-  value.title = !total && psu ? `PSU warning uses measured CPU/GPU parts: at least ${Math.round(warningWatts)} W` : '';
+  value.title = !total && psu ? `PSU warning uses selected components: at least ${Math.floor(warningWatts)} W` : '';
   value.className = 'value' + (over ? ' text-warning' : '');
   updateCardWarning('power', over ? 1 : 0, 0);
   updateCardNoData('power', rows.some(row => Number.isFinite(row.value)));

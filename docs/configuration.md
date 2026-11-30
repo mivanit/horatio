@@ -184,6 +184,14 @@ password. Returning faults reopen the occurrence. Unknown readings remain held,
 not resolved. A resolved latch does not age out; removing a pattern does not
 silently close existing latches. History is permanent. Restart after config edits.
 
+`alarm_held_expire_days` controls how long an unchecked alarm remains a current
+concern: 30 days by default, a positive number of days (up to 36500), or `null`
+to disable automatic expiry. At least three unchecked observations are still
+required. A successful check resets the unchecked period. Active detected faults
+and resolved latches do not expire under this setting. Expiry records **expired
+without re-check**, never recovery. Manual closure remains available. No event
+or measurement history is deleted; the journal's observation window is unchanged.
+
 ### Display thresholds
 
 `thresholds.*_percent`, `thresholds.temp_celsius`, `thresholds.network_mbps`,
@@ -198,17 +206,35 @@ For the segmented power bar:
 | `thresholds.power_max_watts` | Bar scale in watts; defaults to 110% of the largest of the PSU rating, displayed power, and 50 W. The scale expands to fit larger readings. |
 | `thresholds.power_warn_fraction` | Orange threshold as a fraction of the PSU rating. |
 
-Meters may overlap: CPU estimates, RAPL domains, GPU board power and PSU inputs
-remain separate readings, listed on the Power card below the bar. The bar combines distinct CPU/GPU components
-and adds the unattributed remainder when a whole-machine meter is available. If
-components exceed that meter, the bar shows the meter alone. The headline uses one available whole-machine meter
-(BMC preferred), or says **Total unavailable**. Without a whole-machine meter,
-the PSU warning uses the measured CPU packages and discrete GPU boards as a lower
-bound. Duplicate meters for a component use the larger reading; DRAM domains,
-PSU inputs and unidentified components are excluded to avoid overlap. This
-fallback does not create a total reading in the display or history.
-History plots each meter separately, including older records;
-old recorded totals are labelled legacy because their accounting is unverified.
+The default power card shows a segmented bar and legend. Info lists all readings
+and their configuration selectors. The bar includes CPU packages, discrete GPUs
+and separate RAPL DRAM (system RAM) readings. Core/uncore counters overlap CPU
+package power and are not added. A whole-machine meter remains authoritative
+(BMC preferred): adding RAM segments reduces Other, not the measured total.
+Without that meter, the headline shows `≥` the known component subtotal, or
+**Total unavailable** when no components are known. The PSU warning uses the same
+selected components. Inconsistent components exceeding a measured total cause
+the bar to show that total alone.
+
+`power_components` has optional `include` and `exclude` lists, both empty by default:
+
+```json
+"power_components": {
+  "include": ["hwmon:Peripheral Power"],
+  "exclude": ["rapl:DRAM 0"]
+}
+```
+
+Entries match exact `source:original label` strings or the source/locator selector
+shown in Info. They do not use display aliases or boot-specific IDs. Exclusion
+wins; recognized duplicate meters for a CPU, RAM domain or GPU still count only
+once, using the largest reading. Include a custom meter only when it measures
+an independent component; exclude overlapping defaults if necessary. Whole-machine
+and PSU-input meters cannot be included as components. These settings affect the
+bar, legend, lower bound and warning together. They never remove individual readings
+from Info or history, or rewrite historical measurements.
+Reload the dashboard after changing `power_components`.
+
 
 ## Sensors
 
@@ -376,18 +402,29 @@ speeds use independent objset counters where available; other filesystems
 report unsupported speeds. Pool capacity is shown separately in ZFS Pools.
 
 Physical Drives also shows the fill and used/size GiB of each filesystem or pool
-associated with a device. **Physical Drive Fill** history has one series per
-device/resource pair; existing Physical Drives hardware and activity series stay
-unchanged. Pool fill is logical allocated/size, not bytes written to mirror copies:
-two mirror partitions on one disk still show the pool's fill once. Physical
-allocation accounting is deferred. Valid per-pool readings remain visible even
-if another pool's capacity is unavailable; stale observations are omitted.
+associated with a device. Its History field selector offers associated usage,
+size and fill, alongside hardware capacity, temperature, tests and device I/O.
+Associated series keep one identity per device/resource pair; hardware fields
+keep one per device. Pool fill is logical allocated/size, not bytes written to
+mirror copies. Two mirror partitions on one disk show the pool once. Never sum
+these repeated resource measurements across drives. Physical allocation accounting
+is deferred. Membership must be fresh, even when capacity itself is fresh; SMART
+failure alone does not invalidate membership. One pool's capacity failure does
+not hide another pool's valid readings.
 
-**ZFS Datasets** is a separate history metric keyed by dataset GUID and labelled
-by dataset name. Its default is used GiB (children and snapshots included), with
-referenced and snapshot-used GiB selectable. Available space is shared, not a
-dataset quota. The existing ZFS Pools metric is unchanged. Stale dataset metadata
-can retain identity but cannot supply fresh usage readings.
+**Filesystems / Datasets** history combines mounted filesystems and independently
+collected ZFS datasets, including unmounted datasets. Used GiB includes ZFS children
+and snapshots where recorded; reported used/referenced and snapshot-used GiB remain
+separately selectable. Dataset fields use dataset names and GUIDs; filesystem
+fields keep mount labels. Shared available space is not a quota. Parent and child
+usage overlaps and must not be summed. **ZFS Pools** remains a separate view.
+
+Old saved **Physical Drive Fill** and **ZFS Datasets** cards still reopen with their
+fields and ranges. New card buttons and Show All use the consolidated views.
+Existing reported/reference fields and IDs retain their meaning; legacy records
+keep their labelled reported-usage curves. Unknown newer quantities remain gaps.
+The identity cache retains the last successful dataset listing during failures,
+but does not supply stale usage or persist unknown identities across restarts.
 
 ## Network accounting
 

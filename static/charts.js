@@ -299,9 +299,9 @@ function memChartConfig(color, data, totalGiB = 16) {
       const gb = ctx.parsed.y;
       const totalGiB = ctx.chart._totalGiB || 16;
       const pct = totalGiB > 0 ? (gb / totalGiB * 100) : 0;
-      return gb.toFixed(1) + ' GB (' + pct.toFixed(1) + '%)';
+      return gb.toFixed(1) + ' GiB (' + pct.toFixed(1) + '%)';
     }}},
-    yAxis: makeYAxis({ max: totalGiB, tickFormat: (v) => v.toFixed(0) + ' GB' })
+    yAxis: makeYAxis({ max: totalGiB, tickFormat: (v) => v.toFixed(0) + ' GiB' })
   });
 }
 
@@ -412,9 +412,9 @@ function gpuMemChartConfig() {
       const totals = ctx.chart._gpuMemTotals || [];
       const totalGiB = totals[ctx.datasetIndex] || 0;
       const pct = totalGiB > 0 ? (gb / totalGiB * 100) : 0;
-      return ctx.dataset.label + ': ' + gb.toFixed(1) + ' GB (' + pct.toFixed(1) + '%)';
+      return ctx.dataset.label + ': ' + gb.toFixed(1) + ' GiB (' + pct.toFixed(1) + '%)';
     }}},
-    yAxis: makeYAxis({ max: 24, tickFormat: (v) => v.toFixed(0) + ' GB' })
+    yAxis: makeYAxis({ max: 24, tickFormat: (v) => v.toFixed(0) + ' GiB' })
   });
 }
 

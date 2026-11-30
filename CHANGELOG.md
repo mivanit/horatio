@@ -5,6 +5,19 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- New `power_components.include` / `.exclude` selectors customize independent
+  component readings. Separate RAPL DRAM is included by default; one selection
+  drives the bar, lower bound and PSU warning. Individual history stays unchanged.
+- New `alarm_held_expire_days` defaults to 30; `null` disables unchecked-alarm
+  expiry. Active faults and resolved latches are unaffected; history is never deleted.
+- Completed plugin runs are recorded independently of writer delays and applied
+  once per run. Fresh drive membership is required for associated fill; successful
+  dataset inventories replace obsolete names instead of accumulating them.
+- Alarm history shows severity transitions and initial severity. Mixed unchecked
+  and resolved alarms have separate counts. Remaining binary chart labels use GiB.
+- Demo space history shows an upload, deletion retained by snapshots, and cleanup,
+  including unmounted datasets with consistent pool and filesystem measurements.
+
 - Phone notifications through ntfy, Python backend only
   ([notifications](docs/notifications.md)). `python/server.py --setup-notify` sends
   them to ntfy.sh with a random topic or to your own ntfy server, and saves the
@@ -16,13 +29,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   3 misses in a row and again when they answer. Nothing is retried, and without
   `notify.json` nothing changes.
 
-## [0.5.0] - 2026-11-30
-
 - Power keeps its bar and legend visible; individual meter details move into Info.
   When no whole-machine meter is available, known components show a `≥` subtotal.
-- Storage history opens on used GiB. Filesystems' History menu offers filesystem
-  and ZFS dataset charts; Physical Drives offers fill and hardware charts. Existing
-  saved chart selections and history IDs remain unchanged.
+- Storage history has three primary views: Physical Drives, Filesystems/Datasets
+  and ZFS Pools. Field selectors include associated drive fill and unmounted
+  dataset usage. Older saved split views and field meanings remain supported;
+  Show All avoids duplicate views. Device Activity and Snapshot Freshness stay separate.
 - Plugin-card warning/critical alarms now use persistent alarm history, keeping
   occurrence start and initial severity across restarts. Failed or invalid runs
   hold previous alarms; held plugin alarms support the existing retirement action.
@@ -31,18 +43,17 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - New `filesystem_alarms.capacity` and `.inodes` warning/critical percentage
   settings default to 85/95. Non-ZFS filesystems enter the existing alarm lifecycle;
   ZFS pools retain their own rules.
-- New ZFS Datasets history plots used, referenced and snapshot-used GiB.
+- Dataset history plots used, referenced and snapshot-used GiB.
   Dataset GUID identity survives stale/failed metadata caches. Live dataset rows
   distinguish used, referenced, shared available space and snapshot usage.
-- Physical-drive fill bars include used/size GiB; a separate Physical Drive Fill
-  history metric identifies each device/filesystem or device/pool pair. Valid pool
+- Physical-drive fill bars include used/size GiB; associated history fields
+  identify each device/filesystem or device/pool pair. Valid pool
   readings are no longer hidden by another pool's partial capacity status. Mirror
   copies are not added to logical pool fill.
 - Plugin warning/critical row text is coloured. Byte formatting uses binary unit
   labels. Plugin documentation explains public output and permanent stored labels.
 - Existing history IDs and series are unchanged; all new history views are additive.
-  No history is deleted or rewritten. Plugin evidence review and notifications remain
-  out of scope.
+  No history is deleted or rewritten. Plugin evidence review remains deferred.
 
 ## [0.4.0] - 2026-11-30
 

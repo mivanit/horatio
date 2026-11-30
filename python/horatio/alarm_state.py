@@ -395,7 +395,11 @@ def latch_patterns(source: str) -> list[str]:
 # is held this long, then dropped with an ``expired`` line. It also takes this
 # many unchecked snapshots in a row, so one snapshot stamped by a clock that was
 # far ahead (an RTC before NTP) cannot expire a held alarm.
-ALARM_HELD_EXPIRE_SEC: Final[int] = 30 * 86400
+ALARM_HELD_EXPIRE_SEC: Final[float | None] = (
+    core.ALARM_HELD_EXPIRE_DAYS * 86400
+    if core.ALARM_HELD_EXPIRE_DAYS is not None
+    else None
+)
 ALARM_HELD_EXPIRE_SNAPSHOTS: Final[int] = 3
 # No pass for this long means the tracker itself was not running.
 ALARM_TRACKER_GAP_SEC: Final[float] = 10 * ALARM_TRACK_INTERVAL
@@ -489,6 +493,7 @@ def track_alarms(
     hidden: Collection[str] = (),
     unchanged: Collection[str] = (),
     latch: Collection[str] = (),
+    held_expire_sec: float | None = ALARM_HELD_EXPIRE_SEC,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """One source's alarms as of ``now`` against what was known of them: the new
     knowledge and the events between the two. Pure; ``known`` is not changed.
@@ -637,7 +642,8 @@ def track_alarms(
             unchecked_since: float = old.get("unchecked_since", now)
             unchecked: int = int(old.get("unchecked", 0)) + 1
             if (
-                now - unchecked_since > ALARM_HELD_EXPIRE_SEC
+                held_expire_sec is not None
+                and now - unchecked_since > held_expire_sec
                 and unchecked >= ALARM_HELD_EXPIRE_SNAPSHOTS
             ):
                 event("expired", gone, unchecked_since=unchecked_since)
