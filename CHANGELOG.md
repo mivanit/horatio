@@ -5,6 +5,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Alarms card: a plugin whose script keeps failing is shown as "N plugins
+  failing" with a warning row naming it, instead of "all clear".
+  `/api/alarms` `sources.plugin_cards.failing` lists those entries.
 - Power bar: a PSU rating equal to `power_max_watts` now shows its dashed line
   at the right edge instead of hiding it. When no reading can be drawn as a part
   (for example only PSU input readings), the card says there is no per-part

@@ -63,6 +63,8 @@ function hardwareAlarms(data) {
   const state = { ...current.sources.state }, sensor = { ...current.sources.sensors };
   return { state, sensor, refreshUnavailable: !fresh,
     serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'unavailable',
+    // A failing plugin has no alarm row: its check is unknown, never clear.
+    pluginsFailing: fresh ? current.sources.plugin_cards?.failing || [] : [],
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
     unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
     lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
@@ -88,6 +90,7 @@ function renderHardware(data) {
   const serverUnknown = view.serverStatus !== 'ok';
   const sensorsAbsent = sensor.status === 'missing' && sensor.expected === false;
   const sensorsUnknown = sensor.status !== 'ok' && !sensorsAbsent;
+  const pluginsFailing = view.pluginsFailing;
   const ageText = stateKnown ? snapshotAgeText(state) : '';
   const alarms = rows.map(row => row.text);
   // A row with warning severity (ZFS capacity, a plugin card at warning) is
@@ -102,10 +105,11 @@ function renderHardware(data) {
     unchecked.length ? `${unchecked.length} unchecked` : stateUnknown ? 'snapshot unavailable' :
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
     stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
+    pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
     reviewed.length ? `${reviewed.length} reviewed` :
     stateAbsent || sensorsAbsent ? 'no detected issues' : 'all clear';
   valueEl.className = 'value ' + (criticalCount ? 'text-error' : alarms.length ? 'text-warning' :
-    stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 'text-warning' :
+    stateUnknown || stale || serverUnknown || sensorsUnknown || pluginsFailing.length || unchecked.length || uncertain ? 'text-warning' :
     stateAbsent || sensorsAbsent || reviewed.length ? '' : 'text-success');
   document.querySelector('#hardware-card .snapshot-time').textContent = ageText;
 
@@ -170,7 +174,8 @@ function renderHardware(data) {
     if (row.reviewed) issues.push(hwRow('hw-note', 'Previously reviewed' + (row.reviewed.note ? ': ' + row.reviewed.note : '')));
   });
   persistence.forEach(error => issues.push(hwRow('text-warning', `Alarm history degraded: ${error}`)));
-  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && alarms.length === 0 && unchecked.length === 0 && !uncertain) {
+  if (pluginsFailing.length) issues.push(hwRow('text-warning', `Plugin check${pluginsFailing.length === 1 ? '' : 's'} failing: ${pluginsFailing.join(', ')}; see the plugin card for why`));
+  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && !pluginsFailing.length && alarms.length === 0 && unchecked.length === 0 && !uncertain) {
     issues.push(reviewed.length ? hwRow('hw-note', 'No unreviewed issues') : hwRow('text-success', 'no alarms'));
   }
   info.filter(i => !/^(sd[a-z]+|nvme\d+n\d+):/.test(i)).forEach(i => issues.push(hwRow('hw-note', i)));

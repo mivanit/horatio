@@ -3073,6 +3073,35 @@ function testModernAlarmPresentation() {
   assert(!html().includes('Retire removed pool') && html().includes('Pool missing'), 'failed refresh keeps evidence but disables actions');
 }
 
+// A plugin whose script keeps failing has no alarm row, so the card must say so
+// instead of "all clear".
+function testFailingPluginNotClear() {
+  const context = liveContext(['hardware-content', 'hardware-value', 'snapshot-age']);
+  context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  context.hwHint = () => '';
+  context.updateCardCritical = () => {};
+  context.updateCardWarning = () => {};
+  context.document.querySelector = () => context.elements.get('snapshot-age');
+  evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll') +
+    between(app, 'function backupService', '// The sensors snapshot'));
+  const now = Date.now(), ts = now / 1000;
+  const current = { schema: 1, now: ts, sources: {
+    state: { status: 'ok', ts }, sensors: { status: 'ok', ts }, dashboard: { status: 'ok' },
+    plugin_cards: { status: 'error', ts: null, cards: 0, failing: ['ups'] } },
+    active: [], held: [], reviewed: [], last_known: [], notes: [], persistence: {} };
+  context.dataCache.alarms = { lastUpdate: now, data: current };
+  const value = () => context.elements.get('hardware-value');
+  const html = () => context.elements.get('hardware-content').innerHTML;
+  context.renderHardware({});
+  assert.equal(value().textContent, '1 plugin failing');
+  assert(value().className.includes('text-warning'));
+  assert(html().includes('Plugin check failing: ups') && !html().includes('no alarms'));
+  delete current.sources.plugin_cards.failing;
+  current.sources.plugin_cards.status = 'ok';
+  context.renderHardware({});
+  assert.equal(value().textContent, 'all clear');
+}
+
 async function testPostActionRefreshQueue() {
   const h = historySettingsContext(), applied = [], rendered = [], errors = [];
   Object.assign(h.context, { dataCache: {},
@@ -3351,7 +3380,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

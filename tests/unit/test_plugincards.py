@@ -908,6 +908,8 @@ def test_alarm_rows_active_last_known_and_source() -> None:
         ("card/nas.r", 6.0)
     ]
     assert rows["source"]["status"] == "error"
+    # Named so the Alarms card can say which check is failing; "ups" is only pending.
+    assert rows["source"]["failing"] == ["nas"]
 
 
 def test_history_block_three_cases_and_mark_recorded() -> None:

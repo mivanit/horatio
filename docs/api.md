@@ -193,7 +193,9 @@ state moves to `last_known` with `last_observed`. `sources.plugin_cards` has
 and at least one is failing, or `pending` if all are pending. `ts` is the oldest
 latest good run among currently healthy entries; `cards` counts their cards.
 `partial: true` appears only when healthy entries coexist with failing or pending
-entries.
+entries. `failing` lists the ids of entries whose latest run failed, sorted, and
+appears only when there is at least one; the Alarms card shows them as a warning
+instead of "all clear".
 
 `since` is epoch seconds from the server's alarm history; for a service outage it
 is the first failed check. `initial: true` means an alarm was already present when

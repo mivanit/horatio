@@ -1002,10 +1002,10 @@ def alarm_rows(
     active: list[dict[str, Any]] = []
     last_known: list[dict[str, Any]] = []
     good: int = 0
-    failing: int = 0
+    failing: list[str] = []
     count: int = 0
     oldest: float | None = None
-    for st in chosen.values():
+    for entry_id, st in chosen.items():
         status, _, _ = current(st, mono)
         if status == "ok":
             good += 1
@@ -1014,7 +1014,7 @@ def alarm_rows(
                     st.last_good_ts if oldest is None else min(oldest, st.last_good_ts)
                 )
         elif status == "error":
-            failing += 1
+            failing.append(entry_id)
         for fid, card in st.cards.items():
             if status == "ok":
                 count += 1
@@ -1038,6 +1038,10 @@ def alarm_rows(
     }
     if good and good < len(chosen):
         source["partial"] = True
+    # Named, so the Alarms card can say which checks are failing: a failing
+    # entry has no alarm row of its own and must not read as "all clear".
+    if failing:
+        source["failing"] = sorted(failing)
     return {"active": active, "last_known": last_known, "source": source}
 
 
