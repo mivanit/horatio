@@ -940,6 +940,8 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
   // Append to grid
   document.querySelector('.grid').appendChild(card);
 
+  registerHistoryCard(card);
+
   // Set up event listeners
   card.querySelector('.history-close-btn').addEventListener('click', () => {
     removeHistoryCard(metric);
@@ -1071,6 +1073,7 @@ async function loadHistoryData(metric, hours, data) {
       metric === 'alarms' ? safeFetch('/api/alarms', null, 30000) : null,
     ]);
     if (historyCards.get(metric) !== entry || entry.loadSeq !== mySeq) return;
+    if (grid.ok && grid.data) entry.card.dataset.refreshedAt = Date.now();
     const box = entry.card.querySelector('.chart-container');
     if (metric === 'alarms') {
       if (current?.ok) entry.alarmCurrent = current.data;
@@ -1127,6 +1130,8 @@ async function loadHistoryData(metric, hours, data) {
     }
     return;
   }
+
+  entry.card.dataset.refreshedAt = Date.now();
 
   // Trace selections intentionally live only in the current chart. A sensor
   // that leaves the range returns with default visibility; an empty range resets

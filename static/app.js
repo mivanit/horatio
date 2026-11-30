@@ -361,22 +361,7 @@ historyLengthBtn.addEventListener('click', () => {
   // Card visibility: an X on every card, beside its history button, and the top
   // bar's Cards checklist to bring cards back.
   function addHideButton(card) {
-    const header = card.querySelector(':scope > .card-header');
-    if (!header || header.querySelector(':scope > .card-hide-btn')) return;
-    const button = document.createElement('button');
-    button.className = 'card-hide-btn';
-    button.textContent = '\u00d7';
-    button.title = 'Hide this card (Cards in the top bar shows it again)';
-    button.setAttribute('aria-label', 'Hide this card');
-    button.addEventListener('click', () => setCardShown(card.dataset.cardId, false));
-    const historyButtons = header.querySelectorAll(':scope > .history-btn');
-    if (historyButtons.length) historyButtons[historyButtons.length - 1].after(button);
-    else if (header.querySelector(':scope > .cache-info')) header.appendChild(button);
-    else {
-      // Nothing else pushes right here: sit where a history button would.
-      button.classList.add('card-hide-btn--push');
-      header.querySelector(':scope > h2').after(button);
-    }
+    setupCardControls(card, () => setCardShown(card.dataset.cardId, false));
   }
   document.querySelectorAll('.grid .card[data-card-id]').forEach(addHideButton);
   document.getElementById('cards-select').addEventListener('click', e => {
@@ -413,7 +398,7 @@ historyLengthBtn.addEventListener('click', () => {
 
   // Find card under mouse position
   function getCardAtPoint(x, y) {
-    const cards = document.querySelectorAll('.grid .card[data-card-id]');
+    const cards = document.querySelectorAll('.grid .card');
     for (const card of cards) {
       const rect = card.getBoundingClientRect();
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
@@ -482,6 +467,10 @@ historyLengthBtn.addEventListener('click', () => {
     addHideButton(card);
     card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
   };
+  globalThis.registerHistoryCard = card => {
+    setupCardControls(card);
+    card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
+  };
   globalThis.unregisterCard = cardId => {
     const at = defaultCardOrder.indexOf(cardId);
     if (at >= 0) defaultCardOrder.splice(at, 1);
@@ -538,6 +527,8 @@ async function refreshData(cacheKey, btn) {
 async function refreshDataOnce(cacheKey) {
   // Keep prior data while fetching; fast sensor cards consume this cache.
   switch (cacheKey) {
+    case 'live': await fetchData(); break;
+    case 'pluginCards': applyPluginCards(await safeFetch('/api/plugin-cards', null)); break;
     case 'gpuInfo': applyGpuInfo(await safeFetch('/api/gpu-info', [])); break;
     case 'cpuInfo': applyCpuInfo(await safeFetch('/api/cpu-info', {})); break;
     case 'systemInfo': {
@@ -572,36 +563,29 @@ async function refreshDataOnce(cacheKey) {
   }
 }
 
-// Set up refresh button handlers
-document.querySelectorAll('.refresh-btn').forEach(btn => {
-  btn.addEventListener('click', (e) => {
-    e.preventDefault();
-    const cacheKey = btn.dataset.refresh;
-    if (cacheKey) {
-      refreshData(cacheKey, btn);
-    }
-  });
+// Set up refresh button handlers (delegated for dynamically added cards).
+document.addEventListener('click', e => {
+  const btn = e.target.closest?.('.refresh-btn[data-refresh]');
+  if (btn) { e.preventDefault(); refreshData(btn.dataset.refresh, btn); }
 });
 
-// Update cache timestamps periodically
+const coreSortButton = document.getElementById('cpu-cores-sort');
+coreSortButton.addEventListener('click', () => {
+  cpuCoresSorted = !cpuCoresSorted;
+  lsSet('cpuCoresSorted', String(cpuCoresSorted));
+  renderCpuCores();
+});
+renderCpuCores();
+
+// Source snapshot ages stay visible in their cards; the toolbar reports fetch age.
 const cacheDisplayInterval = setInterval(() => {
-  Object.keys(dataCache).forEach(key => {
-    const cardMap = {
-      gpuInfo: 'gpu-info',
-      cpuInfo: 'cpu-info',
-      systemInfo: 'system-info',
-      drives: 'drive-usage',
-      processes: 'processes',
-      ipInfo: 'ip-info',
-      mail: 'mail',
-      services: 'services'
-      // not storageHealth: the hardware card's header shows the SNAPSHOT's age
-      // (renderHardware), which this fetch-age ticker would overwrite every second.
-    };
-    const cardId = cardMap[key];
-    if (cardId) {
-      updateCacheDisplay(cardId, key);
-    }
+  document.querySelectorAll('.card-toolbar').forEach(toolbar => {
+    const card = toolbar.parentElement;
+    const key = toolbar.querySelector('.refresh-btn')?.dataset.refresh;
+    const at = card.dataset.refreshedAt || (key === 'live'
+      ? cardStatus[card.dataset.cardId]?.lastSuccess : dataCache[key]?.lastUpdate);
+    const time = toolbar.querySelector('.cache-time');
+    if (time) { time.textContent = formatTimeAgo(at ? Number(at) : null); time.title = 'Last successful refresh'; }
   });
 }, 1000);
 

@@ -107,7 +107,7 @@ function renderHardware(data) {
   valueEl.className = 'value ' + (criticalCount ? 'text-error' : alarms.length ? 'text-warning' :
     stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 'text-warning' :
     stateAbsent || sensorsAbsent || reviewed.length ? '' : 'text-success');
-  document.querySelector('#hardware-card .cache-time').textContent = ageText;
+  document.querySelector('#hardware-card .snapshot-time').textContent = ageText;
 
   // Issues: alarms in red, then the collector's info notes in grey. A stale
   // snapshot means the alarm list is unknown, not clear: never say "no alarms".
@@ -437,7 +437,7 @@ function resetHardwareHeader() {
   const valueEl = document.getElementById('hardware-value');
   valueEl.textContent = '--';
   valueEl.className = 'value';
-  document.querySelector('#hardware-card .cache-time').textContent = '';
+  document.querySelector('#hardware-card .snapshot-time').textContent = '';
 }
 
 // Services card. `data` is /api/services: each config.json http_targets entry
@@ -869,17 +869,20 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
 
 // Only known CPU packages and discrete GPU boards contribute to the fallback.
 // Duplicate meters for one component use the larger reading, never their sum.
-function powerWarningWatts(rows, total) {
-  if (total) return total.value;
+function powerComponents(rows) {
   const parts = new Map();
   for (const row of rows) {
     if (!Number.isFinite(row.value) || row.value < 0 || row.role !== 'reading') continue;
     const cpu = ['rapl', 'hwmon'].includes(row.source) && /^CPU(?:\s+(\d+))?(?:\s*\([^)]*\))?$/.exec(row.label);
     const gpu = row.source === 'nvidia' && /^GPU\s+(\d+)$/.exec(row.label);
     const key = cpu ? `cpu:${cpu[1] || '0'}` : gpu ? `gpu:${row.gpu_index ?? gpu[1]}` : null;
-    if (key) parts.set(key, Math.max(parts.get(key) || 0, row.value));
+    if (key && (!parts.has(key) || parts.get(key).value < row.value)) parts.set(key, row);
   }
-  return [...parts.values()].reduce((sum, value) => sum + value, 0);
+  return [...parts.values()];
+}
+
+function powerWarningWatts(rows, total) {
+  return total ? total.value : powerComponents(rows).reduce((sum, row) => sum + row.value, 0);
 }
 
 function renderPowerReadings(rows) {
@@ -890,14 +893,24 @@ function renderPowerReadings(rows) {
   totals.sort((a, b) => Number(a.source !== 'bmc') - Number(b.source !== 'bmc') || (String(a.id || a.label) < String(b.id || b.label) ? -1 : String(a.id || a.label) > String(b.id || b.label) ? 1 : 0));
   const total = totals[0];
   const psu = thresholds.power_psu_watts || null, warning = thresholds.power_warn_fraction ?? 0.8;
-  const max = thresholds.power_max_watts || Math.max(psu || 0, ...rows.map(row => Number.isFinite(row.value) ? row.value : 0), 50) * 1.1;
-  setHtml(document.getElementById('power-bar'), rows.map(row => {
-    const known = Number.isFinite(row.value), label = measurementDisplayLabel(row);
+  let parts = powerComponents(rows);
+  const componentWatts = parts.reduce((sum, row) => sum + row.value, 0);
+  // Inconsistent/overlapping samples cannot be shown as a measured breakdown.
+  if (total) parts = componentWatts > total.value ? [total]
+    : [...parts, { label: 'Other / unattributed', value: total.value - componentWatts }];
+  const max = Math.max(thresholds.power_max_watts || psu || 50, total?.value || componentWatts);
+  const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
+  const label = row => row.id ? measurementDisplayLabel(row) : row.label;
+  const visible = parts.filter(row => row.value > 0);
+  setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
+    `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
+  ).join('') + '</div><div class="power-legend">' + visible.map((row, i) =>
+    `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
+  ).join('') + '</div>' + (!total ? '<div class="power-meta">Measured components · whole-machine total unavailable</div>' : ''));
+  setHtml(document.getElementById('power-readings'), rows.map(row => {
     const detail = [row.source, row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
-    return `<div class="drive-usage-item" title="${escapeHtml(row.id || row.label)}"><div class="drive-usage-header"><span>${escapeHtml(label)}</span><span>${known ? row.value.toFixed(0) : '--'} W</span></div>`
-      + `<div class="power-bar"><div class="power-seg" style="background:${getCssColor('--color-upload')};width:${known ? Math.max(0, Math.min(100, row.value / max * 100)) : 0}%"></div></div>`
-      + `<div class="mail-muted">${escapeHtml(detail)}</div></div>`;
-  }).join('') + '<div class="power-meta">Readings may overlap and are not summed.</div>');
+    return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(measurementDisplayLabel(row))}</span><span>${Number.isFinite(row.value) ? row.value.toFixed(0) : '--'} W</span></div><div class="mail-muted">${escapeHtml(detail)}</div></div>`;
+  }).join('') + (total && componentWatts > total.value ? '<p>Component readings exceed the whole-machine meter; showing that meter alone.</p>' : ''));
   const value = document.getElementById('power-value');
   value.textContent = total ? `${Math.round(total.value)} W${psu ? ` (${(total.value / psu * 100).toFixed(0)}%)` : ''}` : 'Total unavailable';
   const warningWatts = powerWarningWatts(rows, total);

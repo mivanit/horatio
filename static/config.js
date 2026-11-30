@@ -639,8 +639,6 @@ function hideUnavailableCards() {
   if (services) services.style.display = servicesConfigured() ? '' : 'none';
   if (!servicesConfigured()) delete cardStatus.services;
   if (availableEndpoints === null) return;
-  const deviceActivity = document.getElementById('physical-drive-activity');
-  if (deviceActivity) deviceActivity.style.display = availableEndpoints.has('/disk-io') ? '' : 'none';
 
   for (const [cardId, deps] of Object.entries(CARD_ENDPOINT_DEPS)) {
     const allAvailable = deps.every(ep => availableEndpoints.has(ep));

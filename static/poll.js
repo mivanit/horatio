@@ -462,29 +462,8 @@ async function fetchDataOnce() {
     // Per-CPU cores
     const cpuCoresValueEl = document.getElementById('cpu-cores-value');
     if (percpu.ok && Array.isArray(percpu.data) && percpu.data.length > 0) {
-      const coreCount = percpu.data.length;
-      const hideLabels = coreCount > 32;
-
-      // Create array of {index, value} pairs
-      let coreData = percpu.data.map((core, i) => ({
-        index: i,
-        value: core.total || 0
-      }));
-
-      // Sort by usage descending if >32 cores
-      if (hideLabels) {
-        coreData.sort((a, b) => b.value - a.value);
-      }
-
-      const labels = coreData.map(c => c.index.toString());
-      const values = coreData.map(c => c.value);
-      const colors = values.map(v => getCoreColor(v));
-
-      charts.cpuCores.data.labels = labels;
-      charts.cpuCores.data.datasets[0].data = values;
-      charts.cpuCores.data.datasets[0].backgroundColor = colors;
-      charts.cpuCores.options.scales.x.ticks.display = !hideLabels;
-      charts.cpuCores.update();
+      renderCpuCores(percpu.data);
+      const values = percpu.data.map(core => core.total || 0);
 
       cpuCoresValueEl.style.color = '';
       cpuCoresValueEl.textContent = percpu.data.length + ' cores';
@@ -747,7 +726,7 @@ async function fetchDataOnce() {
     const power = readings.filter(row => row.metric === 'power');
     const sensorsAge = sensorsAgeText();
     ['fans-card', 'temps-card', 'power-card'].forEach(id => {
-      const el = document.querySelector(`#${id} .cache-time`);
+      const el = document.querySelector(`#${id} .snapshot-time`);
       if (el) el.textContent = sensorsAge;
     });
 

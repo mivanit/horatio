@@ -1,6 +1,106 @@
 // Shared dashboard constants and the cards that show one snapshot: load, CPU,
 // GPU, system, IP, mail, Drive Health, ZFS and Drives. Hardware hints too.
 
+const CARD_HELP = {
+  mail: 'Newest local system-mail subjects. Read full messages with mail(1) on the server. Mail is separate from hardware alarms.',
+  disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
+  'disk-drives': 'Read and write rates for each selected physical device. Solid lines show reads; dashed lines show writes. Device identities are independent of mount points.',
+  'drive-health': 'SMART health and self-test evidence for each physical drive. Test ages are lower bounds in powered-on days, not calendar days. Horatio reports tests; it never starts them. Last-observed evidence is not a current reading.',
+  power: 'The bar shows distinct CPU/GPU components and, when a whole-machine meter is available, its remaining unattributed power. Overlapping meters and PSU inputs are never added together. All meter readings are listed below.',
+  'drive-usage': 'Filesystem capacity and independently measured filesystem I/O. ZFS datasets share pool space; pool capacity is shown on ZFS Pools.',
+  network: 'Traffic across the selected interfaces. Overlapping virtual interfaces are excluded from the total unless explicitly selected.',
+  'cpu-cores': 'Utilization per logical CPU core. Toggle between core number and highest usage; labels and tooltips always identify the original core.',
+};
+
+// The same two-row layout for static, plugin and history cards. Move existing
+// controls so their listeners, IDs and availability rules remain intact.
+function setupCardControls(card, closeAction) {
+  if (card.querySelector(':scope > .card-toolbar')) return;
+  const header = card.querySelector(':scope > .card-header');
+  if (!header) return;
+  const name = header.querySelector('h2')?.firstChild?.textContent.trim() || 'Card';
+  const toolbar = document.createElement('div');
+  toolbar.className = 'card-toolbar';
+  const left = document.createElement('div'), right = document.createElement('div');
+  left.className = 'card-controls-left'; right.className = 'card-controls-right';
+  toolbar.append(left, right);
+  const drag = card.querySelector('.drag-handle') || document.createElement('div');
+  drag.className = 'drag-handle'; drag.title = 'Drag to reorder';
+  left.appendChild(drag);
+  header.querySelectorAll('.history-btn').forEach(button => left.appendChild(button));
+  const close = card.querySelector('.history-close-btn') || document.createElement('button');
+  if (!close.classList.contains('history-close-btn')) {
+    close.className = 'card-hide-btn'; close.textContent = '×';
+    close.title = 'Hide card; show it again from Cards';
+    close.addEventListener('click', closeAction);
+  }
+  close.setAttribute('aria-label', `Close ${name}`);
+  left.appendChild(close);
+  const info = document.createElement('button');
+  info.className = 'card-info-btn'; info.textContent = 'ⓘ';
+  info.title = `About ${name}`; info.setAttribute('aria-label', info.title);
+  info.setAttribute('aria-expanded', 'false');
+  const panel = document.createElement('div');
+  panel.className = 'card-info-panel'; panel.hidden = true;
+  panel.id = `info-${card.dataset.cardId || card.dataset.historyId}`;
+  info.setAttribute('aria-controls', panel.id);
+  const existingInfo = header.querySelector('.info-icon');
+  const explanation = document.createElement('p');
+  explanation.textContent = existingInfo?.title || CARD_HELP[card.dataset.cardId]
+    || (card.dataset.historyMetric ? 'Recorded observations. Change the time range and use the legend to select traces. Missing readings remain gaps.'
+      : 'Current readings. History opens recorded observations when available. Refresh requests the latest available data.');
+  existingInfo?.remove(); panel.appendChild(explanation);
+  card.querySelectorAll('.card-note').forEach(note => panel.appendChild(note));
+  info.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    info.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  left.appendChild(info);
+  let cache = header.querySelector('.cache-info');
+  if (!cache) {
+    cache = document.createElement('div'); cache.className = 'cache-info';
+    cache.innerHTML = '<span class="cache-time"></span>';
+    const refresh = header.querySelector('.history-refresh-btn') || document.createElement('button');
+    if (!refresh.classList.contains('history-refresh-btn')) {
+      refresh.className = 'refresh-btn'; refresh.textContent = '↻'; refresh.dataset.refresh = card.dataset.cardId === 'zfs' ? 'storageHealth' : 'live';
+    }
+    cache.appendChild(refresh);
+  } else if (!cache.querySelector('button')) {
+    const refresh = document.createElement('button');
+    refresh.className = 'refresh-btn'; refresh.textContent = '↻'; refresh.dataset.refresh = card.classList.contains('plugin-card') ? 'pluginCards' : 'live';
+    cache.appendChild(refresh);
+  }
+  const sourceAge = cache.querySelector('.cache-time');
+  if (sourceAge && ['drive-health', 'hardware', 'temps', 'fans', 'power'].includes(card.dataset.cardId)) {
+    sourceAge.className = 'snapshot-time';
+    header.appendChild(sourceAge);
+    const refreshAge = document.createElement('span'); refreshAge.className = 'cache-time';
+    cache.prepend(refreshAge);
+  }
+  cache.querySelector('button')?.setAttribute('aria-label', `Refresh ${name}`);
+  right.appendChild(cache);
+  card.insertBefore(toolbar, header);
+  header.after(panel);
+}
+
+let cpuCoreRows = [];
+let cpuCoresSorted = lsGet('cpuCoresSorted') === 'true';
+function renderCpuCores(rows = cpuCoreRows) {
+  cpuCoreRows = rows;
+  const ordered = rows.map((core, index) => ({ index, value: Number.isFinite(core.total) ? core.total : null }));
+  if (cpuCoresSorted) ordered.sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || a.index - b.index);
+  charts.cpuCores.data.labels = ordered.map(core => String(core.index));
+  charts.cpuCores.data.datasets[0].data = ordered.map(core => core.value);
+  charts.cpuCores.data.datasets[0].backgroundColor = ordered.map(core => getCoreColor(core.value));
+  charts.cpuCores.options.scales.x.ticks.display = rows.length <= 32;
+  charts.cpuCores.update();
+  const toggle = document.getElementById('cpu-cores-sort');
+  if (toggle) {
+    toggle.textContent = cpuCoresSorted ? 'Highest usage' : 'Core order';
+    toggle.setAttribute('aria-pressed', String(cpuCoresSorted));
+  }
+}
+
 // Load threshold constant
 const LOAD_WARN_THRESHOLD = 0.7;
 
@@ -233,8 +333,7 @@ function renderMail(data) {
     // A malformed message is reported, never skipped: the spool itself is still
     // readable with mail(1), so say how.
     const detail = data.detail ? `: ${escapeHtml(data.detail)}` : '';
-    html = `<div class="info-item text-error">Cannot read ${escapeHtml(data.path || 'the mail spool')}${detail}</div>` +
-      '<div class="info-item mail-muted">read it directly: mail(1) on the server</div>';
+    html = `<div class="info-item text-error">Cannot read ${escapeHtml(data.path || 'the mail spool')}${detail}</div>`;
     errored = true;
   } else if (count === 0) {
     html = '<div class="info-item text-success">No mail</div>';
@@ -256,7 +355,7 @@ function renderMail(data) {
     html = `<div class="info-item">
       <div class="${unreadable ? 'text-error' : ''}">${countLine}</div>
       ${lines}
-      <div class="mail-line mail-muted">read the full text: mail(1) on the server</div>
+
     </div>`;
     if (unreadable > 0) errored = true;
   }
@@ -314,7 +413,7 @@ function sensorsAgeText() {
 function renderDriveHealth(data) {
   const content = document.getElementById('drive-health-content');
   const collector = 'horatio-collect.timer';
-  const ageEl = document.querySelector('#drive-health-card .cache-time');
+  const ageEl = document.querySelector('#drive-health-card .snapshot-time');
 
   if (data?.status === 'missing' && !data.physical_drives?.length) {
     setHtml(content, `<div class="info-item mail-muted">${data.expected === false ? 'Hardware collector not configured.' : `No health snapshot yet; is ${collector} installed?`}</div>`);
@@ -361,7 +460,7 @@ function renderDriveHealth(data) {
     const tempReading = rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
     const temp = tempReading && Number.isFinite(tempReading.value)
       ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
-    const usage = `<span id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
+    const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
     const model = [d.model, d.size_bytes ? gb(d.size_bytes) : ''].filter(Boolean).join(' · ');
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
     // and the collector's notes about this drive ("no self-test on record").
@@ -370,15 +469,19 @@ function renderDriveHealth(data) {
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
     const tests = d.self_tests;
+    let testSummary = '';
     if (tests) {
       const last = tests.last_long || tests.last_successful_long;
-      const testLabel = tests.last_long || !tests.last_successful_long ? 'Last long test' : 'Last observed successful long test';
-      const age = Number.isFinite(tests.age_powered_hours) ? `at least ${(tests.age_powered_hours / 24).toFixed(1)} powered days since successful long test` : 'successful long-test age unknown';
-      const policy = tests.max_days === null ? 'overdue warning disabled' : `limit ${tests.max_days}d`;
-      sub.push(escapeHtml(`${old ? 'At last observation — ' : ''}${testLabel}: ${last?.result || (tests.empty ? 'none recorded' : 'unavailable')}; ${age}${tests.overdue ? ' · OVERDUE' : ''} (${policy})`));
-      if (tests.in_progress) sub.push(old ? 'Self-test was in progress' : 'Self-test in progress');
+      const result = last?.result || (tests.empty ? 'none recorded' : 'unavailable');
+      const age = Number.isFinite(tests.age_powered_hours) ? `≥${(tests.age_powered_hours / 24).toFixed(1)} d` : 'Unknown';
+      const limit = tests.max_days === null ? 'Off' : Number.isFinite(tests.max_days) ? `${tests.max_days} d` : 'Unknown';
+      const resultClass = old ? 'hw-pill-muted' : result === 'passed' ? 'hw-pill-ok' : result === 'failed' ? 'hw-pill-bad' : 'hw-pill-muted';
+      testSummary = `<dl class="drive-tests"><div><dt>${old ? 'Last observed test' : tests.last_long ? 'Last long test' : 'Observed long test'}</dt><dd>${pill(resultClass, result)}</dd></div>`
+        + `<div><dt>Since long test passed</dt><dd title="Lower bound in powered-on days, not calendar days">${age} <small>powered</small></dd></div>`
+        + `<div><dt>Due after</dt><dd>${limit}${tests.overdue ? ' ' + pill(old ? 'hw-pill-muted' : 'hw-pill-bad', old ? 'was overdue' : 'overdue') : ''}</dd></div>`
+        + (tests.in_progress ? `<div><dt>Self-test</dt><dd>${pill('hw-pill-muted', old ? 'Was running' : 'Running')}</dd></div>` : '') + '</dl>';
       if (tests.overdue && !old) bad++;
-    } else if (!d.standby) sub.push('Self-test evidence unavailable');
+    } else if (!d.standby) testSummary = '<div class="drive-tile-sub">Self-test evidence unavailable</div>';
     if (d.grown_defect_list != null) {
       // SAS: sectors remapped since the factory, against the baseline recorded in the
       // collector's config; the alarm (and the red) is growth past that baseline.
@@ -396,6 +499,7 @@ function renderDriveHealth(data) {
         `<span class="drive-tile-model" title="${escapeHtml(model)}">${escapeHtml(model)}</span>` +
         `<span>${temp}</span><span>${usage}</span><span>${verdict}</span>` +
       `</div>` +
+      testSummary +
       (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
       `</div>`;
   });

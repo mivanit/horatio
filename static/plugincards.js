@@ -129,7 +129,7 @@ function pluginCardShell(card) {
   const history = card.history === true && card.id.includes('.')
     ? `<button class="history-btn" data-history-metric="${escapeHtml(domId)}" aria-label="History">H</button>` : '';
   el.innerHTML = '<div class="drag-handle"></div><div class="card-header"><h2></h2>' + history +
-    '<span class="value plugin-card-value">--</span><div class="cache-info"><span class="cache-time"></span></div></div>' +
+    '<span class="value plugin-card-value">--</span><span class="snapshot-time"></span><div class="cache-info"><span class="cache-time"></span></div></div>' +
     '<div class="info-content plugin-card-body"></div>';
   return el;
 }
@@ -156,7 +156,7 @@ function renderPluginCard(card) {
   const historyBtn = el.querySelector('.history-btn');
   if (historyBtn) historyBtn.title = `Show ${title} history`;
   if (HISTORY_METRICS[domId]) HISTORY_METRICS[domId].name = title;
-  el.querySelector('.cache-time').textContent = pluginCardAgeText(card.ts);
+  el.querySelector('.snapshot-time').textContent = pluginCardAgeText(card.ts);
   const valueEl = el.querySelector('.plugin-card-value');
   const body = el.querySelector('.plugin-card-body');
 
