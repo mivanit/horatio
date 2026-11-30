@@ -88,8 +88,10 @@ Changes since 0.4.0, in short; the full list is under Changes.
   A saved token is kept only when the server's scheme, host and port are
   unchanged.
 - `./install.sh` offers the setup until it is done, and says plainly when setup
-  fails: the install stopped before the service was written or restarted, and
-  how to rerun it.
+  fails: the code and Python packages are updated, but the service was not
+  rewritten or restarted. Its y/n questions take a whole answer, `y` or `n`;
+  anything else (Enter, "yes", a typo) stops the install with an error instead of
+  being read as "no" or spilling into the next question.
 
 #### Alarms
 

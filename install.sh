@@ -148,12 +148,22 @@ apt_or_tell() {   # <package>
         return 1
     fi
 }
+# A whole-line answer, y or n in either case; anything else (Enter, "yes", a typo)
+# stops the install, so a stray answer is never taken for this or a later question.
+yes_no() {   # <question>: succeeds on y, fails on n
+    local answer=""
+    read -r -p "$1 [y/n] " answer || true
+    case "$answer" in
+        [Yy]) return 0 ;;
+        [Nn]) return 1 ;;
+    esac
+    echo "Error: answer y or n (got '$answer'). The install stopped; rerun the installer." >&2
+    exit 1
+}
 if [ "$OPTIONAL" = 1 ]; then
     if ! command -v nethogs > /dev/null; then
         echo "=== Optional: the Network Processes card needs nethogs ==="
-        read -p "Install nethogs? [y/N] " -n 1 -r
-        echo ""
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
+        if yes_no "Install nethogs?"; then
             apt_or_tell nethogs
         else
             echo "Skipped: the Network Processes card will show an error (offered again next run; --no-optional silences it)."
@@ -161,9 +171,7 @@ if [ "$OPTIONAL" = 1 ]; then
     fi
     if ! command -v pidstat > /dev/null; then
         echo "=== Optional: the Disk I/O Processes card needs sysstat (pidstat) ==="
-        read -p "Install sysstat? [y/N] " -n 1 -r
-        echo ""
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
+        if yes_no "Install sysstat?"; then
             apt_or_tell sysstat
         else
             echo "Skipped: the Disk I/O Processes card will show an error (offered again next run; --no-optional silences it)."
@@ -223,17 +231,15 @@ uv sync --project "$SCRIPT_DIR" --locked --link-mode copy
 # Before the restart below, so the service starts with the new settings.
 if [ "$OPTIONAL" = 1 ] && [ ! -e "$SCRIPT_DIR/notify.json" ]; then
     echo "=== Optional: alarm notifications on your phone (ntfy; docs/notifications.md) ==="
-    read -p "Set them up now? [y/N] " -n 1 -r
-    echo ""
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
+    if yes_no "Set them up now?"; then
         # A refused answer or a crash stops the install here, before the unit is
         # written and the service restarted: say so, rather than end on setup's
         # own message as if only notifications were affected.
         if ! "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/python/server.py" --setup-notify; then
             echo "" >&2
-            echo "Error: notification setup failed (see above). The install STOPPED here:" >&2
-            echo "  the service was not written or restarted." >&2
-            echo "  Rerun ./install.sh (answer N to skip notifications)." >&2
+            echo "Error: notification setup failed (see above). The install stopped here:" >&2
+            echo "  the code and Python packages are updated, but the service file was not" >&2
+            echo "  rewritten and the service was not restarted. Rerun the installer." >&2
             exit 1
         fi
     else
