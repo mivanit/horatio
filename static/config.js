@@ -252,8 +252,12 @@ function updateConnectionStatus() {
   const working = cards.filter(([, s]) => s.ok).length;
   const total = cards.length;
 
-  // With every card hidden there is nothing failing, so that is not "Disconnected".
-  if (working === 0 && total > 0) {
+  // Hidden cards cannot tell us whether the backend is reachable.
+  if (total === 0) {
+    statusText.textContent = 'No cards shown';
+    statusText.style.color = COLORS.muted;
+    spinner.style.borderTopColor = COLORS.muted;
+  } else if (working === 0) {
     statusText.textContent = 'Disconnected';
     statusText.style.color = COLORS.errorLight;
     spinner.style.borderTopColor = COLORS.errorLight;

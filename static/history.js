@@ -1389,6 +1389,7 @@ document.getElementById('history-default-time-btn')?.addEventListener('click', (
         if (input) input.value = val;
         loadHistoryData(metric, val);
       }
+      saveHistoryCards();
     },
     custom: { type: 'number', min: 0.1, max: 8760, placeholder: 'hours' },
   });

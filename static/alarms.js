@@ -65,6 +65,8 @@ function hardwareAlarms(data) {
     serverStatus: fresh ? current.sources.dashboard.partial ? 'partial' : current.sources.dashboard.status : 'unavailable',
     // A failing plugin has no alarm row: its check is unknown, never clear.
     pluginsFailing: fresh ? current.sources.plugin_cards?.failing || [] : [],
+    pluginStatus: fresh && current.sources.plugin_cards
+      ? current.sources.plugin_cards.partial ? 'partial' : current.sources.plugin_cards.status : null,
     rows: fresh ? hardware(current.active).map(item => ({ text: item.text, source: item.source, item })) : [],
     unchecked: fresh ? hardware(current.held) : [], reviewed: fresh ? hardware(current.reviewed) : [],
     lastKnown: hardware([...(current.last_known || []), ...(!fresh ? [...current.active, ...current.held, ...current.reviewed].map(row =>
@@ -91,6 +93,7 @@ function renderHardware(data) {
   const sensorsAbsent = sensor.status === 'missing' && sensor.expected === false;
   const sensorsUnknown = sensor.status !== 'ok' && !sensorsAbsent;
   const pluginsFailing = view.pluginsFailing || [];  // the legacy view has none
+  const pluginsUnknown = pluginsFailing.length > 0 || (view.pluginStatus != null && view.pluginStatus !== 'ok');
   const ageText = stateKnown ? snapshotAgeText(state) : '';
   const alarms = rows.map(row => row.text);
   // A row with warning severity (ZFS capacity, a plugin card at warning) is
@@ -106,10 +109,11 @@ function renderHardware(data) {
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
     stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
     pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
+    pluginsUnknown ? `plugin checks ${view.pluginStatus || 'unavailable'}` :
     reviewed.length ? `${reviewed.length} reviewed` :
     stateAbsent || sensorsAbsent ? 'no detected issues' : 'all clear';
   valueEl.className = 'value ' + (criticalCount ? 'text-error' : alarms.length ? 'text-warning' :
-    stateUnknown || stale || serverUnknown || sensorsUnknown || pluginsFailing.length || unchecked.length || uncertain ? 'text-warning' :
+    stateUnknown || stale || serverUnknown || sensorsUnknown || pluginsUnknown || unchecked.length || uncertain ? 'text-warning' :
     stateAbsent || sensorsAbsent || reviewed.length ? '' : 'text-success');
   document.querySelector('#hardware-card .snapshot-time').textContent = ageText;
 
@@ -175,7 +179,8 @@ function renderHardware(data) {
   });
   persistence.forEach(error => issues.push(hwRow('text-warning', `Alarm history degraded: ${error}`)));
   if (pluginsFailing.length) issues.push(hwRow('text-warning', `Plugin check${pluginsFailing.length === 1 ? '' : 's'} failing: ${pluginsFailing.join(', ')}; see the plugin card for why`));
-  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && !pluginsFailing.length && alarms.length === 0 && unchecked.length === 0 && !uncertain) {
+  else if (pluginsUnknown) issues.push(hwRow('text-warning', `Plugin checks ${view.pluginStatus || 'unavailable'}`));
+  if (stateKnown && !stale && !serverUnknown && !sensorsUnknown && !sensorsAbsent && !pluginsUnknown && alarms.length === 0 && unchecked.length === 0 && !uncertain) {
     issues.push(reviewed.length ? hwRow('hw-note', 'No unreviewed issues') : hwRow('text-success', 'no alarms'));
   }
   info.filter(i => !/^(sd[a-z]+|nvme\d+n\d+):/.test(i)).forEach(i => issues.push(hwRow('hw-note', i)));
@@ -237,7 +242,7 @@ function renderHardware(data) {
   // A critical alarm is red; warning alarms only, or a stale snapshot (alarms
   // unknown, not clear), are orange.
   updateCardCritical('hardware', criticalCount > 0);
-  updateCardWarning('hardware', (alarms.length && !criticalCount) || stateUnknown || stale || serverUnknown || sensorsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
+  updateCardWarning('hardware', (alarms.length && !criticalCount) || stateUnknown || stale || serverUnknown || sensorsUnknown || pluginsUnknown || unchecked.length || uncertain ? 1 : 0, 0);
 }
 
 // Explicit retirement is for intentionally removed devices, not temporary
@@ -916,7 +921,7 @@ function renderPowerReadings(rows) {
   // say so rather than show an empty bar under a "measured components" caption.
   if (!visible.length) {
     setHtml(document.getElementById('power-bar'),
-      '<div class="power-meta">No per-part breakdown for these readings; they are listed in this card\'s info panel.</div>');
+      '<div class="power-meta">No per-part breakdown; individual readings are listed below.</div>');
   } else setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
     `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
   ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '')

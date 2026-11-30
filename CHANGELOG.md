@@ -5,6 +5,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- The global history range now persists for open charts. Alarms warns for pending
+  or partial plugin checks and applies its warning border for plugin-only
+  failures. With every card hidden, the status says “No cards shown” rather than
+  claiming connectivity. Power breakdown help points to the readings below it.
+
 - Python: the default `history.max_read_mb` is now 128 MiB (was 64), so a busy
   box's 24 h charts, at about 40 KiB per record, are no longer cut to about
   13 h. A long-range request can take about twice the memory it did. Lua stays

@@ -443,7 +443,7 @@ function testCardVisibility() {
   // A failing card that is hidden does not degrade the connection status.
   const dom = makeDOM(['status', 'status-text', 'spinner', 'status-tooltip']);
   dom.elements.get('status').querySelector = selector => dom.elements.get(selector.slice(1));
-  const status = vm.createContext({ ...dom, isConnected: true, COLORS: { success: 'green', errorLight: 'red', partial: 'orange' },
+  const status = vm.createContext({ ...dom, isConnected: true, COLORS: { success: 'green', errorLight: 'red', partial: 'orange', muted: 'gray' },
     cardStatus: { cpu: { ok: true }, swap: { ok: false } } });
   evaluate(status, between(config, 'function updateConnectionStatus', '// Something is actually bad'));
   status.updateConnectionStatus();
@@ -457,7 +457,11 @@ function testCardVisibility() {
   assert.equal(dom.elements.get('status-text').textContent, 'Partial (1/2)', 'showing the card again restores its status');
   evaluate(status, "userHiddenCards.add('cpu'); userHiddenCards.add('swap')");
   status.updateConnectionStatus();
-  assert.equal(dom.elements.get('status-text').textContent, 'Connected', 'with every card hidden nothing is failing');
+  assert.equal(dom.elements.get('status-text').textContent, 'No cards shown');
+  status.cardStatus.cpu.ok = false;
+  status.updateConnectionStatus();
+  assert.equal(dom.elements.get('status-text').textContent, 'No cards shown', 'hidden failures do not imply connectivity');
+  assert.equal(dom.elements.get('status-text').style.color, 'gray');
 }
 
 async function testFetchBodyTimeout() {
@@ -1319,7 +1323,7 @@ function testPowerFromHwmonAndTotals() {
   context.sensors.data = context.sensors.data.filter(s => s.type !== 'power');
   context.tickTemps();
   assert(bar().includes('No per-part breakdown') && !bar().includes('class="power-bar"'), bar());
-  assert(meters().includes('PS1 Input Power'), 'the reading is still in the info panel');
+  assert(meters().includes('PS1 Input Power'), 'the individual reading remains on the card');
   context.sensors.data.find(s => s.type === 'fan_speed').id = '@platform/controller0/acme/fan1';
   context.tickTemps();
   assert.deepEqual(plain(context.charts.fans.data.labels), ['f71889ed fan1']);
@@ -1422,7 +1426,7 @@ async function testPausedStatus() {
     const completed = new Promise(resolve => { finish = resolve; });
     const context = vm.createContext({ ...dom, isConnected: true, dashboardReady: true, pollingInterval: 1, slowPollingInterval: 2,
       disconnectTime: null, clearInterval() {}, cardStatus: { cpu: { ok } },
-      COLORS: { success: 'green', errorLight: 'red', partial: 'orange' },
+      COLORS: { success: 'green', errorLight: 'red', partial: 'orange', muted: 'gray' },
       async fetchDataOnce() { await completed; context.updateConnectionStatus(); },
     });
     evaluate(context,
@@ -1453,7 +1457,7 @@ async function testStartupPolling() {
     const context = vm.createContext({
       ...dom, isConnected: true, dashboardReady: false, pollingInterval: null, slowPollingInterval: null, disconnectTime: null,
       pollInterval: 2000, SLOW_POLL_INTERVAL: 30000, historyLength: 3,
-      COLORS: { success: 'green', errorLight: 'red', partial: 'orange' }, cardStatus: { cpu: { ok: true } },
+      COLORS: { success: 'green', errorLight: 'red', partial: 'orange', muted: 'gray' }, cardStatus: { cpu: { ok: true } },
       dataCache: Object.fromEntries(['drives', 'processes', 'networkProcesses', 'diskProcesses', 'cpuInfo', 'systemInfo', 'gpuInfo']
         .map(key => [key, { data: [], lastUpdate: 1 }])),
       charts: Object.fromEntries(['cpu', 'cpuCoresSpread', 'mem', 'swap', 'net', 'disk', 'gpu', 'gpuMem', 'ping', 'diskDrives', 'netInterfaces']
@@ -3083,7 +3087,8 @@ function testFailingPluginNotClear() {
   context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   context.hwHint = () => '';
   context.updateCardCritical = () => {};
-  context.updateCardWarning = () => {};
+  let warning = false;
+  context.updateCardWarning = (id, value) => { if (id === 'hardware') warning = !!value; };
   context.document.querySelector = () => context.elements.get('snapshot-age');
   evaluate(context, between(app, 'function legacyHardwareAlarms', '// Polling: the slow poll') +
     between(app, 'function backupService', '// The sensors snapshot'));
@@ -3097,12 +3102,24 @@ function testFailingPluginNotClear() {
   const html = () => context.elements.get('hardware-content').innerHTML;
   context.renderHardware({});
   assert.equal(value().textContent, '1 plugin failing');
+  assert(warning, 'a plugin-only failure sets the card warning');
   assert(value().className.includes('text-warning'));
   assert(html().includes('Plugin check failing: ups') && !html().includes('no alarms'));
   delete current.sources.plugin_cards.failing;
   current.sources.plugin_cards.status = 'ok';
   context.renderHardware({});
   assert.equal(value().textContent, 'all clear');
+  assert(!warning, 'a recovered plugin removes the warning');
+  for (const source of [{ status: 'pending' }, { status: 'ok', partial: true }, { status: 'error' }]) {
+    current.sources.plugin_cards = source;
+    context.renderHardware({});
+    assert.equal(value().textContent, `plugin checks ${source.partial ? 'partial' : source.status}`);
+    assert(warning && !html().includes('no alarms'), 'unknown plugin checks cannot appear clear');
+  }
+  delete current.sources.plugin_cards;
+  context.renderHardware({});
+  assert.equal(value().textContent, 'all clear', 'no configured plugin source needs no warning');
+  assert(!warning);
 }
 
 async function testPostActionRefreshQueue() {
@@ -3355,6 +3372,33 @@ function testSavedHistoryCards() {
   }
 }
 
+function testGlobalHistoryRangeSaved() {
+  const store = {}, inputs = [{ value: '24' }, { value: '6' }];
+  let click, select;
+  const context = vm.createContext({
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    defaultHistoryHours: 24, HISTORY_TIME_RANGES: [], HISTORY_METRICS: { cpu: {}, mem: {} },
+    historyMetricAvailable: () => true, loadHistoryData() {},
+    historyCards: new Map(['cpu', 'mem'].map((metric, i) => [metric, {
+      card: { querySelector: selector => selector === '.history-range-input' ? inputs[i] : null },
+      unitType: 'percent', mode: '',
+    }])),
+    document: { getElementById: () => ({ addEventListener: (_, callback) => { click = callback; } }) },
+    createDropdownPicker: (_, options) => { select = options.onSelect; },
+  });
+  evaluate(context, between(app, '// The open history cards and their settings', '// Set up history button handlers') +
+    between(app, '// History Default Time Range Picker', '// ============================================================================'));
+  context.saveHistoryCards();
+  click({ currentTarget: {} });
+  select(1);
+  assert.deepEqual(inputs.map(input => input.value), [1, 1]);
+  const reopened = [];
+  context.createHistoryCard = (metric, hours) => reopened.push([metric, hours]);
+  context.historyCards.clear();
+  context.restoreHistoryCards();
+  assert.deepEqual(reopened, [['cpu', 1], ['mem', 1]], 'global range changes survive a reload');
+}
+
 function testCardWidthChoices() {
   const context = vm.createContext({ lsGet: () => JSON.stringify({ cpu: true, 'history:cpu': false, 'plugin-demo.queue': false }) });
   evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
@@ -3398,7 +3442,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
