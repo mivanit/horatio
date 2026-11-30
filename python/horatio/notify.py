@@ -352,8 +352,13 @@ async def _sender(client: httpx.AsyncClient, settings: Settings) -> None:
 
 async def _answers(client: httpx.AsyncClient, url: str) -> bool:
     try:
+        # A dashboard behind an http->https redirect or a proxy still answers.
+        # Only here: a redirected ntfy POST would be re-sent as an empty GET, so
+        # sends keep failing loudly instead.
         response: httpx.Response = await client.get(
-            url.rstrip("/") + "/api/version", timeout=WATCH_TIMEOUT
+            url.rstrip("/") + "/api/version",
+            timeout=WATCH_TIMEOUT,
+            follow_redirects=True,
         )
     except httpx.HTTPError:
         return False

@@ -251,6 +251,28 @@ def test_publish_request() -> None:
     assert plain["url"] == "https://ntfy.sh" and plain["headers"] == {}
 
 
+def test_watch_follows_redirects() -> None:
+    """A watched dashboard behind an http->https redirect or a proxy answers;
+    one that only ever redirects (a loop) does not."""
+    from horatio import notify
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.scheme == "http" and request.url.host == "nas":
+            return httpx.Response(
+                301, headers={"location": f"https://nas{request.url.path}"}
+            )
+        if request.url.host == "loop":
+            return httpx.Response(302, headers={"location": str(request.url)})
+        return httpx.Response(200, json={"version": "0.5.0"})
+
+    async def check(url: str) -> bool:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await notify._answers(client, url)
+
+    assert asyncio.run(check("http://nas:8080/"))
+    assert not asyncio.run(check("http://loop:8080"))
+
+
 def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
     """The background task delivers queued alarm messages, logs and drops one that
     fails, and reports a watched dashboard that stops answering."""
@@ -286,7 +308,8 @@ def test_notifier_sends_and_watches(monkeypatch: pytest.MonkeyPatch) -> None:
         while notify._queue is None:
             await asyncio.sleep(0)
         notify.alarm_events(raised)  # its post fails: logged, not retried
-        notify.alarm_events(raised)
+        # Another alarm: the same one again would be a quiet repeat.
+        notify.alarm_events([{**raised[0], "key": "fan/2"}])
         for _ in range(200):
             if len(posted) == 2:
                 break
@@ -449,8 +472,8 @@ def test_notifier_survives_a_send_that_raises(monkeypatch: pytest.MonkeyPatch) -
         )
         while notify._queue is None:
             await asyncio.sleep(0)
-        notify.alarm_events([{"event": "raised", "text": "first"}])
-        notify.alarm_events([{"event": "raised", "text": "second"}])
+        notify.alarm_events([{"event": "raised", "key": "a", "text": "first"}])
+        notify.alarm_events([{"event": "raised", "key": "b", "text": "second"}])
         for _ in range(200):
             if posted:
                 break

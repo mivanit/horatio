@@ -45,6 +45,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   An alarm that comes back within `repeat_quiet_hours` (default 24) of being sent
   arrives silently as an "again" line; a returning latched fault is always loud, and
   a review that lapses only because its evidence is unreadable is not sent.
+- A watched dashboard behind a redirect (http to https, a reverse proxy) is no
+  longer reported as not responding; sends to ntfy still do not follow redirects.
 - Alarms card rows show their severity colour again (red, orange) instead of grey.
 - A ZFS pool or filesystem capacity alarm going from warning to critical is now
   recorded as a severity change, not a value change, so the alarm history says so.
