@@ -8,6 +8,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - Alarms card: a plugin whose script keeps failing is shown as "N plugins
   failing" with a warning row naming it, instead of "all clear".
   `/api/alarms` `sources.plugin_cards.failing` lists those entries.
+- Lua backend: when a counted interface is new or its counters started over
+  (pppoe-wan reconnecting), that window's network total is unknown, a gap in
+  history, instead of a 0 that looks real. Matches the Python backend.
 - Physical Drives shows each drive's power-on hours (and years) from its SMART
   counter; `/api/storage-health` physical rows carry `power_on_hours`.
 - Long-test age past 65,535 power-on hours: ATA self-test logs wrap their 16-bit

@@ -124,6 +124,7 @@ local function build_record()
     -- the totals). One sample, so avg, min and max are that sample.
     local net = metrics.network_io(sample.network)
     local function stats(mbps)
+        if mbps == nil then return nil end  -- no rate this window: left out
         mbps = round(mbps, 2)
         return {avg = mbps, min = mbps, max = mbps}
     end
@@ -134,7 +135,7 @@ local function build_record()
     local interfaces = {}
     for _, iface in ipairs(net.interfaces) do
         -- Uncounted interfaces only when they carried traffic.
-        if iface.counted or iface.in_mbps > 0 or iface.out_mbps > 0 then
+        if iface.counted or (iface.in_mbps or 0) > 0 or (iface.out_mbps or 0) > 0 then
             interfaces[#interfaces + 1] = {
                 interface = iface.interface, name = iface.name, counted = iface.counted,
                 in_mbps = stats(iface.in_mbps), out_mbps = stats(iface.out_mbps)

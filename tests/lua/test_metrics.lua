@@ -353,6 +353,40 @@ metrics.rates = function() return {network = router_rows} end
 check(counted_names(metrics.network_io()) == "phy1-ap0", "without rows the live rates are accounted")
 metrics.rates = live_rates
 
+-- A WAN whose counters start over (pppoe-wan reconnecting) has no rate for that
+-- window: the total is unknown (a gap in history), not a 0 that looks real.
+files["/proc/net/route"] = with_default({"eth1", "00000000", "FE01A8C0", "0003", 0, "00000000"})
+counters(2000, 300, 900, 0, 0)
+files["/proc/net/dev"] = router_dev(true)
+on_sleep = function()
+    counters(2001, 325, 975, 0, 0)
+    files["/proc/net/dev"] = router_dev(false)
+end
+local reset = metrics.network_io(metrics.sample().network)
+on_sleep = nil
+check(counted_names(reset) == "eth1" and reset.in_mbps == nil and reset.out_mbps == nil
+    and reset.in_complete == false and reset.interfaces[1].in_mbps == nil,
+    "counters that went backwards leave the total unknown, not 0")
+-- The live path stores that in the rates file for the requests of the same poll.
+files[rates_path] = nil
+counters(3000, 400, 1000, 0, 0)
+files["/proc/net/dev"] = router_dev(true)
+on_sleep = function()
+    counters(3001, 425, 1075, 0, 0)
+    files["/proc/net/dev"] = router_dev(true)
+end
+check(metrics.network_io().in_complete, "a steady WAN has a total")
+on_sleep = function() error("a poll with recent counters must not wait") end
+counters(3003, 450, 1150, 0, 0)
+files["/proc/net/dev"] = router_dev(false)
+check(metrics.network_io().in_complete == false, "a reset between polls leaves the total unknown")
+counters(3003.2, 450, 1150, 0, 0)
+files["/proc/net/dev"] = router_dev(false)
+check(metrics.network_io().in_complete == false and files[rates_path]:match(" unknown\n") ~= nil,
+    "the stored rates keep the unknown, for the other requests of that poll")
+on_sleep = nil
+files["/proc/net/route"] = nil
+
 metrics.init({network_io = {include = {"lan*", "phy?-ap0"}, exclude = {"lan3"}, labels = {eth1 = "WAN"}}})
 local chosen = metrics.network_io(router_rows)
 check(counted_names(chosen) == "lan2,lan4,lan5,lan1,phy0-ap0,phy1-ap0" and chosen.interfaces[2].name == "WAN"

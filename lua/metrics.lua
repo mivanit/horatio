@@ -339,15 +339,15 @@ local function measure(stat_a, net_a, stat_b, net_b)
         for _, e in ipairs(net_a.ifaces) do prev[e.name] = e end
         for _, e in ipairs(net_b.ifaces) do
             local p = prev[e.name]
-            local rx_rate, tx_rate = 0, 0
-            if p and dt > 0 then
-                rx_rate = math.max(0, (e.rx - p.rx) / dt)
-                tx_rate = math.max(0, (e.tx - p.tx) / dt)
-            end
+            -- An interface that is new or whose counters started over (pppoe-wan
+            -- reconnecting) has no rate for this window: 0 here, and
+            -- rate_unknown so network_io leaves the total unknown, as Python does.
+            local known = p and dt > 0 and e.rx >= p.rx and e.tx >= p.tx
             network[#network + 1] = {
                 interface_name = e.name,
-                bytes_recv_rate_per_sec = round(rx_rate, 1),
-                bytes_sent_rate_per_sec = round(tx_rate, 1)
+                bytes_recv_rate_per_sec = known and round((e.rx - p.rx) / dt, 1) or 0,
+                bytes_sent_rate_per_sec = known and round((e.tx - p.tx) / dt, 1) or 0,
+                rate_unknown = not known or nil
             }
         end
     end
@@ -402,12 +402,13 @@ local function read_rates()
         elseif kind == "rcore" then
             state.result.cpu.cores[#state.result.cpu.cores + 1] = tonumber(rest) or 0
         elseif kind == "rnet" then
-            local name, rx, tx = rest:match("^(%S+) (%S+) (%S+)$")
+            local name, rx, tx, flag = rest:match("^(%S+) (%S+) (%S+) ?(%S*)$")
             if not name then return nil end
             state.result.network[#state.result.network + 1] = {
                 interface_name = name,
                 bytes_recv_rate_per_sec = tonumber(rx) or 0,
-                bytes_sent_rate_per_sec = tonumber(tx) or 0
+                bytes_sent_rate_per_sec = tonumber(tx) or 0,
+                rate_unknown = flag == "unknown" or nil
             }
         end
     end
@@ -433,6 +434,7 @@ local function write_rates(stat, net, result)
     for _, e in ipairs(result.network) do
         lines[#lines + 1] = "rnet " .. e.interface_name .. " "
             .. e.bytes_recv_rate_per_sec .. " " .. e.bytes_sent_rate_per_sec
+            .. (e.rate_unknown and " unknown" or "")
     end
     lines[#lines + 1] = "end\n"
     -- Requests run at once; a name of this request's own, then rename, so no
@@ -522,18 +524,23 @@ function M.network_io(rows)
     local selection = config.network_io or {}
     local wan = not selection.include and default_route_interface()
     local result = {accounting_basis = "default_route_v1", interfaces = {}, issues = {}, rate_capped = {}}
-    local rate_in, rate_out, counted_any = 0, 0, false
+    local rate_in, rate_out, counted_any, counted_unknown = 0, 0, false, false
     for _, row in ipairs(rows) do
         local name = row.interface_name
         local counted = not matches_any(name, selection.exclude)
         if selection.include then counted = counted and matches_any(name, selection.include)
         else counted = counted and name == wan end
+        -- No rate this window (see measure): nil, as Python serves null.
+        local unknown = row.rate_unknown
         local entry = {
             interface = name, name = (selection.labels or {})[name] or name, counted = counted,
-            in_mbps = row.bytes_recv_rate_per_sec / 1e6, out_mbps = row.bytes_sent_rate_per_sec / 1e6
+            in_mbps = not unknown and row.bytes_recv_rate_per_sec / 1e6 or nil,
+            out_mbps = not unknown and row.bytes_sent_rate_per_sec / 1e6 or nil
         }
         result.interfaces[#result.interfaces + 1] = entry
-        if counted then
+        if counted and unknown then
+            counted_any, counted_unknown = true, true
+        elseif counted then
             rate_in, rate_out, counted_any = rate_in + entry.in_mbps, rate_out + entry.out_mbps, true
         end
     end
@@ -543,9 +550,11 @@ function M.network_io(rows)
         result.issues[1] = selection.include and "No interface matches network_io.include"
             or "No default-route interface to count; set network_io.include"
     end
-    -- No counted interface leaves the total unknown, never a sum of every row.
-    result.in_complete, result.out_complete = counted_any, counted_any
-    if counted_any then result.in_mbps, result.out_mbps = rate_in, rate_out end
+    -- No counted interface leaves the total unknown, never a sum of every row;
+    -- so does a counted one without a rate this window: a gap, not a 0.
+    local complete = counted_any and not counted_unknown
+    result.in_complete, result.out_complete = complete, complete
+    if complete then result.in_mbps, result.out_mbps = rate_in, rate_out end
     return result
 end
 
