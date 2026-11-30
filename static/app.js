@@ -3437,7 +3437,8 @@ historyLengthBtn.addEventListener('click', () => {
         .filter(card => card.style.display !== 'none')
         .map(card => ({
           value: card.dataset.cardId,
-          label: card.querySelector('h2')?.textContent || card.dataset.cardId,
+          // The title's own text, without an info icon inside the heading.
+          label: (card.querySelector('h2')?.firstChild?.textContent || '').trim() || card.dataset.cardId,
           checked: cardShown(card.dataset.cardId),
         })),
       onSelect: setCardShown,
