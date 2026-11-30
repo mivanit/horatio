@@ -258,7 +258,6 @@ def card_with(**changes: Any) -> dict[str, Any]:
             None,
             "NaN is not valid JSON",
         ),
-        (b"[" * 100000 + b"]" * 100000, "invalid_json", None, "nested too deeply"),
         (b"[]", "invalid_output", "(top)", "must be a JSON object"),
         (b'{"cards": []}', "invalid_output", "schema", "schema must be 1"),
         (b'{"schema": 1}', "invalid_output", "cards", "non-empty"),
@@ -408,6 +407,23 @@ def test_parse_output_rejects(
     assert caught.value.kind == kind
     assert caught.value.where == where
     assert problem in caught.value.problem
+
+
+def test_parse_output_too_deep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How deep the parser goes depends on the Python build; past it, the run
+    fails as invalid JSON instead of escaping as an exception."""
+    from horatio import plugincards
+
+    def deep(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError
+
+    monkeypatch.setattr(plugincards.json, "loads", deep)
+    with pytest.raises(plugincards.Invalid) as caught:
+        plugincards.parse_output(b"[[[]]]", "T")
+    assert (caught.value.kind, caught.value.problem) == (
+        "invalid_json",
+        "nested too deeply",
+    )
 
 
 def raw(stdout: bytes = b"", code: int | None = 0, stderr: bytes = b"") -> Any:
@@ -740,14 +756,17 @@ def test_live_units_restart_only_the_affected_series() -> None:
     st = state(history=True)
 
     def reading(unit: str, value: float) -> Any:
-        return good({
-            "id": "q",
-            "series": {"t": {"value": value, "unit": unit}, "steady": {"value": 5}},
-            "widgets": [{"type": "chart", "series": ["t", "steady"]}],
-        })
+        return good(
+            {
+                "id": "q",
+                "series": {"t": {"value": value, "unit": unit}, "steady": {"value": 5}},
+                "widgets": [{"type": "chart", "series": ["t", "steady"]}],
+            }
+        )
 
     plugincards.apply_outcome(st, reading("MB", 1000), 1000.0, 1)
-    stored, marks = plugincards.history_block({"nas": st})
+    block, marks = plugincards.history_block({"nas": st})
+    stored: Any = block
     plugincards.mark_recorded(marks, {"nas": st})
     plugincards.apply_outcome(st, reading("GB", 1), 1060.0, 1)
     card = plugincards.snapshot(1060, {"nas": st})["cards"][0]
@@ -756,9 +775,11 @@ def test_live_units_restart_only_the_affected_series() -> None:
         "series": {"t": [None, 1], "steady": [5, 5]},
     }
     assert stored["cards"]["nas.q"]["series"]["t"] == {
-        "value": 1000, "label": "t", "unit": "MB",
+        "value": 1000,
+        "label": "t",
+        "unit": "MB",
     }
-    fresh, _ = plugincards.history_block({"nas": st})
+    fresh: Any = plugincards.history_block({"nas": st})[0]
     assert fresh["cards"]["nas.q"]["series"]["t"]["unit"] == "GB"
 
 
@@ -766,12 +787,16 @@ def test_live_units_restart_only_the_affected_series() -> None:
 def test_oversized_chart_bound_is_a_failed_run(bound: int) -> None:
     from horatio import plugincards
 
-    printed = output({
-        "id": "q", "series": {"v": {"value": 1}},
-        "widgets": [{"type": "chart", "series": ["v"], "max": bound}],
-    })
-    result = plugincards.judge(
-        entry(), plugincards.RawRun(None, None, 0, printed, len(printed), b"", 0),
+    printed = output(
+        {
+            "id": "q",
+            "series": {"v": {"value": 1}},
+            "widgets": [{"type": "chart", "series": ["v"], "max": bound}],
+        }
+    )
+    result: Any = plugincards.judge(
+        entry(),
+        plugincards.RawRun(None, None, 0, printed, len(printed), b"", 0),
         ["nas.sh"],
     )
     assert result.cards is None
@@ -780,7 +805,8 @@ def test_oversized_chart_bound_is_a_failed_run(bound: int) -> None:
 
 
 def test_unexpected_processing_failure_marks_old_values_unavailable_and_recovers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from horatio import plugincards
 
@@ -797,8 +823,8 @@ def test_unexpected_processing_failure_marks_old_values_unavailable_and_recovers
 
     async def sleep(delay: float) -> None:
         snap = plugincards.snapshot(10, {"nas": st})
-        alarms = plugincards.alarm_rows({"nas": st})
-        block, _ = plugincards.history_block({"nas": st})
+        alarms: Any = plugincards.alarm_rows({"nas": st})
+        block: Any = plugincards.history_block({"nas": st})[0]
         if attempts == 1:
             assert snap["entries"]["nas"]["failure"]["kind"] == "internal_error"
             assert snap["cards"][0]["series"] == {}

@@ -739,7 +739,10 @@ def apply_outcome(
         # A changed unit starts a fresh live trace for that series. Persisted
         # history keeps both units; only the in-memory window is affected.
         for key, series in card["series"].items():
-            if old is not None and old["series"].get(key, {}).get("unit") != series["unit"]:
+            if (
+                old is not None
+                and old["series"].get(key, {}).get("unit") != series["unit"]
+            ):
                 for _, values in window:
                     values.pop(key, None)
         window.append((ts, {k: card["series"][k]["value"] for k in _charted(card)}))
@@ -831,11 +834,20 @@ async def _entry_loop(st: EntryState, plugins_dir: Path) -> None:
             core.logger.exception("plugin card %s: run failed", entry.id)
             outcome = judge(
                 entry,
-                RawRun("internal_error", "plugin processing failed (see server log)",
-                       None, b"", 0, b"", 0),
+                RawRun(
+                    "internal_error",
+                    "plugin processing failed (see server log)",
+                    None,
+                    b"",
+                    0,
+                    b"",
+                    0,
+                ),
                 [entry.plugin, *entry.args],
             )
-            apply_outcome(st, outcome, time.time(), round((time.monotonic() - started) * 1000))
+            apply_outcome(
+                st, outcome, time.time(), round((time.monotonic() - started) * 1000)
+            )
             _log_outcome(st, outcome)
         pause: float = max(1.0, entry.interval - (time.monotonic() - started))
         st.deadline = time.monotonic() + pause + entry.timeout + STALL_GRACE

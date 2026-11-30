@@ -1080,6 +1080,13 @@ async def update_history_settings(request: Request) -> Response:
             {"error": "Validation failed", "details": errors}, status_code=422
         )
 
+    return core.json_response({"status": "ok", **await apply_history_settings(updates)})
+
+
+async def apply_history_settings(updates: dict[str, int | bool]) -> dict[str, Any]:
+    """Make validated settings the running ones and return all of them. Only a
+    new record interval restarts the recorder's wait; the other settings apply
+    from the next sample."""
     async with _history_settings_lock:
         changed: dict[str, int | bool] = {
             key: value
@@ -1088,10 +1095,7 @@ async def update_history_settings(request: Request) -> Response:
         }
         for key, value in changed.items():
             setattr(core.state, _SETTING_ATTRS[key], value)
-        interval_changed: bool = "record_interval" in changed
-
-        # Only interval changes reset the timer; other options apply to the next sample.
-        if interval_changed and core.state.history_task is not None:
+        if "record_interval" in changed and core.state.history_task is not None:
             core.state.history_task.cancel()
             try:
                 await core.state.history_task
@@ -1109,8 +1113,7 @@ async def update_history_settings(request: Request) -> Response:
                 core.state.history_processes_enabled,
                 core.state.history_process_count,
             )
-
-        return core.json_response({"status": "ok", **_history_settings()})
+        return _history_settings()
 
 
 # Short-lived caches so several terminals polling /text every second cost one

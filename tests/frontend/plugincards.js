@@ -37,7 +37,7 @@ class El {
     return this.sub.get(sel);
   }
   querySelectorAll() { return this.children.filter(c => c.dataset.cardId); }
-  appendChild(child) { child.parent = this; this.children.push(child); return child; }
+  appendChild(child) { child.remove(); child.parent = this; this.children.push(child); return child; }
   insertBefore(child, ref) {
     child.parent = this;
     const at = ref ? this.children.indexOf(ref) : -1;
@@ -133,6 +133,42 @@ function testPlacementFollowsTheSavedOrder() {
   const c = makeContext({ savedOrder: ['processes', 'plugin-nas.q', 'cpu'] });
   c.applyPluginCards(response([okCard()]));
   assert.deepEqual(cardIds(c), ['plugin-nas.q', 'cpu', 'processes'], 'before the next saved card present');
+  const end = makeContext({ savedOrder: ['cpu', 'processes', 'plugin-nas.q'] });
+  end.applyPluginCards(response([okCard()]));
+  assert.deepEqual(cardIds(end), ['cpu', 'processes', 'plugin-nas.q'], 'a saved final position stays last');
+}
+
+function testResetUsesTheInitialPluginPosition() {
+  const c = makeContext({ savedOrder: ['cpu', 'processes', 'plugin-nas.q'] });
+  c.addHideButton = () => {};
+  c.bindDragHandle = () => {};
+  vm.runInContext("const defaultCardOrder = ['cpu', 'processes'];", c);
+  vm.runInContext(between(app, '  globalThis.registerCard =', '  restoreCardOrder();'), c);
+  c.applyPluginCards(response([okCard(), okCard({ id: 'nas.r' })]));
+  assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes']);
+  c.document.getElementById = () => ({});
+  c.lsRemove = () => {};
+  c.DEFAULT_HISTORY_LENGTH = 60;
+  c.resizeHistory = () => {};
+  c.resetCardVisibility = () => {};
+  c.charts = new Proxy({}, { get: () => ({ update() {} }) });
+  vm.runInContext(between(app, '  function resetCardOrder()', '  // Reset layout button handler'), c);
+  c.resetCardOrder();
+  assert.deepEqual(cardIds(c), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes']);
+}
+
+function testRowsReadEveryResponse() {
+  const c = makeContext();
+  const card = rows => okCard({ widgets: [{ type: 'rows', title: 'Workers', rows }] });
+  c.applyPluginCards(response([card([{ label: 'Worker', text: 'idle', level: 'ok' }])]));
+  const part = view(c, 'nas.q').parts[0];
+  c.applyPluginCards(response([card([{ label: 'New worker', text: 'busy', level: 'critical' }, { label: 'Queue', text: '12' }])]));
+  assert.equal(view(c, 'nas.q').parts[0], part, 'content changes keep the same DOM part');
+  assert(body(c, 'nas.q').includes('busy') && body(c, 'nas.q').includes('New worker'));
+  assert(body(c, 'nas.q').includes('svc-down') && body(c, 'nas.q').includes('Queue'));
+  assert(!body(c, 'nas.q').includes('idle'));
+  c.applyPluginCards(response([card([])]));
+  assert(!body(c, 'nas.q').includes('New worker'), 'removed rows disappear');
 }
 
 function testValuesAndEscaping() {
@@ -186,7 +222,7 @@ function testChartsSurviveValueChangesAndRebuildOnShape() {
   assert.equal(c.calls.charts, 1);
   assert.equal(part.empty.style.display, '', 'no points yet: "collecting"');
   assert.equal(part.box.style.display, 'none');
-  c.applyPluginCards(response([chartCard({ t: [900, 930, 960], rx: [1, null, 3], tx: [0.5, 0.6, 0.7] })], 1000));
+  c.applyPluginCards(response([chartCard({ t: [900, 930, 960], series: { rx: [1, null, 3], tx: [0.5, 0.6, 0.7] } })], 1000));
   assert.equal(c.calls.charts, 1, 'a value change keeps the chart');
   assert.deepEqual(part.chart.data.labels, [900000, 930000, 960000]);
   assert.deepEqual(part.chart.data.datasets.map(d => d.data), [[1, null, 3], [0.5, 0.6, 0.7]]);
@@ -197,10 +233,29 @@ function testChartsSurviveValueChangesAndRebuildOnShape() {
   const radius = part.chart.data.datasets[0].pointRadius;
   assert.equal(radius({ dataset: { data: [null, 5, null] }, dataIndex: 1 }), 2, 'an isolated point is visible');
   assert.equal(radius({ dataset: { data: [4, 5, null] }, dataIndex: 1 }), 0);
-  c.applyPluginCards(response([chartCard({ t: [960], rx: [3], tx: [1] }, {
+  c.applyPluginCards(response([chartCard({ t: [900, 930, 960, 990], series: { rx: [null, null, null, 0.003], tx: [0.5, 0.6, 0.7, 1] } }, {
+    series: { rx: { value: 0.003, label: 'Received', unit: 'GB/s' }, tx: { value: 1, label: 'Out', unit: 'MB/s' } },
+  })]));
+  assert.equal(c.calls.charts, 1, 'metadata refresh keeps the chart');
+  assert.equal(part.chart.data.datasets[0].label, 'Received');
+  assert.equal(part.chart.data.datasets[0].unit, 'GB/s');
+  assert.equal(part.chart.options.scales.y.title.display, false, 'mixed units have no shared axis unit');
+  c.applyPluginCards(response([chartCard({ t: [960], series: { rx: [3], tx: [1] } }, {
     widgets: [{ type: 'chart', title: 'Net', series: ['rx'], min: 0, max: null }] })]));
   assert.equal(c.calls.charts, 2, 'a shape change rebuilds');
   assert.equal(c.calls.destroyed, 1, 'and destroys the old chart');
+}
+
+function testSeriesNamedTDoesNotReplaceTime() {
+  const c = makeContext();
+  c.applyPluginCards(response([okCard({
+    series: { t: { value: 42, unit: '°C' } },
+    widgets: [{ type: 'chart', series: ['t'] }],
+    points: { t: [900, 930], series: { t: [null, 42] } },
+  })]));
+  const chart = view(c, 'nas.q').parts[0].chart;
+  assert.deepEqual(chart.data.labels, [900000, 930000]);
+  assert.deepEqual(chart.data.datasets[0].data, [null, 42]);
 }
 
 function testHistoryDatasets() {
@@ -237,10 +292,14 @@ function testHistoryDatasets() {
   const relabel = c.pluginHistoryDatasets([reading(1, 'jobs', 'Old'), reading(2, 'jobs', 'New')], [0, 1], Infinity, 'k');
   assert.equal(relabel[0].label, 'New', 'the newest reading names the line');
   const same = c.pluginHistoryDatasets([{ series: { a: { value: 1, label: 'X', unit: 'MB' }, b: { value: 2, label: 'X', unit: 'GB' } } }], [0], Infinity, 'k');
-  assert.deepEqual(same.map(d => d.label), ['X (MB)', 'X (GB)'], 'labels are unique on a chart');
+  // Spread into this realm's array: deepEqual compares prototypes across vm contexts.
+  assert.deepEqual([...same].map(d => d.label), ['X (MB)', 'X (GB)'], 'labels are unique on a chart');
+  const sameUnit = c.pluginHistoryDatasets([{ series: { a: { value: 1, label: 'X', unit: 'MB' }, b: { value: 2, label: 'X', unit: 'MB' } } }], [0], Infinity, 'k');
+  assert.deepEqual(Array.from(sameUnit, d => d.label), ['X (MB) [a]', 'X (MB) [b]'], 'keys distinguish identical labels and units');
 }
 
 for (const test of [testNumbers, testPlaceholderThenCardsThenRemoval, testPlacementFollowsTheSavedOrder,
+  testResetUsesTheInitialPluginPosition, testRowsReadEveryResponse, testSeriesNamedTDoesNotReplaceTime,
   testValuesAndEscaping, testStatesAndLevels, testChartsSurviveValueChangesAndRebuildOnShape, testHistoryDatasets]) {
   test();
 }

@@ -134,7 +134,7 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
   assert(plugins.cards.some(c => c.widgets.some(w => w.type === 'chart' && w.series.length > 1)), 'a chart with several traces');
   for (const card of plugins.cards) {
     for (const w of card.widgets.filter(w => w.type === 'chart')) {
-      assert(w.series.every(k => card.points[k]?.length === card.points.t.length), `${card.id}: aligned chart columns`);
+      assert(w.series.every(k => card.points.series[k]?.length === card.points.t.length), `${card.id}: aligned chart columns`);
     }
   }
   const pluginHistory = route('GET', '/api/history/field/plugin_cards', new URLSearchParams('hours=24'))[1];

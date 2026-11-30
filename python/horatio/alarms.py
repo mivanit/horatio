@@ -16,7 +16,7 @@ import secrets
 import stat
 import time
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -324,7 +324,7 @@ def _persist_pool_retirement(
 
 async def _retire_pool_alarm(
     key: str, since: float, note: str, action_id: str | None
-) -> Response:
+) -> ActionResult:
     global _alarm_memory_saved
     pool = _missing_pool_name(key)
     assert pool is not None
@@ -335,7 +335,7 @@ async def _retire_pool_alarm(
             .get(key, {})
         )
         if entry.get("since") != since:
-            return _alarm_response(409, error="Alarm changed; refresh and try again")
+            return _result(409, error="Alarm changed; refresh and try again")
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         del memory["dashboard"]["alarms"][key]
         now = time.time()
@@ -355,12 +355,12 @@ async def _retire_pool_alarm(
         try:
             await asyncio.to_thread(_persist_pool_retirement, pool, memory, event)
         except ValueError as error:
-            return _alarm_response(409, error=str(error))
+            return _result(409, error=str(error))
         except OSError as error:
-            return _alarm_response(503, error=str(error))
+            return _result(503, error=str(error))
         alarm_state._alarm_memory = memory
         _alarm_memory_saved = now
-        return _alarm_response(status="retired", source="dashboard", key=key)
+        return _result(status="retired", source="dashboard", key=key)
 
 
 async def _retire_held_alarm(
@@ -371,7 +371,7 @@ async def _retire_held_alarm(
     note: str = "",
     action_id: str | None = None,
     removed: bool = False,
-) -> Response:
+) -> ActionResult:
     """Forget one held occurrence, never suppress future observations of its key."""
     global _alarm_memory_saved
     async with _alarm_update_lock:
@@ -383,7 +383,7 @@ async def _retire_held_alarm(
             or not removed
             and entry.get("unchecked_since") != unchecked_since
         ):
-            return _alarm_response(
+            return _result(
                 409, error="Alarm changed or is no longer held; refresh and try again"
             )
         # Collectors can publish a recurring fault between tracker passes. The
@@ -403,7 +403,7 @@ async def _retire_held_alarm(
                 )
         except Exception:
             core.logger.exception("Cannot check current findings before retirement")
-            return _alarm_response(
+            return _result(
                 503, error="Could not check current alarms; refresh and try again"
             )
         hidden: Any = current.get("alarm_hidden")
@@ -412,14 +412,14 @@ async def _retire_held_alarm(
             or current.get("status") != "missing"
             or await asyncio.to_thread(alarm_state._collector_expected, source, current)
         ):
-            return _alarm_response(
+            return _result(
                 409, error="Collector removal is not confirmed; refresh and try again"
             )
         if (isinstance(hidden, list) and key in hidden) or any(
             isinstance(item, dict) and item.get("key") == key
             for item in (current.get("alarm_items") or [])
         ):
-            return _alarm_response(
+            return _result(
                 409,
                 error="The source currently reports this alarm as active; refresh and review it",
             )
@@ -448,13 +448,25 @@ async def _retire_held_alarm(
             await asyncio.to_thread(_persist_alarm_action, memory, event)
         except OSError:
             core.logger.exception("Alarm retirement could not be saved")
-            return _alarm_response(
+            return _result(
                 500,
                 error="Could not save retirement; the alarm is still held. Retry after checking storage.",
             )
         alarm_state._alarm_memory = memory
         _alarm_memory_saved = now
-        return _alarm_response(status="retired", source=source, key=key)
+        return _result(status="retired", source=source, key=key)
+
+
+class ActionResult(NamedTuple):
+    """What a retire or review request gets back: the HTTP status, and the JSON
+    body sent to a web client or written into a file request's receipt."""
+
+    status_code: int
+    body: dict[str, Any]
+
+
+def _result(code: int = 200, **body: Any) -> ActionResult:
+    return ActionResult(code, body)
 
 
 def _alarm_response(code: int = 200, **body: Any) -> Response:
@@ -468,13 +480,13 @@ async def _review_alarm(
     evidence: list[str],
     note: str = "",
     action_id: str | None = None,
-) -> Response:
+) -> ActionResult:
     """Review one exact set of historical evidence, never suppress a live fault."""
     global _alarm_memory_saved
     async with _alarm_update_lock:
         entry = alarm_state._alarm_memory.get(source, {}).get("alarms", {}).get(key, {})
         if entry.get("since") != since or "unchecked_since" in entry:
-            return _alarm_response(
+            return _result(
                 409,
                 error="Alarm changed or is no longer current; refresh and try again",
             )
@@ -482,11 +494,9 @@ async def _review_alarm(
             current = await asyncio.to_thread(system._get_storage_health)
         except Exception:
             core.logger.exception("Cannot check current evidence before review")
-            return _alarm_response(503, error="Could not check current evidence")
+            return _result(503, error="Could not check current evidence")
         if current.get("status") != "ok":
-            return _alarm_response(
-                409, error="Current evidence is unavailable or stale"
-            )
+            return _result(409, error="Current evidence is unavailable or stale")
         item = next(
             (
                 item
@@ -500,11 +510,11 @@ async def _review_alarm(
             actual != evidence
             or alarm_state._alarm_evidence(entry.get("evidence")) != evidence
         ):
-            return _alarm_response(
+            return _result(
                 409, error="Alarm evidence changed; refresh and review it again"
             )
         if alarm_state._review_still_applies(entry, evidence):
-            return _alarm_response(409, error="This evidence is already reviewed")
+            return _result(409, error="This evidence is already reviewed")
         now = time.time()
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         updated = memory[source]["alarms"][key]
@@ -527,24 +537,24 @@ async def _review_alarm(
             await asyncio.to_thread(_persist_alarm_action, memory, event)
         except OSError:
             core.logger.exception("Alarm review could not be saved")
-            return _alarm_response(
+            return _result(
                 500, error="Could not save review; the alarm remains unreviewed"
             )
         alarm_state._alarm_memory = memory
         _alarm_memory_saved = now
-        return _alarm_response(status="reviewed", source=source, key=key)
+        return _result(status="reviewed", source=source, key=key)
 
 
 async def _apply_alarm_action(
     action: str, body: Any, action_id: str | None = None
-) -> Response:
+) -> ActionResult:
     """Shared validation and actions for authenticated HTTP and trusted local files."""
     if not isinstance(body, dict):
-        return _alarm_response(400, error="Expected a JSON object")
+        return _result(400, error="Expected a JSON object")
     source, key, since = body.get("source"), body.get("key"), body.get("since")
     note = body.get("note", "")
     if not isinstance(note, str) or len(note) > alarm_state.ALARM_NOTE_LIMIT:
-        return _alarm_response(
+        return _result(
             400,
             error=f"note must be a string of at most {alarm_state.ALARM_NOTE_LIMIT} characters",
         )
@@ -555,7 +565,7 @@ async def _apply_alarm_action(
         or not key
         or not alarm_state._epoch(since)
     ):
-        return _alarm_response(
+        return _result(
             400, error="source, key and since must identify an alarm occurrence"
         )
     note = note.strip()
@@ -568,21 +578,19 @@ async def _apply_alarm_action(
                 source, key, since, None, note, action_id, removed=True
             )
         if not alarm_state._epoch(unchecked_since):
-            return _alarm_response(
-                400, error="unchecked_since must identify a held alarm"
-            )
+            return _result(400, error="unchecked_since must identify a held alarm")
         return await _retire_held_alarm(
             source, key, since, unchecked_since, note, action_id
         )
     if action == "review":
         evidence = alarm_state._alarm_evidence(body.get("evidence"))
         if not alarm_state._reviewable_alarm(source, key) or evidence is None:
-            return _alarm_response(
+            return _result(
                 400,
                 error="Only journal or SEL alarms with complete evidence can be reviewed",
             )
         return await _review_alarm(source, key, since, evidence, note, action_id)
-    return _alarm_response(400, error="action must be retire or review")
+    return _result(400, error="action must be retire or review")
 
 
 async def _web_alarm_action(request: Request, action: str) -> Response:
@@ -600,7 +608,8 @@ async def _web_alarm_action(request: Request, action: str) -> Response:
     if denied is not None:
         return denied
     operation = asyncio.create_task(_apply_alarm_action(action, body))
-    return await _finish_alarm_update(operation)
+    result = await _finish_alarm_update(operation)
+    return core.json_response(result.body, status_code=result.status_code)
 
 
 @router.post("/api/alarms/retire")
@@ -640,11 +649,11 @@ def _read_alarm_action(path: Path) -> Any:
         return json.loads(request_file.read(alarm_state.ALARM_ACTION_MAX_BYTES + 1))
 
 
-def _write_alarm_action_result(path: Path, response: Response) -> None:
+def _write_alarm_action_result(path: Path, outcome: ActionResult) -> None:
     result = {
         "action_id": path.stem,
-        "status_code": response.status_code,
-        **json.loads(bytes(response.body)),
+        "status_code": outcome.status_code,
+        **outcome.body,
     }
     destination = path.with_name(path.stem + ".result.json")
     temporary = path.with_name(f".{path.stem}.{secrets.token_hex(8)}.tmp")
@@ -673,14 +682,14 @@ async def process_alarm_actions(
         try:
             body = await asyncio.to_thread(_read_alarm_action, path)
         except (OSError, ValueError, UnicodeError, RecursionError) as error:
-            response = _alarm_response(400, error=f"Invalid action file: {error}")
+            outcome = _result(400, error=f"Invalid action file: {error}")
         else:
             action = body.get("action") if isinstance(body, dict) else None
-            response = await _finish_alarm_update(
+            outcome = await _finish_alarm_update(
                 asyncio.create_task(
                     _apply_alarm_action(
                         action if isinstance(action, str) else "", body, path.stem
                     )
                 )
             )
-        await asyncio.to_thread(_write_alarm_action_result, path, response)
+        await asyncio.to_thread(_write_alarm_action_result, path, outcome)
