@@ -4,6 +4,19 @@ const API_BASE = '/api/4';
 function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* not persisted */ } }
 function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) { /* not persisted */ } }
+// A card's name in the saved layout (order, widths): its card id, or
+// history:<metric> for a history card.
+function cardKey(card) { return card.dataset.cardId || `history:${card.dataset.historyMetric}`; }
+// Panels this browser left open, by key: the ⓘ notes, drive test details and
+// folded sections. Reset Layout closes them all (resetSavedViews).
+let openPanels;
+try { openPanels = new Set(JSON.parse(lsGet('openPanels'))); } catch (e) { openPanels = new Set(); }
+function panelOpen(key) { return openPanels.has(key); }
+function setPanelOpen(key, open) {
+  if (open === openPanels.has(key)) return;
+  if (open) openPanels.add(key); else openPanels.delete(key);
+  lsSet('openPanels', JSON.stringify([...openPanels]));
+}
 const DEFAULT_HISTORY_LENGTH = 60;
 const MIN_HISTORY_LENGTH = 10;
 let historyLength = Math.max(

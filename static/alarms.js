@@ -113,7 +113,9 @@ function renderHardware(data) {
   // snapshot means the alarm list is unknown, not clear: never say "no alarms".
   // Drive-specific notes ("sdb: no self-test on record") are on Drive Health.
   const issues = [], diagnostics = [];
-  const moreOpen = content.querySelector?.('[data-more-issues]')?.open;
+  // Folded sections stay as the page shows them; on the first draw, as this
+  // browser left them (the toggle listener in app.js saves each change).
+  const moreOpen = content.querySelector?.('[data-more-issues]')?.open ?? panelOpen('details:moreIssues');
   const moreFocused = !!content.querySelector?.('[data-more-issues] > summary:focus');
   const cachedCurrent = getFreshCache('alarms', 300000);
   const current = cachedCurrent ? { ...cachedCurrent, sources: cachedCurrent.sources || { state, sensors: sensor, dashboard: { status: view.serverStatus } } } : null;
@@ -193,11 +195,11 @@ function renderHardware(data) {
     backup.push(hwRow('hw-note', `check: systemctl list-timers ${b.timer}; journalctl --unit ${backupService(b.timer)} --since -2days`));
   }
 
-  const reviewOpen = content.querySelector?.('[data-reviewed]')?.open;
+  const reviewOpen = content.querySelector?.('[data-reviewed]')?.open ?? panelOpen('details:reviewed');
   const reviewedHTML = reviewed.length ? `<details data-reviewed ${reviewOpen ? 'open' : ''}><summary>Reviewed evidence (${reviewed.length})</summary>${reviewed.map(row => hwRow('hw-note', row.text) +
     (row.reviewed?.note ? hwRow('hw-note', row.reviewed.note) : '')).join('')}</details>` : '';
 
-  const detailsOpen = content.querySelector?.('[data-hardware-details]')?.open;
+  const detailsOpen = content.querySelector?.('[data-hardware-details]')?.open ?? panelOpen('details:hardwareDetails');
   const details = hwSection('Checks', diagnostics) + hwSection('Memory', memory) + hwSection('Backup', backup);
   content.innerHTML = hwSection('Issues', issues) + hardwareAlarmHistoryHTML() + reviewedHTML +
     (details ? `<details data-hardware-details ${detailsOpen ? 'open' : ''}><summary>Hardware details</summary>${details}</details>` : '');
@@ -709,7 +711,7 @@ function alarmHistoryHTML(entry, width) {
     <div class="alarm-current"><h3>Concerns</h3>
       <p class="hw-note">${Number.isFinite(current?.now) ? `As of ${escapeHtml(alarmTime(current.now))}` : 'Snapshot time unavailable'}. Refresh to update.</p>
       ${currentRows || `<p class="hw-note">${entry.alarmCurrentStale ? 'Current concerns unavailable.' : 'No concerns reported in this snapshot.'}</p>`}</div>
-    ${reviewed ? `<details class="alarm-reviewed" ${entry.alarmReviewedOpen ? 'open' : ''}><summary>Reviewed (${groups.filter(group => group.current?.kind === 'reviewed').length})</summary>${reviewed}</details>` : ''}
+    ${reviewed ? `<details class="alarm-reviewed" data-alarm-reviewed ${entry.alarmReviewedOpen ? 'open' : ''}><summary>Reviewed (${groups.filter(group => group.current?.kind === 'reviewed').length})</summary>${reviewed}</details>` : ''}
     <div class="alarm-timeline-heading"><h3>Timeline</h3><details data-alarm-legend><summary>Symbols</summary>
       <div class="alarm-legend">${[['raised', 'Raised'], ['cleared', 'Cleared'], ['retired', 'Closed'], ['expired', 'Expired'], ['reviewed', 'Reviewed'], ['reopened', 'Review reopened'], ['changed', 'Updated']].map(([event, label]) =>
         `<span><span class="alarm-marker-${event}" aria-hidden="true">${ALARM_EVENT_LABELS[event][0]}</span> ${label}</span>`).join('')}</div></details></div>
@@ -729,9 +731,11 @@ function renderAlarmHistory(entry) {
   const focusedId = focused ? entry.alarmGroups?.[Number(focused.dataset.alarmLane)]?.id : null;
   const focusedClass = focused?.classList.contains('alarm-lane') ? 'alarm-lane' : 'alarm-current-row';
   const reviewed = box.querySelector('.alarm-reviewed');
+  // As the page shows them; on the first draw, as this browser left them.
   if (reviewed) entry.alarmReviewedOpen = reviewed.open;
-  const identityOpen = box.querySelector('[data-alarm-identity]')?.open;
-  const legendOpen = box.querySelector('[data-alarm-legend]')?.open;
+  else entry.alarmReviewedOpen ??= panelOpen('details:alarmReviewed');
+  const identityOpen = box.querySelector('[data-alarm-identity]')?.open ?? panelOpen('details:alarmIdentity');
+  const legendOpen = box.querySelector('[data-alarm-legend]')?.open ?? panelOpen('details:alarmLegend');
   const openEvents = new Set(Array.from(box.querySelectorAll?.('[data-alarm-event][open]') || [], event => event.dataset.alarmEvent));
   box.innerHTML = alarmHistoryHTML(entry, box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
   const identity = box.querySelector('[data-alarm-identity]');

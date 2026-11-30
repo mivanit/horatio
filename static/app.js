@@ -147,6 +147,7 @@ loadConfig().then(async () => {
   applyConfigToDom();
   await fetchEndpointList();
   hideUnavailableCards();
+  restoreHistoryCards();        // the history cards this browser had open
   initProcessTableListeners();  // Set up event delegation once
   dashboardReady = true;
   if (isConnected && !document.hidden) {
@@ -324,12 +325,40 @@ historyLengthBtn.addEventListener('click', () => {
     }
   }
 
-  // Save current card order
+  function savedCardOrder() {
+    try {
+      const order = JSON.parse(lsGet('cardOrder'));
+      return Array.isArray(order) ? order : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  // Save the page's card order, history cards included. A saved card not on
+  // the page (a plugin card still to arrive, a closed history card) keeps its
+  // place after the card it followed.
   function saveCardOrder() {
-    const cards = document.querySelectorAll('.grid .card[data-card-id]');
-    const order = Array.from(cards).map(c => c.dataset.cardId);
+    const order = Array.from(document.querySelectorAll('.grid .card')).map(cardKey);
+    const onPage = new Set(order);
+    let after = null;
+    for (const key of savedCardOrder()) {
+      if (!onPage.has(key) && !order.includes(key)) order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, key);
+      after = key;
+    }
     lsSet('cardOrder', JSON.stringify(order));
   }
+  globalThis.saveCardOrder = saveCardOrder;
+
+  // A card that comes back (a reopened history card) goes before the next card
+  // of the saved order on the page; with none, it stays where it is.
+  globalThis.placeCardBySavedOrder = card => {
+    const order = savedCardOrder();
+    const at = order.indexOf(cardKey(card));
+    if (at < 0) return;
+    const present = new Map(Array.from(document.querySelectorAll('.grid .card')).map(c => [cardKey(c), c]));
+    const next = order.slice(at + 1).find(key => present.has(key) && present.get(key) !== card);
+    if (next) present.get(next).before(card);
+  };
 
   // Reset card order to default and reset history length
   function resetCardOrder() {
@@ -356,6 +385,7 @@ historyLengthBtn.addEventListener('click', () => {
     cardWidthChoices = {};
     lsRemove('cardWidths');
     document.querySelectorAll('.grid .card').forEach(applyCardWidth);
+    resetSavedViews();
   }
 
   // Reset layout button handler
@@ -572,10 +602,39 @@ document.addEventListener('click', e => {
     const panel = document.getElementById(test.getAttribute('aria-controls'));
     panel.hidden = !panel.hidden;
     test.setAttribute('aria-expanded', String(!panel.hidden));
+    setPanelOpen(panel.id, !panel.hidden);
   }
   const btn = e.target.closest?.('.refresh-btn[data-refresh]');
   if (btn) { e.preventDefault(); refreshData(btn.dataset.refresh, btn); }
 });
+
+// Folded sections whose open state this browser keeps, by data attribute.
+// toggle does not bubble, so listen while it is captured.
+const SAVED_DETAILS = ['moreIssues', 'reviewed', 'hardwareDetails', 'alarmReviewed', 'alarmIdentity', 'alarmLegend'];
+document.addEventListener('toggle', e => {
+  const name = e.target instanceof HTMLDetailsElement ? SAVED_DETAILS.find(key => key in e.target.dataset) : null;
+  if (name) setPanelOpen(`details:${name}`, e.target.open);
+}, true);
+
+// The rest of Reset Layout: what this browser left open or sorted goes back
+// to the defaults, and the history cards close.
+function resetSavedViews() {
+  hideAllHistory();
+  lsRemove('historyCards');
+  openPanels.clear();
+  lsRemove('openPanels');
+  document.querySelectorAll('.card-info-panel, .drive-test-panel').forEach(panel => { panel.hidden = true; });
+  document.querySelectorAll('.card-info-btn, .drive-test-toggle').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+  document.querySelectorAll('details').forEach(details => {
+    if (SAVED_DETAILS.some(key => key in details.dataset)) details.open = false;
+  });
+  lsRemove('cpuCoresSorted');
+  cpuCoresSorted = true;
+  renderCpuCores();
+  lsRemove('processSort');
+  processSort = { ...DEFAULT_PROCESS_SORT };
+  renderUnifiedProcesses();
+}
 
 const coreSortButton = document.getElementById('cpu-cores-sort');
 coreSortButton.addEventListener('click', () => {

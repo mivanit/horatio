@@ -56,7 +56,7 @@ function liveContext(ids) {
     ...dom, statuses, errors, historyLength: 3, pollInterval: 2000, dataCache: {},
     thresholds: { gpu_util_percent: 80, gpu_memory_percent: 80, temp_celsius: 60, ping_ms: 100 },
     GPU_COLORS: ['#123456'], getCssColor: () => '#123456', withAlpha: (c, a) => c + a,
-    updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCardWarning() {},
+    updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCardWarning() {}, panelOpen: () => false,
     console: { error: (...args) => errors.push(args.map(String).join(' ')) },
     performance: { now: () => 0 }, requestAnimationFrame: callback => callback(500),
     dashboardConfig: {}, escapeHtml: String,
@@ -189,7 +189,7 @@ function testStorageCards() {
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
     used: 20, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
-  assert(fsHtml.includes('20 bytes referenced · 80 bytes available'));
+  assert(fsHtml.includes('20 bytes referenced') && fsHtml.includes('80 bytes available'));
   assert(fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: null, write_mbps: null }]);
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('Filesystem I/O'), 'unknown filesystem I/O is omitted');
@@ -2045,7 +2045,7 @@ async function testVersionFooter() {
   label = await footer({ ok: true, data: { version: 'demo', build: null } });
   assert.equal(label.textContent, 'horatio demo');
   label = await footer({ ok: false, data: null, errorType: 'network' });
-  assert.equal(label.textContent, '', 'no version, no footer text');
+  assert.equal(label.textContent, '', 'no version label on failure');
 }
 
 async function testThemes() {
@@ -2838,7 +2838,7 @@ async function testAlarmHistory() {
   const clickContext = vm.createContext({ document: { querySelector: () => ({ addEventListener: (_, cb) => { handler = cb; } }) },
     historyCards: cards, fetch: () => { recordings++; return Promise.resolve(); },
     createHistoryCard: metric => { opened.push(metric); cards.set(metric, {}); },
-    removeHistoryCard: metric => { closed.push(metric); cards.delete(metric); } });
+    removeHistoryCard: metric => { closed.push(metric); cards.delete(metric); }, saveHistoryCards() {} });
   evaluate(clickContext, between(app, '// Set up history button handlers', '// Set up global history controls'));
   // Match the actual rendered attributes: an unconditional closest() stub hid
   // the text button's mismatch with the old class-based delegation selector.
@@ -3136,7 +3136,8 @@ function testFansHeader() {
 
 function testCardWidthChoices() {
   const context = vm.createContext({ lsGet: () => JSON.stringify({ cpu: true, 'history:cpu': false, 'plugin-demo.queue': false }) });
-  evaluate(context, between(app, 'let cardWidthChoices', '// The same two-row layout'));
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, 'let cardWidthChoices', '// The same two-row layout'));
   const card = (dataset, defaultWide = false) => {
     const classes = new Set(defaultWide ? ['card-full-width'] : []), attrs = {};
     return { dataset, attrs, classList: {

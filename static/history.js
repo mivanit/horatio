@@ -869,8 +869,9 @@ function historyPointAlone(values, times, i, gapMs, scopes = null) {
   return missing(i - 1) && missing(i + 1);
 }
 
-// Create a history card for a metric
-async function createHistoryCard(metric, hours = defaultHistoryHours) {
+// Create a history card for a metric. `saved`: the settings this browser kept
+// for a card it reopens (restoreHistoryCards), which also goes back to its place.
+async function createHistoryCard(metric, hours = defaultHistoryHours, saved = null) {
   // Check if card already exists
   if (historyCards.has(metric)) {
     // Just update the data
@@ -945,6 +946,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
   // Set up event listeners
   card.querySelector('.history-close-btn').addEventListener('click', () => {
     removeHistoryCard(metric);
+    saveHistoryCards();
   });
 
   card.querySelector('.history-refresh-btn').addEventListener('click', refreshAllHistory);
@@ -970,6 +972,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
     if (clampedValue !== value) {
       rangeInput.value = clampedValue;
     }
+    saveHistoryCards();
     await loadHistoryData(metric, clampedValue);
   };
 
@@ -986,7 +989,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
     const toggles = card.querySelectorAll('.range-toggle input');
 
     toggles.forEach(toggle => {
-      toggle.addEventListener('change', () => applyHistoryRangeVisibility(entry));
+      toggle.addEventListener('change', () => { applyHistoryRangeVisibility(entry); saveHistoryCards(); });
     });
   }
 
@@ -1000,6 +1003,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
       unitBtn.dataset.unit = newUnit;
       unitBtn.textContent = (newUnit === 'percent' ? metricInfo.unit : metricInfo.altUnit).trim();
       entry.unitType = newUnit;
+      saveHistoryCards();
       // loadHistoryData reads entry.unitType when it rebuilds the chart.
       const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
       await loadHistoryData(metric, hours);
@@ -1009,6 +1013,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
   if (metricInfo.fieldSelect) {
     card.querySelector('.field-select').addEventListener('change', async (e) => {
       entry.unitType = e.target.value;
+      saveHistoryCards();
       const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
       await loadHistoryData(metric, hours);
     });
@@ -1019,6 +1024,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
     modeBtn.addEventListener('click', async () => {
       entry.mode = entry.mode ? '' : metricInfo.modeToggle.mode;
       modeBtn.classList.toggle('active', !!entry.mode);
+      saveHistoryCards();
       const hours = parseFloat(rangeInput.value) || defaultHistoryHours;
       await loadHistoryData(metric, hours);
     });
@@ -1030,8 +1036,34 @@ async function createHistoryCard(metric, hours = defaultHistoryHours) {
     entry.chart.data.datasets.forEach((_, i) => entry.chart.setDatasetVisibility(i, show));
     card.querySelectorAll('.range-toggle input').forEach(cb => { cb.checked = show; });
     applyHistoryRangeVisibility(entry);
+    saveHistoryCards();
 
   }));
+
+  if (saved) {
+    if (metricInfo.hasUnitToggle && saved.unit === 'gb') {
+      const unitBtn = card.querySelector('.unit-toggle-btn');
+      unitBtn.dataset.unit = 'gb';
+      unitBtn.textContent = metricInfo.altUnit.trim();
+      entry.unitType = 'gb';
+    }
+    if (metricInfo.fieldSelect?.some(f => f.key === saved.unit)) {
+      card.querySelector('.field-select').value = saved.unit;
+      entry.unitType = saved.unit;
+    }
+    if (metricInfo.modeToggle && saved.mode === metricInfo.modeToggle.mode) {
+      entry.mode = saved.mode;
+      card.querySelector('.mode-toggle-btn').classList.add('active');
+    }
+    ['min', 'max'].forEach(range => {
+      const box = card.querySelector(`.range-toggle input[data-range="${range}"]`);
+      if (box && typeof saved[range] === 'boolean') box.checked = saved[range];
+    });
+    placeCardBySavedOrder(card);
+  } else {
+    saveCardOrder();   // a card opened here starts at the end
+  }
+  saveHistoryCards();
 
   // Initial load. Marking the button active here (not inside loadHistoryData)
   // keeps it tied to "card exists", which removeHistoryCard undoes.
@@ -1220,6 +1252,54 @@ function hideAllHistory() {
   metrics.forEach(metric => {
     removeHistoryCard(metric);
   });
+  saveHistoryCards();
+}
+
+// The open history cards and their settings, so a reload reopens them (their
+// places are in cardOrder). Saved at every open, close and change of setting;
+// not by removeHistoryCard alone, which also runs when a plugin card goes away.
+function savedHistoryCards() {
+  try {
+    const saved = JSON.parse(lsGet('historyCards'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function historyCardShowable(metric) {
+  return Object.hasOwn(HISTORY_METRICS, metric) && historyMetricAvailable(metric);
+}
+
+function saveHistoryCards() {
+  const out = {};
+  // A saved card this page cannot show yet (a plugin card still to arrive) stays saved.
+  for (const [metric, saved] of Object.entries(savedHistoryCards())) {
+    if (!historyCards.has(metric) && !historyCardShowable(metric)) out[metric] = saved;
+  }
+  for (const [metric, entry] of historyCards) {
+    const settings = {
+      hours: parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours,
+      unit: entry.unitType, mode: entry.mode,
+    };
+    ['min', 'max'].forEach(range => {
+      const box = entry.card.querySelector(`.range-toggle input[data-range="${range}"]`);
+      if (box) settings[range] = box.checked;
+    });
+    out[metric] = settings;
+  }
+  lsSet('historyCards', JSON.stringify(out));
+}
+
+// Reopen the saved history cards. Runs once config and endpoints are known, and
+// again whenever plugin cards arrive (their history metrics exist only then).
+function restoreHistoryCards() {
+  for (const [metric, saved] of Object.entries(savedHistoryCards())) {
+    if (historyCards.has(metric) || !historyCardShowable(metric)) continue;
+    const settings = saved && typeof saved === 'object' ? saved : {};
+    const hours = Number.isFinite(settings.hours) ? Math.min(Math.max(settings.hours, 0.1), 8760) : defaultHistoryHours;
+    createHistoryCard(metric, hours, settings);
+  }
 }
 
 // Set up history button handlers (event delegation)
@@ -1233,6 +1313,7 @@ document.querySelector('.grid').addEventListener('click', (e) => {
 
     if (historyCards.has(metric)) {
       removeHistoryCard(metric);
+      saveHistoryCards();
     } else {
       createHistoryCard(metric);
     }

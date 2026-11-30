@@ -103,7 +103,16 @@ const diskCapture = createCaptureState({
 });
 
 // Unified processes table state
-let processSort = { key: 'cpu_percent', dir: 'desc' };
+// The sort column and direction this browser chose; Reset Layout clears it.
+const DEFAULT_PROCESS_SORT = { key: 'cpu_percent', dir: 'desc' };
+function savedProcessSort() {
+  try {
+    const saved = JSON.parse(lsGet('processSort'));
+    if (typeof saved?.key === 'string' && (saved.dir === 'asc' || saved.dir === 'desc')) return { key: saved.key, dir: saved.dir };
+  } catch (e) { /* the default */ }
+  return { ...DEFAULT_PROCESS_SORT };
+}
+let processSort = savedProcessSort();
 let lastProcessRowsHtml = null; // the <tbody> markup last written; null when the table shell is gone
 let lastGpuProcesses = []; // Cache GPU process data for joining
 let lastGpuProcessesTime = null; // Track when GPU data was last fetched
@@ -396,6 +405,7 @@ function initProcessTableListeners() {
         processSort.key = key;
         processSort.dir = 'desc';
       }
+      lsSet('processSort', JSON.stringify(processSort));
       renderUnifiedProcesses();
       return;
     }

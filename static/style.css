@@ -2153,3 +2153,6 @@ a.svc-label:hover { text-decoration: underline; }
 .drive-usage-footer { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .drive-usage-footer .mail-muted { min-width: 0; overflow-wrap: anywhere; }
 .drive-usage-footer .drive-usage-percent, .drive-usage-stats { margin-left: auto; text-align: right; }
+
+.drive-usage-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 12px; }
+.drive-usage-stats > span { white-space: nowrap; }

@@ -5,6 +5,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- The footer always links to GitHub alongside the version. Relative refresh ages
+  use 10-second steps below a minute, then whole minutes. Filesystem labels and
+  percentages share a baseline; physical-drive rates align beside model/capacity.
+
 - Every card's ⓘ now has an explanation; plugin cards say which script makes them,
   how often it runs and where the failure report is. Plugin cards have no refresh
   button (the page cannot make a script run sooner), and their buttons are named

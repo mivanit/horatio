@@ -36,7 +36,7 @@ let cardWidthChoices;
 try { cardWidthChoices = JSON.parse(lsGet('cardWidths')) || {}; } catch { cardWidthChoices = {}; }
 if (typeof cardWidthChoices !== 'object' || Array.isArray(cardWidthChoices)) cardWidthChoices = {};
 function applyCardWidth(card) {
-  const choice = cardWidthChoices[card.dataset.cardId || `history:${card.dataset.historyMetric}`];
+  const choice = cardWidthChoices[cardKey(card)];
   card.classList.toggle('card-width-wide', choice === true);
   card.classList.toggle('card-width-normal', choice === false);
   const wide = typeof choice === 'boolean' ? choice : card.classList.contains('card-full-width');
@@ -81,9 +81,9 @@ function setupCardControls(card, closeAction) {
   const info = document.createElement('button');
   info.className = 'card-info-btn'; info.innerHTML = cardIcon('info');
   info.title = `About ${name}`; info.setAttribute('aria-label', info.title);
-  info.setAttribute('aria-expanded', 'false');
   const panel = document.createElement('div');
-  panel.className = 'card-info-panel'; panel.hidden = true;
+  const panelKey = `info:${cardKey(card)}`;
+  panel.className = 'card-info-panel'; panel.hidden = !panelOpen(panelKey);
   panel.id = `info-${card.dataset.cardId || card.dataset.historyId}`;
   info.setAttribute('aria-controls', panel.id);
   const existingInfo = header.querySelector('.info-icon');
@@ -93,17 +93,18 @@ function setupCardControls(card, closeAction) {
   existingInfo?.remove();
   if (explanation.textContent) panel.appendChild(explanation);
   card.querySelectorAll('.card-note').forEach(note => panel.appendChild(note));
+  info.setAttribute('aria-expanded', String(!panel.hidden));
   info.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
     info.setAttribute('aria-expanded', String(!panel.hidden));
+    setPanelOpen(panelKey, !panel.hidden);
   });
   info.hidden = !panel.childElementCount;
   left.appendChild(info);
   const width = document.createElement('button');
   width.className = 'card-width-btn'; width.innerHTML = cardIcon('width');
   width.addEventListener('click', () => {
-    const key = card.dataset.cardId || `history:${card.dataset.historyMetric}`;
-    cardWidthChoices[key] = width.getAttribute('aria-pressed') !== 'true';
+    cardWidthChoices[cardKey(card)] = width.getAttribute('aria-pressed') !== 'true';
     lsSet('cardWidths', JSON.stringify(cardWidthChoices));
     applyCardWidth(card);
   });
@@ -564,7 +565,9 @@ function renderDriveHealth(data) {
       });
     if (d.error) sub.push(escapeHtml(d.error));
     const detailId = `drive-tests-${encodeURIComponent(d.id || d.device)}`;
-    const expanded = document.getElementById(detailId)?.hidden === false;
+    // The panel as the page shows it; on the first draw, as this browser left it.
+    const shown = document.getElementById(detailId);
+    const expanded = shown ? shown.hidden === false : panelOpen(detailId);
     return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
       `<div class="drive-tile-main">` +
         `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
@@ -701,7 +704,8 @@ function renderDrives(data) {
       const percent = Number.isFinite(drive.percent) ? drive.percent : null;
       const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
       const zfs = drive.fs_type === 'zfs';
-      const space = zfs ? `${bytes(usedBytes)} referenced · ${bytes(drive.free)} available` : `${bytes(usedBytes)} / ${bytes(totalBytes)} · ${bytes(drive.free)} available`;
+      const occupied = zfs ? `${bytes(usedBytes)} referenced` : `${bytes(usedBytes)} / ${bytes(totalBytes)}`;
+      const space = `<span>${occupied}</span><span>${bytes(drive.free)} available</span>`;
       const mountPoint = escapeHtml(drive.name || drive.mnt_point || 'Unknown');
       const color = getDriveUsageColor(percent);
       return `<div class="drive-usage-item">

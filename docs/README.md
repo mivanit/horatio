@@ -24,13 +24,15 @@ are unavailable, and their API routes also refuse writes: the demo is read-only.
 - `demo/fake-api.js`: the fake backend. Its responses follow the shapes the
   server (`python/horatio/`) returns; a new endpoint in the frontend needs a route here, or
   `tests/frontend/test_demo.py` fails.
-- `build-demo.sh [outdir]`: copies `index.html`, `static/` and `demo/` into
+- `build-demo.sh [outdir]`: copies `index.html`, `static/`, `themes/` and `demo/` into
   `outdir` (default `_site`), fetches Chart.js at the version `install.sh` pins,
   makes the asset paths relative and loads `fake-api.js` before the frontend.
 
 Run it locally with `make demo`: it writes gitignored copies of `index.html`,
 `static/` and Chart.js into `docs/` (`make demo-docs` alone does just that) and
-serves `docs/` at http://localhost:8000. On every push to `main`,
+serves `docs/` at http://localhost:8000. The Theme picker reads the generated
+`themes/index.json`; use the HTTP demo URL, rather than opening `index.html` as a
+local file, so the browser can fetch that list. On every push to `main`,
 `.github/workflows/pages.yml` runs the checks (`check.yml`) and, once they pass,
 builds and deploys it. That requires repo Settings →
 Pages → Source set to "GitHub Actions".
