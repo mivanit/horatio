@@ -1075,6 +1075,9 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     if (grouped) {
       picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8)) + 'px';
       picker.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - pr.height - 8)) + 'px';
+      if (picker.contains(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: 'nearest' });
+      }
     }
   }
   requestAnimationFrame(() => {
