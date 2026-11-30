@@ -142,6 +142,29 @@ def test_a_sensor_with_its_own_limit_is_judged_against_it() -> None:
     assert text._worst_temp({}, 65) is None
 
 
+def test_legacy_sensor_names_use_the_limit_of_their_plain_name() -> None:
+    """As on the page (static/charts.js measurementTempLimit): a legacy reading
+    keyed "Tctl [k10temp/temp1]" is judged by temp_thresholds["Tctl"]. A
+    normalized reading is matched only by its own names."""
+    from unittest.mock import patch
+
+    from horatio import core, text
+
+    legacy: dict[str, Any] = {"temps": {"Tctl [k10temp/temp1]": 70.0}}
+    normalized: dict[str, Any] = {
+        "sensor_schema": 1,
+        "temps": {"hwmon:k10temp:temp1": 70.0},
+        "sensor_meta": {
+            "temps": {"hwmon:k10temp:temp1": {"label": "Tctl [k10temp/temp1]"}}
+        },
+    }
+    with patch.dict(core.TEMP_THRESHOLDS, {"Tctl": 80}):
+        assert text._record_temp_limit(legacy, "Tctl [k10temp/temp1]", 60) == 80
+        assert text._record_temp_limit(normalized, "hwmon:k10temp:temp1", 60) == 60
+    assert text._sensor_original_label("@/sys/x/nct6798/fan2") == "nct6798 fan2"
+    assert text._sensor_original_label("Tctl") == "Tctl"
+
+
 def test_gpu_row_temperature_uses_the_gpus_own_limit() -> None:
     from unittest.mock import patch
 
@@ -375,3 +398,29 @@ def test_long_power_sensor_names_are_shortened() -> None:
             assert len(power) == 3 and all(len(ln) <= width for ln in power), power
             assert power[0].endswith(" (rapl): 100 W"), "the reading itself is kept"
             assert "  CPU (rapl): 7 W" in power, "a name that fits is unchanged"
+
+
+def test_malformed_sensor_meta_does_not_fail_the_report() -> None:
+    """Only a hand-edited history line can carry these; each used to raise and
+    turn the whole /text response into a 500."""
+    from horatio import text
+
+    now: datetime = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    base: dict[str, Any] = {
+        "timestamp": now.isoformat(),
+        "sensor_schema": 1,
+        "cpu": {"avg": 10.0},
+        "gpus": [{"index": 0, "util_percent": 50.0}],
+        "temps": {"gpu:0": 60.0, "Tctl": 45.0},
+        "power": {"rapl": 30.0},
+    }
+    for meta in (
+        None,
+        [],
+        {"temps": None, "power": None},
+        {"temps": {"gpu:0": None, "Tctl": "x"}, "power": {"rapl": None}},
+    ):
+        record: dict[str, Any] = {**base, "sensor_meta": meta}
+        for view in ("latest", "history", "both"):
+            out: str = text.render_text([record, record], view=view, now=now, width=120)
+            assert "CPU" in out, (meta, view)

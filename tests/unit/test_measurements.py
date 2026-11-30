@@ -304,3 +304,35 @@ def test_gpu_proxy_descriptors_and_response_length(
         assert len({g["id"] for g in descriptors}) == 4
 
     asyncio.run(request())
+
+
+def test_history_endpoints_survive_malformed_sensor_meta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hand-edited history line with a null or non-object sensor_meta used
+    to make /api/history and /api/history/field/temps fail outright."""
+    from horatio import history
+
+    records: list[dict[str, Any]] = [
+        {
+            "timestamp": "2026-11-27T12:00:00+00:00",
+            "sensor_schema": 1,
+            "temps": {"a": 40},
+            "sensor_meta": meta,
+        }
+        for meta in (None, [], {"temps": None})
+    ]
+
+    async def recorded(*args: Any) -> Any:
+        return records, 0, False, 1.0
+
+    monkeypatch.setattr(history, "_history_result", recorded)
+    main = json.loads(bytes(asyncio.run(history.get_history()).body))
+    side = json.loads(bytes(asyncio.run(history.get_history_field("temps")).body))
+    assert main["count"] == side["count"] == 3
+    assert [r.get("sensor_meta") for r in main["records"]] == [None, None, {}]
+    assert [r["sensor_meta"] for r in side["records"]] == [
+        {"temps": {}},
+        {"temps": {}},
+        {"temps": None},
+    ]

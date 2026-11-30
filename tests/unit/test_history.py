@@ -94,7 +94,7 @@ def test_cancelled_store_still_finishes_its_bookkeeping() -> None:
     def slow_append(record: dict[str, Any]) -> None:
         appending.set()
         release.wait(5)
-        core._append_jsonl(core.HISTORY_FILE, record)
+        core._append_jsonl(core.HISTORY_FILE, [record])
 
     record: dict[str, Any] = {
         "timestamp": "2026-11-30T12:00:00+00:00",

@@ -354,6 +354,31 @@ def test_observe_stamps_events_and_logs_gaps_and_boots() -> None:
     ]
 
 
+def test_a_failed_save_keeps_the_old_file_and_no_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """core._atomic_write, which the alarm memory, action receipts and the
+    password use: a failure leaves the previous content and no stray file. The
+    memory helpers also follow a patched ALARM_MEMORY_FILE (they once bound it
+    when defined)."""
+    from horatio import alarm_state, core
+
+    path: Path = tmp_path / "memory" / "alarms-state.json"
+    monkeypatch.setattr(alarm_state, "ALARM_MEMORY_FILE", path)
+    alarm_state._save_alarm_memory({"state": {"ts": 1, "alarms": {}}})
+    assert alarm_state._load_alarm_memory()["state"]["ts"] == 1
+
+    def no_disk(descriptor: int) -> None:
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(core.os, "fsync", no_disk)
+    with pytest.raises(OSError):
+        alarm_state._save_alarm_memory({"state": {"ts": 2, "alarms": {}}})
+    assert alarm_state._alarm_io_errors["memory_write"] == "disk went away"
+    assert json.loads(path.read_text())["state"]["ts"] == 1, "the old memory stays"
+    assert [p.name for p in path.parent.iterdir()] == [path.name], "no temp file"
+
+
 def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> None:
     from horatio import alarm_state
 

@@ -121,7 +121,7 @@ function testStorageCards() {
     updateCardCritical: (id, value) => { critical[id] = value; },
     updateCardWarning: (id, value) => { warnings[id] = value; },
   });
-  context.document.querySelector = selector => selector.includes('cache-time') ? { textContent: '' } : context.elements.get('zfs-card');
+  context.document.querySelector = selector => selector.includes('snapshot-time') ? { textContent: '' } : context.elements.get('zfs-card');
   evaluate(context, between(app, 'function renderDriveHealth', '// Click-to-copy handler') +
     between(app, 'function renderZfs', '// The process table: per-process'));
   const physical = { id: 'wwid:A', device: 'sda', name: 'Pool disk', size_bytes: 8000000000000,
@@ -141,10 +141,10 @@ function testStorageCards() {
   evaluate(context, 'liveDiskObservation = null;');
   context.renderDriveRates();
   assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
-  assert(physicalHtml.includes('OVERDUE') && physicalHtml.includes('aborted'));
+  assert(physicalHtml.includes('overdue') && physicalHtml.includes('aborted'));
   assert(!physicalHtml.includes('drive-usage-mini'), 'physical disks never inherit filesystem utilization');
   context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, self_tests: { last_long: null, last_successful_long: { result: 'passed' }, age_powered_hours: 200, max_days: 7, overdue: true } }] });
-  assert(context.elements.get('drive-health-content').innerHTML.includes('Last observed successful long test: passed'));
+  assert(context.elements.get('drive-health-content').innerHTML.includes('Observed long test'));
   const smart = { id: 'smart:A', source: 'smart', metric: 'temps', label: 'sda', unit: 'C', value: 52, warning: 50, critical: 60 };
   const withTemperature = { ...physical, temperature_c: 52 };
   const renderTemperature = (measurements, drive = withTemperature) => {
@@ -169,7 +169,7 @@ function testStorageCards() {
   assert.equal(warnings['drive-health'], 0, 'an unconfigured collector is neutral');
   context.renderDriveHealth({ status: 'stale', physical_drives: [{ ...physical, passed: false, health_status: 'stale' }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('last observed: FAILED'));
-  assert(context.elements.get('drive-health-content').innerHTML.includes('At last observation'));
+  assert(context.elements.get('drive-health-content').innerHTML.includes('Last observed test'));
   assert(!critical['drive-health'] && warnings['drive-health'], 'old evidence is visible without being a current verdict');
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
     used: 20, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
@@ -944,7 +944,7 @@ function testDriveUsageHidden() {
 
 function testSensorFreshness() {
   const context = liveContext(['temps-value', 'temps-card', 'fans-card', 'fans-value', 'power-card', 'power-value',
-    'power-bar', 'hardware-content', 'hardware-value', 'snapshot-age']);
+    'power-bar', 'power-readings', 'hardware-content', 'hardware-value', 'snapshot-age']);
   let now = 100000000;
   context.Date = { now: () => now };
   context.sensors = { ok: false };
@@ -1176,7 +1176,7 @@ function testGpuDescriptorPrecedence() {
 // PSU in config means no dashed line and no PSU warning.
 function testPowerFromHwmonAndTotals() {
   const context = liveContext(['temps-value', 'temps-card', 'fans-card', 'fans-value', 'power-card', 'power-value',
-    'power-bar', 'snapshot-age']);
+    'power-bar', 'power-readings', 'snapshot-age']);
   const now = 100000000;
   context.Date = { now: () => now };
   context.gpu = { ok: false };
@@ -1196,9 +1196,11 @@ function testPowerFromHwmonAndTotals() {
   ] };
   context.tickTemps();
   const bar = () => context.elements.get('power-bar').innerHTML;
-  assert(bar().includes('CPU (est.)') && bar().includes('independent reading'), 'component meters remain separate');
+  const meters = () => context.elements.get('power-readings').innerHTML;
+  assert(bar().includes('CPU (est.)') && meters().includes('independent reading'), 'distinct components share a bar; meter details remain available');
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
-  assert(bar().includes('Readings may overlap and are not summed.'));
+  assert.equal((bar().match(/class="power-bar"/g) || []).length, 1, 'one segmented power bar');
+  assert(!bar().includes('class="power-psu"'), 'no PSU marker without a configured capacity');
   // The approved fallback warns on known CPU/GPU parts without inventing a total.
   context.thresholds.power_psu_watts = 430;
   context.thresholds.power_warn_fraction = 300 / 430;
@@ -1234,10 +1236,13 @@ function testPowerFromHwmonAndTotals() {
   context.thresholds.power_psu_watts = 500;
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '200 W (40%)');
-  assert(bar().includes('System (ACPI)') && bar().includes('Pwr Consumption') && !bar().includes('PSU1 Current'), 'all independent Watt meters remain visible');
+  assert(bar().includes('PSU capacity: 500 W'), 'configured PSU capacity remains marked on the bar');
+  assert(meters().includes('System (ACPI)') && meters().includes('Pwr Consumption') && !meters().includes('PSU1 Current'), 'all independent Watt meters remain visible');
+  assert(bar().includes('Other / unattributed'), 'measured total includes the remaining unattributed power');
   context.sensors.data[0].value = 600;
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '200 W (40%)', 'components cannot inflate the measured total');
+  assert(!bar().includes('CPU (est.)') && bar().includes('Pwr Consumption'), 'inconsistent component readings cannot inflate the bar either');
   context.sensors.data[0].value = 64;
   assert.deepEqual(context.errors, []);
   // History: each record names its whole-machine reading; old records had only the BMC's.
@@ -1255,7 +1260,7 @@ function testPowerFromHwmonAndTotals() {
   ];
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '150 W (30%)', 'the ACPI total wins over incomplete PSU inputs');
-  assert(bar().includes('PS1 Input Power'), 'a PSU channel stays visible as its own reading');
+  assert(meters().includes('PS1 Input Power'), 'a PSU channel stays visible as its own reading');
   snapshot.power_rows = [{ label: 'PSU input', value: 230, total: true }];
   context.tickTemps();
   assert.equal(context.elements.get('power-value').textContent, '150 W (30%)', 'legacy synthetic PSU sums do not replace a measured total');
@@ -2846,7 +2851,7 @@ async function testAlarmHistory() {
 async function testAlarmHistoryRefresh() {
   const loads = [], rendered = [];
   const box = { innerHTML: '', clientWidth: 800 };
-  const entry = { loadSeq: 0, card: { querySelector: () => box } };
+  const entry = { loadSeq: 0, card: { dataset: {}, querySelector: () => box } };
   const context = vm.createContext({ historyCards: new Map([['alarms', entry]]),
     HISTORY_METRICS: { alarms: { grid: '/api/alarms/history' } },
     safeFetch: url => new Promise(resolve => loads.push({ url, resolve })),
@@ -2898,7 +2903,7 @@ function testAlarmHistoryFocus() {
   };
   Object.assign(context, { HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     alarmHistoryHTML: entry => { entry.alarmGroups = [...groups].reverse(); return ''; } });
-  const entry = { card: { querySelector: () => box }, alarmGroups: groups };
+  const entry = { card: { dataset: {}, querySelector: () => box }, alarmGroups: groups };
   context.renderAlarmHistory(entry);
   assert.deepEqual(focusedIndex, ['alarm-lane', 1], 'refresh follows focused identity when groups reorder');
   assert.equal(identity.open, true, 'refresh keeps source and identity expanded');
@@ -3108,8 +3113,27 @@ function testFansHeader() {
   assert.equal(context.fansHeader([{ value: 40, unit: '%' }]), 'GPU 40% max');
 }
 
+
+function testCpuCoreOrder() {
+  const context = liveContext(['cpu-cores-sort']);
+  const chart = { data: { labels: [], datasets: [{}] }, options: { scales: { x: { ticks: {} } } }, update() {} };
+  Object.assign(context, { lsGet: () => null, charts: { cpuCores: chart }, getCoreColor: value => value });
+  context.elements.get('cpu-cores-sort').setAttribute = () => {};
+  evaluate(context, between(app, 'let cpuCoreRows', '// Load threshold constant'));
+  const rows = Array.from({ length: 40 }, (_, i) => ({ total: i === 39 ? null : i % 3 }));
+  context.renderCpuCores(rows);
+  assert.deepEqual(plain(chart.data.labels), rows.map((_, i) => String(i)), 'core order stays the default even above 32 cores');
+  evaluate(context, 'cpuCoresSorted = true; renderCpuCores();');
+  assert.deepEqual(plain(chart.data.labels.slice(0, 3)), ['2', '5', '8'], 'sort preserves actual core numbers and breaks ties by core number');
+  assert.equal(chart.data.datasets[0].data.at(-1), null, 'missing utilization is not invented as zero');
+  assert.equal(chart.data.labels.at(-1), '39');
+  evaluate(context, 'cpuCoresSorted = false; renderCpuCores();');
+  assert.deepEqual(plain(chart.data.labels), rows.map((_, i) => String(i)), 'switching back restores core order without another poll');
+  assert.equal(rows[0].total, 0, 'sorting never mutates the readings');
+}
+
 (async () => {
-  for (const test of [testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testCpuCoreOrder, testModernAlarmPresentation, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
