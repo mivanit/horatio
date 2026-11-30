@@ -1,0 +1,96 @@
+/* Tabtop: Warm gray panels, yellow title tabs and compact raised controls. See themes/README.md. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-body: #d5d4cc;
+  --bg-card: #f5f4ef;
+  --bg-elevated: #e8e7df;
+  --bg-input: #fffffb;
+  --bg-input-hover: #e0ded3;
+  --bg-bar: #dcdacf;
+
+  /* Edges */
+  --border-color: #a8a697;
+  --border-subtle: #b9b6a9;
+  --border-strong: #777566;
+  --border-strong-hover: #45443a;
+
+  /* Text */
+  --text-primary: #272820;
+  --text-secondary: #414136;
+  --text-muted: #5b5d4e;
+  --text-dim: #5b5d4e;
+  --text-faint: #5b5d4e;
+  --text-title: #272820;
+  --text-bad: #ad3038;
+  --text-input: #272820;
+
+  /* Status */
+  --color-success: #276244;
+  --color-error: #ad3038;
+  --color-error-light: #ad3038;
+  --color-warning: #865207;
+  --color-partial: #79600c;
+  --color-proc-running: #276244;
+
+  /* Chart series */
+  --color-download: #176b82;
+  --color-upload: #a14423;
+  --color-read: #426b25;
+  --color-write: #ad3038;
+  --color-gpu: #7040a0;
+  --color-cpu-cores: #176b60;
+  --color-cpu-freq: #205aa0;
+  --color-gpu-mem: #9d346e;
+  --color-swap: #79518e;
+  --color-ping-0: #865207;
+  --color-ping-1: #7040a0;
+  --color-ping-2: #176b82;
+  --color-temp-mid: #806009;
+  --color-load-5m: #806009;
+  --color-load-15m: #8b4822;
+  --color-accent: #245ca1;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #326c47;
+  --scale-mid: #865207;
+  --scale-high: #ad3038;
+  --scale-idle: #536758;
+  --scale-info-low: #606571;
+  --scale-info-high: #245ca1;
+  --scale-mem-0: #536758;
+  --scale-mem-1: #426b49;
+  --scale-mem-2: #426b25;
+  --scale-mem-3: #706311;
+  --scale-mem-4: #865207;
+  --scale-mem-5: #99501d;
+  --scale-mem-6: #a63c28;
+  --scale-mem-7: #ad3038;
+
+  --font-family: system-ui, sans-serif;
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius: 3px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --shadow-color: rgba(35, 34, 22, 0.2);
+}
+
+.card { border: 1px solid var(--border-strong); box-shadow: 2px 3px 0 var(--shadow-color); }
+.card-header { align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 8px; }
+.card h2 {
+  background: linear-gradient(#ffe995, #edc958);
+  color: #332b10; border: 1px solid #9b7b25; border-radius: 3px 3px 0 0;
+  padding: 5px 10px; text-transform: none; font-weight: 700; letter-spacing: 0;
+  flex: 0 1 auto;
+}
+.card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+  border: 1px solid var(--border-strong); background: linear-gradient(#fffefa, #dedcd1);
+  color: var(--text-primary); box-shadow: inset 1px 1px 0 #fff;
+}
+.card-toolbar button:hover { background: var(--bg-input-hover); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]), button:active {
+  box-shadow: inset 1px 1px 2px var(--shadow-color);
+}

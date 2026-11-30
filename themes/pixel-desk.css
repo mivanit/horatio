@@ -1,0 +1,100 @@
+/* Pixel Desk: An early desktop: striped title bars, stippled backdrop, crisp ink edges. See themes/README.md. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-body: #d0d0ca;
+  --bg-card: #fffff9;
+  --bg-elevated: #eeeeee;
+  --bg-input: #ffffff;
+  --bg-input-hover: #e1e1dc;
+  --bg-bar: #ddddda;
+
+  /* Edges */
+  --border-color: #777773;
+  --border-subtle: #777773;
+  --border-strong: #343432;
+  --border-strong-hover: #000000;
+
+  /* Text */
+  --text-primary: #181818;
+  --text-secondary: #303030;
+  --text-muted: #555550;
+  --text-dim: #555550;
+  --text-faint: #555550;
+  --text-title: #181818;
+  --text-bad: #ad3038;
+  --text-input: #181818;
+
+  /* Status */
+  --color-success: #276244;
+  --color-error: #ad3038;
+  --color-error-light: #ad3038;
+  --color-warning: #865207;
+  --color-partial: #79600c;
+  --color-proc-running: #276244;
+
+  /* Chart series */
+  --color-download: #176b82;
+  --color-upload: #a14423;
+  --color-read: #426b25;
+  --color-write: #ad3038;
+  --color-gpu: #7040a0;
+  --color-cpu-cores: #176b60;
+  --color-cpu-freq: #205aa0;
+  --color-gpu-mem: #9d346e;
+  --color-swap: #79518e;
+  --color-ping-0: #865207;
+  --color-ping-1: #7040a0;
+  --color-ping-2: #176b82;
+  --color-temp-mid: #806009;
+  --color-load-5m: #806009;
+  --color-load-15m: #8b4822;
+  --color-accent: #245ca1;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #326c47;
+  --scale-mid: #865207;
+  --scale-high: #ad3038;
+  --scale-idle: #536758;
+  --scale-info-low: #606571;
+  --scale-info-high: #245ca1;
+  --scale-mem-0: #536758;
+  --scale-mem-1: #426b49;
+  --scale-mem-2: #426b25;
+  --scale-mem-3: #706311;
+  --scale-mem-4: #865207;
+  --scale-mem-5: #99501d;
+  --scale-mem-6: #a63c28;
+  --scale-mem-7: #ad3038;
+
+  --font-family: ui-monospace, 'Courier New', monospace;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --chart-radius: 0;
+  --shadow-color: rgba(0, 0, 0, 0.5);
+}
+
+body { background-image: radial-gradient(#888880 0.65px, transparent 0.65px); background-size: 3px 3px; }
+.card { border: 1px solid #181818; box-shadow: 3px 3px 0 var(--shadow-color); }
+.card-header {
+  padding: 5px 0;
+  border-block: 1px solid #181818;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, #181818 2px 3px, transparent 3px 5px);
+}
+.card h2, .card-header .value {
+  background: var(--bg-card); padding: 3px 6px;
+  color: var(--text-primary); text-transform: none; letter-spacing: 0;
+}
+.card h2 { font-weight: 700; }
+.card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+  border: 1px solid var(--text-primary); background: var(--bg-card); color: var(--text-primary);
+  box-shadow: 1px 1px 0 var(--text-primary);
+}
+.card-toolbar button:hover { background: var(--bg-input-hover); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--text-primary); }
+.dropdown-picker, .history-settings-popup { border: 1px solid var(--text-primary); box-shadow: 3px 3px 0 var(--shadow-color); }

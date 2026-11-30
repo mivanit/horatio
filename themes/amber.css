@@ -1,0 +1,84 @@
+/* Amber: A crisp amber terminal, without bloom, scanlines or blinking. See themes/README.md. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-body: #120e08;
+  --bg-card: #1d160c;
+  --bg-elevated: #2a2011;
+  --bg-input: #322614;
+  --bg-input-hover: #42331c;
+  --bg-bar: #3d2b11;
+
+  /* Edges */
+  --border-color: #76582e;
+  --border-subtle: #76582e;
+  --border-strong: #9d793f;
+  --border-strong-hover: #e0b66e;
+
+  /* Text */
+  --text-primary: #ffe6ad;
+  --text-secondary: #f2c56f;
+  --text-muted: #d7b57b;
+  --text-dim: #d7b57b;
+  --text-faint: #d7b57b;
+  --text-title: #ffe6ad;
+  --text-bad: #ffaaa0;
+  --text-input: #ffe6ad;
+
+  /* Status */
+  --color-success: #cfdf94;
+  --color-error: #ff9588;
+  --color-error-light: #ffaaa0;
+  --color-warning: #ffd071;
+  --color-partial: #e6cd92;
+  --color-proc-running: #cfdf94;
+
+  /* Chart series */
+  --color-download: #81d8cf;
+  --color-upload: #f0b56f;
+  --color-read: #cfdf94;
+  --color-write: #ff9588;
+  --color-gpu: #cab4ef;
+  --color-cpu-cores: #e0cd86;
+  --color-cpu-freq: #a8cce4;
+  --color-gpu-mem: #f0b6c9;
+  --color-swap: #ccbba2;
+  --color-ping-0: #ffd071;
+  --color-ping-1: #cab4ef;
+  --color-ping-2: #81d8cf;
+  --color-temp-mid: #e6cd92;
+  --color-load-5m: #e6cd92;
+  --color-load-15m: #f0b56f;
+  --color-accent: #ffd071;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #cfdf94;
+  --scale-mid: #ffd071;
+  --scale-high: #ff9588;
+  --scale-idle: #c5b08b;
+  --scale-info-low: #c5b08b;
+  --scale-info-high: #81d8cf;
+  --scale-mem-0: #c5b08b;
+  --scale-mem-1: #cfdf94;
+  --scale-mem-2: #e0cd86;
+  --scale-mem-3: #e6cd92;
+  --scale-mem-4: #ffd071;
+  --scale-mem-5: #f0b56f;
+  --scale-mem-6: #ffa187;
+  --scale-mem-7: #ff9588;
+
+  --font-family: ui-monospace, 'Courier New', monospace;
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --chart-radius: 0;
+  --shadow-color: transparent;
+}
+
+.card h2 { text-transform: lowercase; letter-spacing: 0; color: var(--text-title); }
+.card h2::before { content: '> '; color: var(--text-muted); }
+.card-header { border-bottom: 1px dashed var(--border-color); padding-bottom: 10px; }
+::selection { background: #ffd071; color: #120e08; }

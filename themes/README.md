@@ -16,11 +16,36 @@ in the toolbar lists every theme here; each browser remembers its own choice
 - **Iterating**: a plain reload shows an edit. The Linux server sends themes
   with `Cache-Control: no-cache`; on OpenWrt, rerunning the installer gives
   theme URLs a new version stamp.
-- **Shipped examples**: `light.css` changes only variables. The others also
-  restyle selectors: `classic.css` (a 1990s desktop), `high-contrast.css`
-  (black and white, heavy edges), `print.css` (black ink on white, no motion;
-  for reports, printing and e-ink), and `phosphor.css` (a green-screen
-  terminal with scanlines and glowing chart lines).
+
+## Shipped themes
+
+All themes use local styling and installed fonts; none downloads artwork or fonts.
+
+| Picker name | Appearance |
+| --- | --- |
+| `default` | Dark monochrome surfaces, colorful data |
+| `light` | The default layout on white |
+| `parchment` | Warm ivory, dark ink, teal and rust |
+| `amber` | Crisp amber terminal, without glow or blinking |
+| `slate` | Layered navy-gray surfaces with cool chart colors |
+| `daybreak` | Retro glass, glossy blue-green title bars and raised controls |
+| `pixel-desk` | Early desktop, striped titles, stippled background and square controls |
+| `tabtop` | Warm gray panels with yellow title tabs |
+| `ripple` | Liquid-glass-inspired highlights, translucent frames and floating controls |
+| `classic` | Beveled gray windows, navy title bars and a teal desktop |
+| `high-contrast` | Black and white, heavier edges and larger labels |
+| `print` | Black ink on white, no motion; reports, printing and e-ink |
+| `phosphor` | Green-screen terminal with scanlines and glow |
+
+Ripple approximates glass with static gradients, asymmetric borders and inset
+shadows. Only small floating popups use a modest backdrop blur; there are no
+displacement maps, animated filters, extra scripts or per-card backdrop filters.
+Its popup fill remains readable without blur. Daybreak uses backdrop blur where
+supported and an opaque fallback otherwise. Both keep charts and tables opaque
+and respect `prefers-reduced-transparency`.
+
+Classic puts each title bar above its toolbar, inside the beveled frame. Other
+themes retain the shared toolbar-first layout.
 
 ## Variables
 
@@ -40,6 +65,11 @@ Groups:
 - **Shape**: `--radius-xs` to `--radius-xl`, `--shadow-color`.
 - **Charts**: `--chart-font-size` and `--chart-radius`, unitless numbers
   (write `12`, not `12px`).
+- **Motion**: `--motion-enabled: 0` disables numeric interpolation and chart
+  tooltip fades (Print uses this). Pair it with CSS animation/transition
+  overrides for a theme that must never animate. All themes respect the system
+  `prefers-reduced-motion` setting for CSS effects and numeric interpolation;
+  chart tooltip motion is set when the page loads.
 - **Value scales** (`--scale-*`): the colors for "how much" on the CPU core
   bars and the process table's numbers. Load, CPU and rates blend
   `--scale-low` → `--scale-mid` → `--scale-high`; a rate under 1 KB/s is
@@ -77,7 +107,8 @@ shapes rather than colors:
   `.toggle-btn`, `.history-btn`, `.history-icon-btn`, `.history-close-btn`,
   `.history-refresh-btn`, `.history-settings-btn`, `.mode-toggle-btn`,
   `.refresh-btn`, `.refresh-btn-small`, `.trace-btn`, `.unit-toggle-btn`,
-  `.range-toggle`.
+  `.range-toggle`. Use `.card-toolbar button` to cover every card control,
+  including info, hide and width buttons, and its hover/pressed/expanded states.
 - **Popups and tooltips**: `.dropdown-picker` (with `.dropdown-picker-item`),
   `.history-settings-popup`, `.status-tooltip`, `#data-tip-tooltip`,
   `#ping-tooltip`, `.toast`.

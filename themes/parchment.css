@@ -1,0 +1,78 @@
+/* Parchment: Warm paper, dark ink, teal and rust. No external assets. See themes/README.md. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-body: #f5f1e8;
+  --bg-card: #fffcf5;
+  --bg-elevated: #f0e9dc;
+  --bg-input: #efe7d9;
+  --bg-input-hover: #e4dac8;
+  --bg-bar: #e6dccb;
+
+  /* Edges */
+  --border-color: #c9bea9;
+  --border-subtle: #d6cbb7;
+  --border-strong: #a1957e;
+  --border-strong-hover: #70634e;
+
+  /* Text */
+  --text-primary: #28261f;
+  --text-secondary: #454135;
+  --text-muted: #665d4c;
+  --text-dim: #665d4c;
+  --text-faint: #665d4c;
+  --text-title: #28261f;
+  --text-bad: #ab322b;
+  --text-input: #28261f;
+
+  /* Status */
+  --color-success: #276244;
+  --color-error: #ab322b;
+  --color-error-light: #ab322b;
+  --color-warning: #87510c;
+  --color-partial: #79600c;
+  --color-proc-running: #276244;
+
+  /* Chart series */
+  --color-download: #176b82;
+  --color-upload: #a14423;
+  --color-read: #426b25;
+  --color-write: #ad3038;
+  --color-gpu: #7040a0;
+  --color-cpu-cores: #176b60;
+  --color-cpu-freq: #205aa0;
+  --color-gpu-mem: #9d346e;
+  --color-swap: #79518e;
+  --color-ping-0: #865207;
+  --color-ping-1: #7040a0;
+  --color-ping-2: #176b82;
+  --color-temp-mid: #806009;
+  --color-load-5m: #806009;
+  --color-load-15m: #8b4822;
+  --color-accent: #245ca1;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #326c47;
+  --scale-mid: #865207;
+  --scale-high: #ad3038;
+  --scale-idle: #536758;
+  --scale-info-low: #606571;
+  --scale-info-high: #245ca1;
+  --scale-mem-0: #536758;
+  --scale-mem-1: #426b49;
+  --scale-mem-2: #426b25;
+  --scale-mem-3: #706311;
+  --scale-mem-4: #865207;
+  --scale-mem-5: #99501d;
+  --scale-mem-6: #a63c28;
+  --scale-mem-7: #ad3038;
+
+  --font-family: ui-monospace, 'Courier New', monospace;
+  --radius-xl: 6px;
+  --shadow-color: rgba(68, 51, 26, 0.12);
+}
+
+.card { box-shadow: 0 2px 5px var(--shadow-color); }
+.card h2 { color: var(--text-primary); letter-spacing: 0.06em; }
+.card-header { border-bottom: 1px solid var(--border-color); padding-bottom: 10px; }

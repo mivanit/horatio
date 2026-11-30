@@ -1,0 +1,76 @@
+/* Slate: Layered navy-gray surfaces with cool, clear data colors. See themes/README.md. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-body: #111827;
+  --bg-card: #192334;
+  --bg-elevated: #202d41;
+  --bg-input: #26354a;
+  --bg-input-hover: #31435b;
+  --bg-bar: #2c3b50;
+
+  /* Edges */
+  --border-color: #43536b;
+  --border-subtle: #465770;
+  --border-strong: #657791;
+  --border-strong-hover: #8ca3bf;
+
+  /* Text */
+  --text-primary: #f1f5fb;
+  --text-secondary: #d0daea;
+  --text-muted: #b2c0d3;
+  --text-dim: #acbdd2;
+  --text-faint: #acbdd2;
+  --text-title: #f1f5fb;
+  --text-bad: #ffabb2;
+  --text-input: #e8f0fb;
+
+  /* Status */
+  --color-success: #8bd5a3;
+  --color-error: #ff8c95;
+  --color-error-light: #ffabb2;
+  --color-warning: #f1c874;
+  --color-partial: #e0d080;
+  --color-proc-running: #8bd5a3;
+
+  /* Chart series */
+  --color-download: #67d9ed;
+  --color-upload: #ffb47b;
+  --color-read: #a8d57a;
+  --color-write: #ff8c95;
+  --color-gpu: #c2a3ff;
+  --color-cpu-cores: #70d7be;
+  --color-cpu-freq: #8abfff;
+  --color-gpu-mem: #f4a1ce;
+  --color-swap: #b9a4e5;
+  --color-ping-0: #f1c874;
+  --color-ping-1: #c2a3ff;
+  --color-ping-2: #67d9ed;
+  --color-temp-mid: #e0d080;
+  --color-load-5m: #e0d080;
+  --color-load-15m: #e8ae80;
+  --color-accent: #8abfff;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #8bd5a3;
+  --scale-mid: #f1c874;
+  --scale-high: #ff8c95;
+  --scale-idle: #9fb4a6;
+  --scale-info-low: #aab5c8;
+  --scale-info-high: #8abfff;
+  --scale-mem-0: #9fb4a6;
+  --scale-mem-1: #8bd5a3;
+  --scale-mem-2: #a8d57a;
+  --scale-mem-3: #e0d080;
+  --scale-mem-4: #f1c874;
+  --scale-mem-5: #ffb47b;
+  --scale-mem-6: #ff9c86;
+  --scale-mem-7: #ff8c95;
+
+  --radius-xl: 10px;
+  --shadow-color: rgba(3, 9, 20, 0.3);
+}
+
+.card { box-shadow: 0 3px 12px var(--shadow-color); }
+.card-header { border-bottom: 1px solid var(--border-color); padding-bottom: 10px; }

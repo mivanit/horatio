@@ -94,14 +94,15 @@
   border: none;
   box-shadow: var(--bevel-raised), 2px 2px 0 var(--shadow-color);
 }
-.card { padding: 3px 10px 10px; }
+.card { padding: 4px; }
 /* Flat, like a window: the base style fades history cards into the page colour. */
 .history-card { background: var(--bg-card); }
 .card-header {
+  order: -1;
   background: linear-gradient(90deg, #000080, #1084d0);
   color: #fff;
-  padding: 3px 6px;
-  margin: 0 -7px 10px;
+  padding: 4px 6px;
+  margin: 0 0 6px;
   align-items: center;
 }
 .card h2 {
@@ -115,7 +116,7 @@
 .card-header .value {
   background: #fff;
   color: #000;
-  padding: 0 4px;
+  padding: 2px 5px;
   box-shadow: var(--bevel-sunken);
 }
 .card-header .cache-time,
@@ -171,6 +172,18 @@ h1 { color: #fff; font-weight: bold; }
 .card-toolbar button {
   background: #c0c0c0; color: #000; box-shadow: var(--bevel-raised);
 }
+.card-toolbar {
+  margin: 0 4px 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #808080;
+  box-shadow: 0 1px 0 #fff;
+}
+.card > :not(.card-header):not(.card-toolbar):not(.drag-handle):not(.no-data-text) {
+  margin-left: 6px;
+  margin-right: 6px;
+}
+.card > :last-child { margin-bottom: 6px; }
+.card > .chart-container, .card > .history-chart-container { width: auto; }
 .card-toolbar button:hover { background: #d4d0c8; color: #000; }
 .card-toolbar button:active,
 .card-toolbar button[aria-pressed="true"],

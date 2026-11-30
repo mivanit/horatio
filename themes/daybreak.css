@@ -1,0 +1,115 @@
+/* Daybreak: Retro glass: blue-green desktop, glossy frames and inset data surfaces. See themes/README.md. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-body: #c5dfe3;
+  --bg-card: #f5fbff;
+  --bg-elevated: #e7f2f8;
+  --bg-input: #e5f0f7;
+  --bg-input-hover: #cfdfeb;
+  --bg-bar: #d7e5ef;
+
+  /* Edges */
+  --border-color: #9fb8c9;
+  --border-subtle: #b2c8d6;
+  --border-strong: #64869d;
+  --border-strong-hover: #345b76;
+
+  /* Text */
+  --text-primary: #173247;
+  --text-secondary: #304c60;
+  --text-muted: #486379;
+  --text-dim: #486379;
+  --text-faint: #486379;
+  --text-title: #173247;
+  --text-bad: #ad3038;
+  --text-input: #173247;
+
+  /* Status */
+  --color-success: #276244;
+  --color-error: #ad3038;
+  --color-error-light: #ad3038;
+  --color-warning: #865207;
+  --color-partial: #79600c;
+  --color-proc-running: #276244;
+
+  /* Chart series */
+  --color-download: #176b82;
+  --color-upload: #a14423;
+  --color-read: #426b25;
+  --color-write: #ad3038;
+  --color-gpu: #7040a0;
+  --color-cpu-cores: #176b60;
+  --color-cpu-freq: #205aa0;
+  --color-gpu-mem: #9d346e;
+  --color-swap: #79518e;
+  --color-ping-0: #865207;
+  --color-ping-1: #7040a0;
+  --color-ping-2: #176b82;
+  --color-temp-mid: #806009;
+  --color-load-5m: #806009;
+  --color-load-15m: #8b4822;
+  --color-accent: #245ca1;
+
+  /* Value scales: readable numbers as well as bars */
+  --scale-low: #326c47;
+  --scale-mid: #865207;
+  --scale-high: #ad3038;
+  --scale-idle: #536758;
+  --scale-info-low: #606571;
+  --scale-info-high: #245ca1;
+  --scale-mem-0: #536758;
+  --scale-mem-1: #426b49;
+  --scale-mem-2: #426b25;
+  --scale-mem-3: #706311;
+  --scale-mem-4: #865207;
+  --scale-mem-5: #99501d;
+  --scale-mem-6: #a63c28;
+  --scale-mem-7: #ad3038;
+
+  --font-family: system-ui, sans-serif;
+  --radius-xl: 12px;
+  --shadow-color: rgba(24, 66, 91, 0.22);
+}
+
+body {
+  background: radial-gradient(ellipse at 10% 0, #f2ffed, transparent 55%),
+    linear-gradient(135deg, #b8dbe8, #d7e9e1 65%, #a8cbdc);
+  background-attachment: fixed;
+}
+.card {
+  padding: 12px;
+  box-shadow: inset 0 1px 0 #fff, 0 5px 18px var(--shadow-color);
+}
+.card-toolbar { margin: 0 0 10px; }
+.card-header {
+  padding: 9px 10px;
+  border: 1px solid #93b2c8;
+  border-radius: 7px;
+  background: linear-gradient(#ffffff, #dceef8 48%, #c7dfed 49%, #e3f3fa);
+  box-shadow: inset 0 1px 0 #fff;
+}
+.card h2 { text-transform: none; letter-spacing: 0; color: var(--text-primary); font-weight: 650; }
+/* The canvas and tables always sit on an opaque surface. */
+.chart-container, .history-chart-container, .table-container { background: var(--bg-card); }
+.card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(#fff, #e7f2f8 48%, #ccdfeb 49%, #e5f0f7);
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 #fff;
+}
+.card-toolbar button:hover { background: var(--bg-input-hover); }
+.card-toolbar button:is([aria-pressed="true"], [aria-expanded="true"]),
+button:active { box-shadow: inset 0 1px 3px var(--shadow-color); }
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .card:not(.warning):not(.critical):not(.no-data):not(.dragging) {
+    background: linear-gradient(#f5fbfff2, #f5fbffe8);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .card:not(.warning):not(.critical):not(.no-data):not(.dragging) { background: var(--bg-card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
