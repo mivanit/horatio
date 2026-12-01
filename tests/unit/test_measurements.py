@@ -266,6 +266,55 @@ def test_recorder_uses_same_normalization_as_api() -> None:
     }
 
 
+def test_voltage_api_descriptors_and_history_keep_sources_and_signed_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import history, measurements
+    from tests.unit.test_sensor_fixes import _record
+
+    hw = [
+        {"id": "@board/in0", "type": "voltage", "label": "Rail", "value": -12},
+        {"id": "@board/in1", "type": "voltage", "label": "Off", "value": 0},
+        {"id": "@board/in2", "type": "voltage", "label": "Unavailable", "value": None},
+    ]
+    root = {
+        "status": "ok",
+        "voltage": [
+            {
+                "name": "Rail",
+                "label": "Rail",
+                "entity": "7.1",
+                "value": 12.1,
+                "unit": "V",
+            },
+        ],
+    }
+    record = _record(hw, root)
+    assert sorted(
+        value for value in record["voltage"].values() if value is not None
+    ) == [-12, 0, 12.1]
+    assert len(record["voltage"]) == 4
+    expected = [measurements.hwmon(row, "boot") for row in hw] + measurements.collector(
+        root, "boot"
+    )
+    assert all(
+        row and row["id"] in record["voltage"] and row["unit"] == "V"
+        for row in expected
+    )
+    assert {row["source"] for row in record["sensor_meta"]["voltage"].values()} == {
+        "hwmon",
+        "bmc",
+    }
+
+    async def recorded(*args: Any) -> Any:
+        return [record], 0, False, 1.0
+
+    monkeypatch.setattr(history, "_history_result", recorded)
+    projected = json.loads(bytes(asyncio.run(history.get_history()).body))["records"][0]
+    assert projected["voltage"] == record["voltage"]
+    assert projected["sensor_meta"]["voltage"] == record["sensor_meta"]["voltage"]
+
+
 def test_gpu_proxy_descriptors_and_response_length(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

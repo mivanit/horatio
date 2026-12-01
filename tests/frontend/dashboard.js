@@ -51,7 +51,8 @@ function makeDOM(ids) {
 const makeChart = () => ({ data: { datasets: [{ data: [] }, { data: [] }] }, options: { scales: { y: {}, y1: {} } }, update() {} });
 
 function liveContext(ids) {
-  const dom = makeDOM(ids), statuses = {}, errors = [];
+  const dom = makeDOM([...ids, 'voltage-card', 'voltage-value', 'voltage-readings']), statuses = {}, errors = [];
+  dom.elements.get('voltage-card').style.display = 'none';
   const context = vm.createContext({
     ...dom, statuses, errors, historyLength: 3, pollInterval: 2000, dataCache: {},
     thresholds: { gpu_util_percent: 80, gpu_memory_percent: 80, temp_celsius: 60, ping_ms: 100 },
@@ -60,6 +61,7 @@ function liveContext(ids) {
     console: { error: (...args) => errors.push(args.map(String).join(' ')) },
     performance: { now: () => 0 }, requestAnimationFrame: callback => callback(500),
     dashboardConfig: {}, escapeHtml: String,
+    setHtml: (el, html) => { el.innerHTML = html; },
   });
   evaluate(context,
     between(charts, '// Data stores', '// Generate time labels') +
@@ -1445,6 +1447,31 @@ function testGpuDescriptorPrecedence() {
 // hwmon power (/api/4/sensors rows of type 'power') joins the bar as a part; a
 // whole-machine reading is the total, and the BMC's wins over an hwmon meter. No
 // PSU in config means no dashed line and no PSU warning.
+function testVoltageReadings() {
+  const context = liveContext([]);
+  context.setHtml = (el, html) => { el.innerHTML = html; };
+  context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const rows = context.liveSensorReadings([
+    { type: 'voltage', id: 'a', label: '<input>', value: 1.234, unit: 'V' },
+    { type: 'voltage', id: 'b', label: 'Negative', value: -12, unit: 'V' },
+    { type: 'voltage', id: 'c', label: 'Zero', value: 0, unit: 'V' },
+  ], [], {status: 'ok', voltage: [{id: 'd', label: 'BMC', value: null, unit: 'V'}]}, null, []);
+  assert.equal(rows.length, 4);
+  assert(rows.every(row => row.metric === 'voltage' && row.unit === 'V'));
+  context.renderVoltageReadings(rows);
+  const html = context.elements.get('voltage-readings').innerHTML;
+  assert(html.includes('&lt;input>') && !html.includes('<input>'));
+  for (const value of ['1.234 V', '-12.000 V', '0.000 V', '-- V']) assert(html.includes(value));
+  assert.equal(context.elements.get('voltage-card').style.display, '');
+  context.renderVoltageReadings([], false);
+  assert.equal(context.elements.get('voltage-card').style.display, '', 'source failure keeps a visible no-data card');
+  assert.equal(context.statuses.voltage, false);
+  assert.equal(context.elements.get('voltage-readings').innerHTML, '', 'failed source does not leave stale voltages visible');
+  context.renderVoltageReadings([], true);
+  assert.equal(context.elements.get('voltage-card').style.display, 'none', 'unsupported hardware has no empty card');
+  assert.equal(context.statuses.voltage, true);
+}
+
 function testPowerFromHwmonAndTotals() {
   const context = liveContext(['temps-value', 'temps-card', 'fans-card', 'fans-value', 'power-card', 'power-value',
     'power-bar', 'power-readings', 'snapshot-age']);
@@ -2859,7 +2886,7 @@ function testHardwareIndependentSources() {
 async function testPowerHistoryPerRecord() {
   const context = liveContext([]);
   Object.assign(context, {
-    HISTORY_METRICS: { gpu: { perDevice: true, unit: '%' }, 'gpu-mem': { perDevice: true, unit: '%' }, network: { dual: true, unit: ' MB/s', colors: ['--color-download', '--color-upload'] }, power: { perDevice: true, unit: ' W' }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
+    HISTORY_METRICS: { gpu: { perDevice: true, unit: '%' }, 'gpu-mem': { perDevice: true, unit: '%' }, network: { dual: true, unit: ' MB/s', colors: ['--color-download', '--color-upload'] }, power: { perDevice: true, unit: ' W' }, voltage: { perDevice: true, unit: ' V', decimals: 3 }, fans: { perDevice: true, unit: ' RPM' }, temps: { perDevice: true, unit: '°C' } },
     CHART_TICK: {}, CHART_GRID: {}, CHART_FONT_SIZE: 16, HISTORY_AXIS_WIDTH: 84, HISTORY_PLOT_INSET: 8,
     axisNumber: v => v,
     Chart: class {
@@ -2912,6 +2939,23 @@ async function testPowerHistoryPerRecord() {
       assert(chart.data.datasets.some(d => d.label === 'GPU 0 (legacy)' && d.sensorKey === 'GPU 0'));
     }
   }
+  const voltageRecords = [
+    { timestamp: '2026-11-24T12:00:00Z', sensor_schema: 1, voltage: {a: 1.234, b: -12},
+      sensor_meta: {voltage: {a: {label: 'Input', source: 'hwmon', unit: 'V'}, b: {label: 'Input', source: 'bmc', unit: 'V'}}}},
+    { timestamp: '2026-11-24T12:10:00Z', sensor_schema: 1, voltage: {a: null, b: 0},
+      sensor_meta: {voltage: {a: {label: 'Renamed input', source: 'hwmon', unit: 'V'}, b: {label: 'Input', source: 'bmc', unit: 'V'}}}},
+  ];
+  const voltageChart = context.createHistoryChart('canvas', 'voltage', voltageRecords);
+  assert.equal(voltageChart.data.datasets.length, 2, 'same-label voltage channels stay distinct');
+  assert.deepEqual(plain(voltageChart.data.datasets[0].data), [1.234, null], 'missing voltage is a gap, not zero');
+  assert.deepEqual(plain(voltageChart.data.datasets[1].data), [-12, 0], 'signed voltages and measured zero survive history');
+  assert.equal(voltageChart.options.scales.y.min, undefined, 'negative voltage is not clipped by a zero axis floor');
+  assert.equal(voltageChart.data.datasets[0].label, 'Renamed input', 'rename preserves the physical series');
+  assert(voltageChart.options.plugins.tooltip.callbacks.label({dataset: voltageChart.data.datasets[0], parsed:{y:1.234}}).endsWith('1.234 V'));
+  const luaVoltage = context.createHistoryChart('canvas', 'voltage', [{timestamp: '2026-11-24T12:00:00Z',
+    voltage: {'hwmon:chip:device/in0': 3.3}, voltage_labels: {'hwmon:chip:device/in0': 'Supply [chip/in0]'}}]);
+  assert.equal(luaVoltage.data.datasets[0].label, 'Supply [chip/in0]', 'OpenWrt history has a readable channel label');
+
   const limited = warning => ({timestamp: '2026-11-24T12:00:00Z', sensor_schema: 1, temps: {probe: 50},
     sensor_meta: {temps: {probe: {label: 'Probe', source: 'hwmon', unit: 'C', warning, critical: 90}}}});
   const limits = context.createHistoryChart('canvas', 'temps', [limited(60), limited(70)]);
@@ -3823,7 +3867,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {

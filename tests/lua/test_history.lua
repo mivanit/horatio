@@ -253,6 +253,9 @@ do
         {type = "temperature_core", label = "Composite", key = "Composite [device-b/temp1]", value = 42},
         {type = "temperature_core", label = "unknown", key = false, value = 43},
         {type = "temperature_core", label = "legacy", value = 44},
+        {type = "voltage", label = "Supply", key = "hwmon:board:device/in0", value = 3.301},
+        {type = "voltage", label = "Supply", key = "hwmon:board:device/in1", value = -12},
+        {type = "voltage", label = "Unknown", key = false, value = 5},
     } end
     m.fs = function() return {{mnt_point = "/", used = 1024^3, size = 4 * 1024^3, free = 2 * 1024^3, percent = 25}} end
     local result = h.record_now()
@@ -265,6 +268,11 @@ do
         and temps["Composite [device-b/temp1]"] == 42 and temps.legacy == 44
         and temps.Composite == nil and temps.unknown == nil,
         "temperature history uses stable keys without overwriting duplicate labels")
+    check(result.record.voltage["hwmon:board:device/in0"] == 3.301
+        and result.record.voltage["hwmon:board:device/in1"] == -12
+        and result.record.voltage_labels["hwmon:board:device/in0"] == "Supply"
+        and result.record.voltage.Unknown == nil,
+        "voltage history preserves channels and labels without guessing unknown identity")
     local settings = h.get_settings()
     check(settings.editable == false and settings.detail:find("www/config.json", 1, true),
         "Lua advertises settings as read-only with configuration instructions")

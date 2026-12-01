@@ -192,6 +192,7 @@ package.loaded.nixio = {
     getpid = function() return 42 end,
     fs = {glob = function(pattern)
         local list, i = globbed[pattern], 0
+        if not list and (pattern == "/sys/class/hwmon/hwmon*/in*_input" or pattern == "/sys/class/hwmon/hwmon*/device/in*_input") then list = {} end
         assert(list, "unexpected glob: " .. pattern)
         return function() i = i + 1; return list[i] end, #list
     end, realpath = function(path) return realpaths[path] end,
@@ -541,6 +542,29 @@ realpaths[mux .. "/channel-1"] = child
 check(sensor_key(device) == false, "duplicate mux channel mappings are not guessed")
 realpaths[child .. "/mux_device"] = nil
 check(sensor_key(device) == false, "a broken mux link does not fall back to its adapter label")
+
+do
+    local hw = "/sys/class/hwmon/hwmon80"
+    files[hw .. "/name"] = "board"
+    realpaths[hw .. "/device"] = "/sys/devices/pci0000:00/0000:01:00.0"
+    local inputs = {}
+    for i, value in ipairs({1234, -12000, 0, 3300}) do
+        local input = hw .. "/in" .. (i - 1) .. "_input"
+        files[input] = tostring(value)
+        inputs[#inputs + 1] = input
+    end
+    files[hw .. "/in0_label"] = "Supply"
+    files[hw .. "/in3_fault"] = "1"
+    globbed = {["/sys/class/thermal/thermal_zone*"] = {}, ["/sys/class/hwmon/hwmon*/temp*_input"] = {},
+        ["/sys/class/hwmon/hwmon*/in*_input"] = inputs}
+    local volts = metrics.sensors()
+    check(#volts == 4 and volts[1].type == "voltage" and volts[1].unit == "V" and volts[1].value == 1.234
+        and volts[2].value == -12 and volts[3].value == 0 and volts[4].value == nil,
+        "voltage keeps millivolt precision, signed values and zero, but not a faulty reading")
+    local key = volts[1].key
+    files[hw .. "/in0_label"] = "Renamed"
+    check(key and metrics.sensors()[1].key == key, "voltage labels do not change physical history identity")
+end
 
 globbed = {["/sys/class/thermal/thermal_zone*"] = {}, ["/sys/class/hwmon/hwmon*/temp*_input"] = {}}
 check(#metrics.sensors() == 0, "a router with no sensors reports none")

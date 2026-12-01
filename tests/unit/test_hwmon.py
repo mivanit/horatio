@@ -27,6 +27,77 @@ def by_type(rows: list[dict[str, Any]], kind: str) -> dict[str, dict[str, Any]]:
     return {r["label"]: r for r in rows if r["type"] == kind}
 
 
+def test_voltage_includes_power_supplies_and_keeps_raw_channel_meaning(
+    tmp_path: Path,
+) -> None:
+    from horatio import hwmon
+
+    files = {
+        "hwmon/hwmon0/name": "BAT0",
+        "hwmon/hwmon0/in0_input": "12285",
+        "hwmon/hwmon1/name": "ucsi_source_psy_USB",
+        "hwmon/hwmon1/in0_input": "5000",
+        "hwmon/hwmon2/device/name": "board",
+        "hwmon/hwmon2/device/in0_input": "1200",
+        "hwmon/hwmon2/device/in0_label": "Core",
+        "hwmon/hwmon2/device/in1_input": "0",
+        "hwmon/hwmon2/device/in2_input": "-12000",
+        "power_supply/BAT0/uevent": "",
+        "power_supply/USB/uevent": "",
+    }
+    root = tree(
+        tmp_path,
+        files,
+        {
+            "hwmon/hwmon0/device/subsystem": "../../../power_supply",
+            "hwmon/hwmon1/device/subsystem": "../../../power_supply",
+        },
+    )
+    rows = by_type(hwmon.read_sensors(root / "hwmon", root / "thermal"), hwmon.VOLTAGE)
+    assert {name: row["value"] for name, row in rows.items()} == {
+        "BAT0 in0": 12.285,
+        "ucsi_source_psy_USB in0": 5,
+        "Core": 1.2,
+        "board in1": 0,
+        "board in2": -12,
+    }
+    assert all(
+        row["unit"] == "V" and row["warning"] is None and row["critical"] is None
+        for row in rows.values()
+    )
+
+
+def test_voltage_identity_survives_renumbering_and_bad_values_leave_gaps(
+    tmp_path: Path,
+) -> None:
+    from horatio import hwmon
+
+    before = None
+    for boot, number in (("first", 2), ("second", 9)):
+        physical = f"devices/platform/board/hwmon/hwmon{number}"
+        root = tree(
+            tmp_path / boot,
+            {
+                f"{physical}/name": "board",
+                f"{physical}/in0_input": "1500" if boot == "first" else "nan",
+                f"{physical}/in0_label": boot,
+                f"{physical}/in1_input": "2000",
+                f"{physical}/in1_enable": "0",
+                f"{physical}/in2_input": "3000",
+                f"{physical}/in2_fault": "1",
+            },
+            {f"hwmon/hwmon{number}": f"../{physical}"},
+        )
+        rows = hwmon.read_sensors(root / "hwmon", root / "thermal")
+        assert rows[0]["id"] == "@platform/board/board/in0"
+        assert rows[1]["value"] is None and rows[2]["value"] is None
+        if before is None:
+            before = rows[0]
+            assert before["value"] == 1.5
+        else:
+            assert rows[0]["id"] == before["id"] and rows[0]["value"] is None
+
+
 # AMD FX desktop with Fintek sensors and the proprietary NVIDIA driver (no
 # hwmon of its own): f71882fg keeps everything, even `name`, under device/;
 # k10temp; fam15h_power.

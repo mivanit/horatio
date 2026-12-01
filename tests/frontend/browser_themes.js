@@ -126,6 +126,22 @@ async function main() {
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
   await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
+  await waitFor("document.querySelectorAll('#voltage-readings dd').length === 4", 'live voltage channels');
+  assert(await evaluate("[...document.querySelectorAll('#voltage-readings dd')].every(el => /^-?\\d+\\.\\d{3} V$/.test(el.textContent))"), 'voltage values use volts with millivolt precision');
+  await evaluate("document.querySelector('[data-history-metric=voltage]').click()");
+  await waitFor("historyCards.get('voltage')?.chart?.data.datasets.length === 4 && historyCards.get('voltage').chart.data.datasets.every(ds => ds.data.some(Number.isFinite))", 'per-channel voltage history');
+  assert(await evaluate("new Set(historyCards.get('voltage').chart.data.datasets.map(ds => ds.sensorKey)).size === 4"), 'voltage history retains channel identities');
+  await viewport(360, 740);
+  await evaluate("document.getElementById('voltage-card').scrollIntoView({block: 'start'})");
+  await settle();
+  checkLayout(await layout(), 'mobile voltage card');
+  await capture('voltage-live-mobile');
+  await evaluate("historyCards.get('voltage').card.scrollIntoView({block: 'start'})");
+  await settle();
+  checkLayout(await layout(), 'mobile voltage history');
+  await capture('voltage-history-mobile');
+  await evaluate("window.scrollTo(0, 0)");
+  await viewport(1480, 1100);
 
   // Real Chart.js must recalculate display units when a large series is hidden.
   assert(await evaluate(`(() => {

@@ -115,7 +115,7 @@ class TestGPUSensors:
                 str(int(time.time()) if capture_start is None else capture_start)
             )
             name: str
-            for name in ("fan", "temp", "power", "rapl1", "rapl2"):
+            for name in ("fan", "temp", "power", "voltage", "rapl1", "rapl2"):
                 (stage / f"{name}.txt").write_text("")
             (stage / "config.json").write_text(json.dumps(config or {}))
             replies: dict[str, Any] = {
@@ -636,6 +636,30 @@ class TestGPUSensors:
         assert state["alarms"] == [f"collector: gpu: exit {status}"]
 
 
+def test_voltage_rows_preserve_missing_readings_and_do_not_invent_alarms() -> None:
+    state, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": (
+                "Rail | 60h | ok | 7.1 | 12.1 Volts\n"
+                "Rail | 61h | ns | 7.2 | No Reading\n"
+                "Negative rail | 62h | ok | 7.3 | -12.2 Volts\n"
+                "Off | 63h | ok | 7.4 | 0 Volts\n"
+                "Wrong unit | 64h | ok | 7.5 | 12 Amps\n"
+            )
+        }
+    )
+    assert [(row["label"], row["value"], row["unit"]) for row in state["voltage"]] == [
+        ("Rail (7.1)", 12.1, "V"),
+        ("Rail (7.2)", None, "V"),
+        ("Negative rail", -12.2, "V"),
+        ("Off", 0, "V"),
+        ("Wrong unit", None, "V"),
+    ]
+    assert not any(
+        item["key"].startswith("bmc/voltage/") for item in state["alarm_items"]
+    )
+
+
 def test_power_rows_say_their_unit_and_which_is_the_total(tmp_path: Path) -> None:
     """The BMC's whole-machine reading is marked `total`, PSU amps are not Watts,
     and RAPL sockets are parts: consumers read these fields, never the names."""
@@ -656,6 +680,7 @@ def test_power_rows_say_their_unit_and_which_is_the_total(tmp_path: Path) -> Non
         "fan.txt": "",
         "temp.txt": "",
         "power.txt": power,
+        "voltage.txt": "",
         "rapl1.txt": rapl1,
         "rapl2.txt": rapl2,
         "gpu.txt": "",
