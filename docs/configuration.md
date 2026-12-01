@@ -788,8 +788,8 @@ check means **not health-tested**, rather than healthy. Paused, restarting,
 created, removing, exited, dead, health "starting" and unhealthy states violate
 the expectation. The existing startup grace and confirmation checks apply to
 health "starting" too; it has no separate indefinite allowance.
-A crash loop is a violation too: Docker's
-restart count (restart policy only) rising by 2 or more within 10 minutes, since
+A crash loop is a violation too: Docker's restart count (restart policy only)
+rising by 2 or more within 10 minutes, since
 such a container reads "running" most of the time; one automatic restart is not.
 A complete successful inventory without the configured name means “expected
 container not observed.” A failed or partial inventory means unknown;
@@ -801,8 +801,8 @@ with a 60-second Horatio startup grace for new incidents. Unknown observations
 preserve the bad count without advancing it. Recovery requires two consecutive
 good observations; unknown observations reset that recovery count. A collection
 gap of over three check intervals resets both counts. Existing incidents survive
-restarts; the startup grace does not erase them. Removing an expectation or disabling
-monitoring retires its incidents with that configuration reason. Alarm keys are
+restarts; the startup grace does not erase them. Removing an expectation or
+disabling monitoring retires its incidents with that configuration reason. Alarm keys are
 `containers:expected/<id>` and `containers:collection`, usable with `alarm_latch`.
 The collection alarm reports Docker observation failures; unavailable resource
 metrics do not establish a runtime failure.
@@ -810,8 +810,8 @@ metrics do not establish a runtime failure.
 The card shows Name, State, CPU and RAM. H opens CPU, RAM, network and disk-rate
 history. Instances use full Docker IDs, so recreations with the same name remain
 separate traces. A scrollable legend keeps every trace selectable on mobile and
-supports keyboard navigation. Stored resource history remains accessible after monitoring is
-disabled. Histories exceeding 100 measured instances or one million chart points
+supports keyboard navigation. Stored resource history remains accessible after
+monitoring is disabled. Histories exceeding 100 measured instances or one million chart points
 ask for fewer hours before allocating chart datasets.
 
 Glances supplies CPU, cache-adjusted RAM, and network/disk rates for running

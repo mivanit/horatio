@@ -1194,12 +1194,14 @@ function renderContainerHistoryLegend(entry) {
   if (!legend) return;
   const chart = entry.chart;
   const scroll = legend.scrollTop;
+  const focusedKey = legend.contains(document.activeElement) ? document.activeElement.dataset.traceKey : null;
   legend.replaceChildren();
   legend.hidden = !chart?.data.datasets.length;
   if (!chart) return;
   chart.data.datasets.forEach((dataset, i) => {
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.traceKey = dataset.sensorKey ?? dataset.label;
     button.setAttribute('aria-pressed', String(chart.isDatasetVisible(i)));
     const swatch = document.createElement('span');
     swatch.className = 'history-trace-swatch';
@@ -1214,6 +1216,7 @@ function renderContainerHistoryLegend(entry) {
       button.setAttribute('aria-pressed', String(chart.isDatasetVisible(i)));
     });
     legend.appendChild(button);
+    if (focusedKey === button.dataset.traceKey) button.focus({ preventScroll: true });
   });
   legend.scrollTop = scroll;
 }

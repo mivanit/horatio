@@ -97,8 +97,11 @@ async function main() {
   const media = features => command('Emulation.setEmulatedMedia', { features });
   const closePicker = () => evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   const press = async key => {
-    await command('Input.dispatchKeyEvent', { type: 'keyDown', key });
-    await command('Input.dispatchKeyEvent', { type: 'keyUp', key });
+    // Native button activation needs Chromium's Enter key code, not only the
+    // DOM key string (which suffices for our custom dropdown key handlers).
+    const code = key === 'Enter' ? { code: 'Enter', windowsVirtualKeyCode: 13 } : {};
+    await command('Input.dispatchKeyEvent', { type: 'keyDown', key, ...code, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await command('Input.dispatchKeyEvent', { type: 'keyUp', key, ...code });
     await settle();
   };
   const checkPickerBounds = async label => {
@@ -183,14 +186,17 @@ async function main() {
   })()`);
   assert(await evaluate("[...historyCards.get('containers').card.querySelectorAll('.container-history-legend button')].every(b => b.getAttribute('aria-pressed') === 'false')"), 'none updates legend selection');
   await press('Enter');
-  assert(await evaluate(`(() => {
+  assert.deepEqual(await evaluate(`(() => {
     const entry = historyCards.get('containers'), legend = entry.card.querySelector('.container-history-legend');
     const last = legend.lastElementChild, box = last.getBoundingClientRect(), bounds = legend.getBoundingClientRect();
-    return entry.chart.data.datasets.filter((_, i) => entry.chart.isDatasetVisible(i)).length === 1
-      && entry.chart.isDatasetVisible(entry.chart.data.datasets.length - 1)
-      && last.getAttribute('aria-pressed') === 'true' && document.activeElement === last
-      && legend.scrollTop > 0 && box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
-  })()`), 'keyboard can reveal the last trace and retains focus on its scrolled control');
+    return {
+      visible: entry.chart.data.datasets.filter((_, i) => entry.chart.isDatasetVisible(i)).length,
+      lastVisible: entry.chart.isDatasetVisible(entry.chart.data.datasets.length - 1),
+      pressed: last.getAttribute('aria-pressed'), focused: document.activeElement === last,
+      scrolled: legend.scrollTop > 0, inside: box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1,
+    };
+  })()`), {visible: 1, lastVisible: true, pressed: 'true', focused: true, scrolled: true, inside: true},
+  'keyboard can reveal the last trace and retains focus on its scrolled control');
   await evaluate("loadHistoryData('containers', 120)");
   assert(await evaluate(`(() => {
     const entry = historyCards.get('containers'), buttons = [...entry.card.querySelectorAll('.container-history-legend button')];

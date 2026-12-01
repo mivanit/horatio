@@ -373,6 +373,7 @@ def test_docker_proxy_bypass_preserves_other_glances_connections(
 
             def proxies(url: str) -> Any:
                 prepared = session.prepare_request(requests.Request("GET", url))
+                assert prepared.url is not None
                 return session.merge_environment_settings(
                     prepared.url, {}, None, None, None
                 )["proxies"]
