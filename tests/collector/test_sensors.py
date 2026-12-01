@@ -674,10 +674,27 @@ def test_voltage_rail_past_a_bmc_threshold_is_an_alarm() -> None:
             )
         }
     )
-    assert [item for item in state["alarm_items"] if item["key"].startswith("bmc/voltage/")] == [
-        {"key": "bmc/voltage/PS1 Voltage@10.1", "text": "PS1 Voltage: status cr"},
+    assert [
+        item for item in state["alarm_items"] if item["key"].startswith("bmc/voltage/")
+    ] == [
+        {"key": "bmc/voltage/ipmi:10.1:6ch", "text": "PS1 Voltage: status cr"},
     ]
-    assert "bmc/voltage/Rail@7.1" in state["checked"]
+    assert "bmc/voltage/ipmi:7.1:60h" in state["checked"]
+
+
+@pytest.mark.parametrize("channel", ["unknown", "60h"])
+def test_ambiguous_voltage_channels_cannot_clear_an_alarm(channel: str) -> None:
+    snapshot, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": (
+                f"Rail | {channel} | cr | 7.1 | 10 Volts\n"
+                f"Rail | {channel} | ok | 7.1 | 5 Volts\n"
+            )
+        }
+    )
+    assert any(a["key"].startswith("bmc/voltage/") for a in snapshot["alarm_items"])
+    assert not any(key.startswith("bmc/voltage/") for key in snapshot["checked"])
+
 
 def test_voltage_channels_keep_distinct_history_after_rename_and_reordering() -> None:
     before, _ = TestGPUSensors().collect(

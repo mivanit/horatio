@@ -140,6 +140,10 @@ def test_udev_serial_identity_survives_reboot(tmp_path: Path) -> None:
     for name in ("sdb", "sdc", "sdd", "sde", "sdf"):
         assert first[name]["identity_scope"] == "boot"
         assert first[name]["id"] != second[name]["id"]
+    # A VM disk (virtio) with a serial set keeps it, from sysfs; udev gives it no
+    # ID_SERIAL_SHORT.
+    (block(root, "vda") / "serial").write_text("vm-disk-1\n")
+    assert storage.read_inventory(root, boot, udev).devices["vda"]["identity_scope"] == "hardware"
     # Without udev's records nothing changes: boot-scoped, as before.
     missing = storage.read_inventory(root, boot, tmp_path / "no-udev").devices
     assert missing["sda"]["identity_scope"] == "boot"

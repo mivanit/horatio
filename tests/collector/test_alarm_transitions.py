@@ -354,3 +354,43 @@ def test_unreadable_gpu_bus_identity_does_not_check_index_alarms() -> None:
     assert [prefix for prefix in state["checked"] if prefix.startswith("gpu/")] == [
         "gpu/driver-mismatch"
     ], "a successful query proves driver recovery, but cannot identify this GPU"
+
+
+def test_voltage_alarm_lifecycle_uses_channels_not_labels(tracker: None) -> None:
+    from horatio import alarm_state
+
+    collect = SensorCapture().collect
+    snapshots = [
+        "Rail | 60h | cr | 7.1 | 10 Volts\nRail | 61h | cr | 7.1 | 4 Volts\n",
+        "Rail | 61h | ok | 7.1 | 5 Volts\nRail | 60h | ns | 7.1 | No Reading\n",
+        "Renamed | 60h | cr | 7.1 | 10 Volts\nRail | 61h | ok | 7.1 | 5 Volts\n",
+        "Rail | 61h | ok | 7.1 | 5 Volts\nRenamed | 60h | ok | 7.1 | 12 Volts\n",
+    ]
+    known = None
+    results = []
+    for index, table in enumerate(snapshots):
+        snapshot, _ = collect(files={"voltage.txt": table})
+        items = [
+            a for a in snapshot["alarm_items"] if a["key"].startswith("bmc/voltage/")
+        ]
+        known, events = alarm_state.track_alarms(
+            known, items, snapshot["checked"], 1000 + index * 60, 1
+        )
+        results.append((known, events))
+    first, sibling = "bmc/voltage/ipmi:7.1:60h", "bmc/voltage/ipmi:7.1:61h"
+    assert set(results[0][0]) == {first, sibling}
+    assert "[60h]" in results[0][0][first]["text"]
+    assert "[61h]" in results[0][0][sibling]["text"]
+    assert set(results[1][0]) == {first}, (
+        "a healthy sibling must not clear an unreadable rail"
+    )
+    assert results[1][0][first]["unchecked_since"] == 1060
+    assert [e["key"] for e in results[1][1] if e["event"] == "cleared"] == [sibling]
+    assert results[2][0][first]["since"] == 1000, (
+        "renaming preserves the original occurrence"
+    )
+    assert results[2][0][first]["text"].startswith("Renamed:")
+    assert results[3][0] == {}, (
+        "the renamed channel's own healthy check clears its alarm"
+    )
+    assert [e["key"] for e in results[3][1] if e["event"] == "cleared"] == [first]

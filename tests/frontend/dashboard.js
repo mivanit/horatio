@@ -2772,31 +2772,38 @@ function testDrivePowerHistory() {
   assert.equal(context.drivePowerState(drive), 'Unknown', 'schema default is not an awake reading');
   assert.equal(context.drivePowerState({ ...drive, smart_observed_at: 100 }), 'Awake');
   assert.equal(context.drivePowerState({ ...drive, power_mode: 'ACTIVE or IDLE' }), 'Awake');
+  for (const mode of ['IDLE_B', 'IDLE_C BY TIMER', 'ACTIVE_NV_ON']) assert.equal(context.drivePowerState({ ...drive, power_mode: mode }), 'Awake', mode);
+  assert.equal(context.drivePowerState({ ...drive, power_mode: 'STANDBY_Y' }), 'Asleep');
   const asleep = { ...drive, standby: true, smart_retained: true, smart_observed_at: 1 };
   assert.equal(context.drivePowerState(asleep), 'Asleep', 'retained SMART does not invalidate a new standby observation');
   for (const extra of [{ health_status: 'stale' }, { collector_only: true }, { error: 'timeout' }]) {
     assert.equal(context.drivePowerState({ ...asleep, ...extra }), 'Unknown');
   }
   const record = (at, rows) => ({ timestamp: new Date(at * 1000).toISOString(), physical_drives: rows });
-  const data = { now: 3600, cutoff: 0, records: [
+  // 2 h in 30-min cells.
+  const data = { now: 7200, cutoff: 0, records: [
     record(100, [{ ...drive, power_mode: 'ACTIVE' }]),
     record(200, [{ ...drive, power_mode: 'ACTIVE' }]),
     record(400, [{ ...asleep, observed_at: 400 }]),
-    record(1900, [{ ...drive, observed_at: 2000, power_mode: 'ACTIVE' }]),
-    record(2700, [{ ...asleep, health_status: 'stale' }]),
-    record(3500, [{ ...drive, id: 'serial:b', name: '<disk>', power_mode: 'ACTIVE', observed_at: 3500 }]),
+    record(3700, [{ ...drive, observed_at: 3800, power_mode: 'ACTIVE' }]),
+    record(5500, [{ ...asleep, health_status: 'stale' }]),
+    record(7000, [{ ...drive, id: 'serial:b', name: '<disk>', power_mode: 'ACTIVE', observed_at: 7000 }]),
   ] };
-  const grid = context.drivePowerGridData(data, 1);
+  const grid = context.drivePowerGridData(data, 2);
+  assert.equal(grid.count, 4, '30-minute cells');
+  // Observations ~16 min apart (collector timer plus drift) leave no empty cell.
+  const steady = Array.from({ length: 8 }, (_, i) => record(60 + i * 960, [{ ...drive, power_mode: 'ACTIVE', observed_at: 60 + i * 960 }]));
+  assert(context.drivePowerGridData({ now: 7200, cutoff: 0, records: steady }, 2).targets['serial:a'].buckets.every(b => b.length), 'no gaps at the collector cadence');
   assert.equal(Object.keys(grid.targets).length, 2, 'duplicate names retain hardware identities');
   assert.equal(grid.targets['serial:a'].buckets[0].length, 2, 'repeated collector observations count once');
   assert.equal(grid.targets['serial:a'].buckets[1].length, 0, 'no carrying state across gaps');
   assert.equal(grid.targets['serial:a'].buckets[2][0].state, 'Unknown', 'future collector timestamps are unverified');
-  const html = context.drivePowerGridHTML(grid, 1, 300);
+  const html = context.drivePowerGridHTML(grid, 2, 300);
   assert(html.includes('svc-cell-mixed') && html.includes('linear-gradient'));
   assert(html.includes('Awake observed') && html.includes('Asleep observed') && html.includes('Unknown: no observation'));
   assert(html.includes('&lt;disk>') && !html.includes('<disk>'));
   assert(html.includes('grid-template-columns:84px') && html.includes('svc-axis'));
-  assert.equal(context.drivePowerGridData({ ...data, cutoff: 1000 }, 1).targets['serial:a'].buckets.flat().filter(s => s.state !== 'Unknown').length, 0, 'old observations outside the window are not moved into it');
+  assert.equal(context.drivePowerGridData({ ...data, cutoff: 1000 }, 2).targets['serial:a'].buckets.flat().filter(s => s.state !== 'Unknown').length, 0, 'old observations outside the window are not moved into it');
 }
 
 function testServicesCard() {

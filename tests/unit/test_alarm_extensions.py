@@ -713,6 +713,35 @@ def test_first_plugin_fault_notifies_after_startup(previously_healthy: bool) -> 
     ), "an unchanged fault does not page every run"
 
 
+def test_waiting_behind_a_slow_filesystem_read_is_not_stuck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each read gets the whole deadline; time queued behind another read does
+    not count, so two slow-but-healthy reads in a row raise no alarm."""
+    import importlib
+    import time
+
+    from horatio import system
+
+    importlib.reload(system)
+    monkeypatch.setattr(system, "FILESYSTEM_READ_TIMEOUT", 0.5)
+
+    def slow(*args: Any) -> list[dict[str, Any]]:
+        time.sleep(0.3)
+        return [{"mnt_point": "/"}]
+
+    monkeypatch.setattr(system, "_shape_fs", slow)
+
+    async def run() -> None:
+        rates = system._live_dataset_rates
+        first, second = await asyncio.gather(
+            system.filesystem_rows([], rates), system.filesystem_rows([], rates)
+        )
+        assert first == second == [{"mnt_point": "/"}]
+
+    asyncio.run(run())
+
+
 def test_stuck_filesystem_alarms_without_stalling_other_updates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
