@@ -88,7 +88,7 @@ function applyDrives(fs) {
     const previous = getCache('drives');
     if (previous?.length) {
       const stale = previous.map(row => ({ ...row, capacity_note: 'Capacity refresh failed; showing the last known reading.', read_mbps: null, write_mbps: null }));
-      updateCache('drives', stale, dataCache.drives.lastUpdate);
+      updateCache('drives', stale, dataCache.drives.lastUpdate, true);
       guard('drive-usage', () => renderDrives(stale, false));
       return;
     }
@@ -128,7 +128,7 @@ function applyStorageHealth(storageHealth) {
       zfs: previous.zfs?.status === 'absent' ? previous.zfs
         : previous.zfs && { ...previous.zfs, status: 'stale', error: 'Refresh failed; showing last known observations.' },
     };
-    if (stale) updateCache('storageHealth', stale, dataCache.storageHealth.lastUpdate);
+    if (stale) updateCache('storageHealth', stale, dataCache.storageHealth.lastUpdate, true);
     guard('zfs', () => renderZfs(stale?.zfs || { status: 'error', error: 'Cannot fetch storage observations' }));
     guard('hardware', () => getCache('alarms')?.schema === 1 ? renderHardware({ status: 'error' }) : renderHardwareError());
     guard('drive-health', () => {

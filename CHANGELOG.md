@@ -99,6 +99,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Notifications
 
+- A topic must be 1-64 letters, digits, `-` or `_`, as ntfy requires; setup and
+  `notify.json` refuse anything else. Messages still queued at shutdown are logged.
 - Phone notifications through ntfy, Python backend only
   ([notifications](docs/notifications.md)). `python/server.py --setup-notify`
   sends them to ntfy.sh with a random topic or to your own ntfy server, and
@@ -133,6 +135,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Alarms
 
+- Plugin runs that finish while Glances or a filesystem read is slow are
+  recorded at once instead of waiting on the tracker and showing as stalled. A
+  failed save of the alarm memory no longer repeats a plugin's events.
 - Plugin-card warning and critical alarms use the persistent alarm history,
   keeping occurrence start and initial severity across restarts. Each completed
   run is recorded once, whatever the tracker is doing. Failed or invalid runs
@@ -169,6 +174,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Storage and history
 
+- After a failed refresh, the Filesystems and Physical Drives cards stay marked
+  failed until a fetch succeeds; a cached copy is never shown as fresh.
 - Storage history has three primary views: Physical Drives, Filesystems /
   Datasets and ZFS Pools. New space charts open on used space. Device Activity
   and Snapshot Freshness stay separate. On a box without ZFS, Show All skips

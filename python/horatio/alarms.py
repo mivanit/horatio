@@ -67,6 +67,20 @@ async def track_alarms_once() -> None:
 
 
 async def _track_alarms_locked() -> None:
+    # Outside the lock: Glances and the filesystem read can take ~20 s when they
+    # are failing, and plugin observations waiting on the lock would be marked
+    # stalled. It only reads the memory, which is replaced, never mutated.
+    # Filesystem alarms raised now keep their level until the reading drops
+    # clear_margin_percent below the threshold (hostcheck.filesystem_capacity).
+    await system.refresh_filesystem_capacity(
+        {
+            key: entry.get("severity", "warning")
+            for key, entry in alarm_state._alarm_memory.get("dashboard", {})
+            .get("alarms", {})
+            .items()
+            if key.startswith("filesystem/") and "cleared_at" not in entry
+        }
+    )
     # Retirement and observation must not overwrite each other's memory or files.
     async with _alarm_update_lock:
         await _track_alarms_once()
@@ -158,8 +172,10 @@ async def _observe_plugins_locked(
         events = _apply_plugin_observation(memory, observation)
         await asyncio.to_thread(alarm_state._append_events, events)
         notify.alarm_events(events)
-        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        # Before the save, like the tracker: a failed save must not make the next
+        # pass apply this run again and repeat its lines and notifications.
         alarm_state._alarm_memory = memory
+        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = now
 
 
@@ -175,17 +191,6 @@ async def _track_alarms_once() -> None:
     state: dict[str, Any]
     sensors: dict[str, Any]
     hw: dict[str, Any] | None
-    # Filesystem alarms raised now keep their level until the reading drops
-    # clear_margin_percent below the threshold (hostcheck.filesystem_capacity).
-    await system.refresh_filesystem_capacity(
-        {
-            key: entry.get("severity", "warning")
-            for key, entry in alarm_state._alarm_memory.get("dashboard", {})
-            .get("alarms", {})
-            .items()
-            if key.startswith("filesystem/") and "cleared_at" not in entry
-        }
-    )
     state, sensors, hw = await asyncio.gather(
         asyncio.to_thread(system._get_storage_health),
         asyncio.to_thread(

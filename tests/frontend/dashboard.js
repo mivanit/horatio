@@ -301,8 +301,16 @@ function testStorageCards() {
   assert(context.elements.get('drive-usage-content').innerHTML.includes('42.0%'));
   assert.equal(context.dataCache.drives.lastUpdate, 1);
   assert(context.driveCapacityHTML(attached, capacity).includes('Capacity refresh failed'));
+  // A copy kept after a failed (e.g. manual) refresh is never served as fresh,
+  // however recent its observation: the next poll fetches again.
+  evaluate(context, between(config, 'function isCacheValid', 'function updateCache'));
+  Object.assign(context.dataCache.drives, { ttl: 60000, lastUpdate: Date.now() });
+  Object.assign(context.dataCache.storageHealth, { ttl: 10000, lastUpdate: Date.now() });
+  assert.equal(context.isCacheValid('drives'), false);
+  assert.equal(context.isCacheValid('storageHealth'), false);
   context.applyDrives({ ok: true, data: freshFilesystems });
   context.applyStorageHealth({ ok: true, data: healthy });
+  assert(context.isCacheValid('drives') && context.isCacheValid('storageHealth'), 'a successful fetch is cached again');
   assert.equal(successfulRenders['drive-health'], successesBeforeFailure + 1);
   assert.equal(successfulRenders['drive-usage'], 1, 'recovery resets successful-fetch time');
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(unverified)'));

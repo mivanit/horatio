@@ -118,6 +118,62 @@ def test_plugin_observations_are_persisted_without_waiting_for_tracker(
     assert all(e["since"] == since for e in events)
 
 
+
+def test_slow_filesystem_refresh_does_not_hold_plugin_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Glances and the filesystem read run before the alarm lock, so a plugin
+    run that finishes meanwhile is recorded at once, not left looking stalled."""
+    from horatio import alarm_state as a
+    from horatio import alarms, system
+    from horatio import plugincards as p
+
+    state = plugin_state()
+    monkeypatch.setattr(p, "STATES", {"nas": state})
+
+    async def run() -> None:
+        release = asyncio.Event()
+
+        async def slow(*args: Any) -> None:
+            await release.wait()
+
+        async def nothing() -> None:
+            pass
+
+        monkeypatch.setattr(system, "refresh_filesystem_capacity", slow)
+        monkeypatch.setattr(alarms, "_track_alarms_once", nothing)
+        tracker = asyncio.create_task(alarms.track_alarms_once())
+        await asyncio.sleep(0)
+        await asyncio.wait_for(alarms.observe_plugin_alarms(state.alarm_observation), 1)
+        assert "card/nas.jobs" in a._load_alarm_memory()["plugin_cards"]["alarms"]
+        assert not tracker.done()
+        release.set()
+        await tracker
+
+    asyncio.run(run())
+
+
+def test_failed_memory_save_does_not_repeat_plugin_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state as a
+    from horatio import alarms
+    from horatio import plugincards as p
+
+    state = plugin_state()
+    monkeypatch.setattr(p, "STATES", {"nas": state})
+
+    def fail(*args: Any) -> None:
+        raise OSError("disk full")
+
+    save = a._save_alarm_memory
+    monkeypatch.setattr(a, "_save_alarm_memory", fail)
+    with pytest.raises(OSError):
+        asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
+    monkeypatch.setattr(a, "_save_alarm_memory", save)
+    asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
+    assert [e["event"] for e in a._read_events()] == ["raised"]
+
 def test_plugin_api_projects_held_and_latched_occurrences(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

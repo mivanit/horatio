@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import socket
 import sys
@@ -34,6 +35,9 @@ from horatio import core
 
 NOTIFY_FILE: Final[Path] = core.ROOT_DIR / "notify.json"
 PUBLIC_SERVER: Final[str] = "https://ntfy.sh"
+# What ntfy accepts as a topic name; anything else is refused or, with a "/",
+# silently posted to a different topic.
+TOPIC: Final[re.Pattern[str]] = re.compile(r"[-_A-Za-z0-9]{1,64}")
 # Watched dashboards are asked for /api/version this often; this many misses in
 # a row (the third comes about two minutes after the first) is "not responding",
 # so one slow answer pages nobody.
@@ -93,8 +97,17 @@ def parse_settings(raw: Any) -> Settings:
     if not isinstance(raw, dict):
         raise ValueError("must be a JSON object")
     url: Any = raw.get("url")
-    if not _http_url(url) or not urlsplit(url).path.strip("/"):
-        raise ValueError('"url" must be the topic URL, e.g. https://ntfy.sh/<topic>')
+    parts = urlsplit(url) if _http_url(url) else None
+    if (
+        parts is None
+        or parts.query
+        or parts.fragment
+        or not TOPIC.fullmatch(parts.path.rstrip("/").rpartition("/")[2])
+    ):
+        raise ValueError(
+            '"url" must be the topic URL, e.g. https://ntfy.sh/<topic>; a topic is'
+            " 1-64 letters, digits, - or _"
+        )
     token: Any = raw.get("token")
     # It goes into an HTTP header, which takes printable ASCII only.
     if token is not None and not (
@@ -452,6 +465,14 @@ async def notifier(settings: Settings) -> None:
                 _sender(client, settings),
                 *(_watcher(client, watch) for watch in settings.watch),
             )
+    except asyncio.CancelledError:
+        # Shutdown: messages still queued are dropped; say so, as for any drop.
+        if _queue.qsize():
+            core.logger.warning(
+                "ntfy: shutting down, %d queued notification(s) not sent",
+                _queue.qsize(),
+            )
+        raise
     except Exception:
         # Nothing else would say so: the task's result is read only at shutdown.
         core.logger.exception("ntfy: notifications stopped until the next restart")
@@ -542,6 +563,8 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
     else:
         sys.exit("No change: choose 1, 2 or 3.")
     topic: str = ask(f"Topic [{default}]: ").strip() or default
+    if not TOPIC.fullmatch(topic):
+        sys.exit("Not saved: a topic is 1-64 letters, digits, - or _ (no / or spaces).")
     # Credentials follow their server origin, not a newly selected server.
     saved_token = ""
     if old and _http_url(server):

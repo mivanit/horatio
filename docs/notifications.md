@@ -22,8 +22,9 @@ offer). The command asks:
      it, so the setup makes a long random name.
    - **Your own ntfy server**: you give its address, such as `http://nas:2586`.
    - **Nowhere**: deletes `notify.json` and turns notifications off.
-2. **The topic.** To get every box's notifications in one place, give each box the
-   same topic: paste the topic the first box was given.
+2. **The topic**: 1-64 letters, digits, `-` or `_`. To get every box's
+   notifications in one place, give each box the same topic: paste the topic the
+   first box was given.
 3. **An access token**, if your server requires one. A blank answer keeps the saved
    token only when the server origin (scheme, host and port) is unchanged; `none`
    clears it. Changing servers requires entering a token for the new server.

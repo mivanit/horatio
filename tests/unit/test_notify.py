@@ -42,6 +42,10 @@ def test_parse_settings() -> None:
         [],
         {},
         {"url": "https://ntfy.sh"},  # no topic
+        # ntfy refuses these topics, or (a "?") would post somewhere else.
+        {"url": "https://ntfy.sh/my alerts"},
+        {"url": "https://ntfy.sh/t?x=1"},
+        {"url": "https://ntfy.sh/" + "t" * 65},
         {"url": "ntfy.sh/topic"},
         {"url": "https://ntfy.sh/t", "token": 5},
         {"url": "https://ntfy.sh/t", "watch": ["http://nas:8080"]},
@@ -603,6 +607,21 @@ def test_setup_refuses_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert not (tmp_path / "notify.json").exists()
 
 
+
+def test_setup_refuses_a_topic_ntfy_would_not_deliver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """"team/alerts" would post to topic "team"; a space is refused by ntfy."""
+    from horatio import notify
+
+    monkeypatch.setattr(notify.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(notify, "send_test", lambda s: None)
+    for topic in ("team/alerts", "my alerts"):
+        replies = iter(["1", topic, "", ""])
+        with pytest.raises(SystemExit, match="Not saved"):
+            notify.setup(tmp_path / "notify.json", lambda prompt: next(replies))
+        assert not (tmp_path / "notify.json").exists()
+
 def test_send_test_reports_any_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed test message is reported, never a traceback that would stop
     install.sh after notify.json was saved."""
@@ -725,3 +744,39 @@ def test_service_alarm_events() -> None:
             "active_for_s": 780,
         },
     ]
+
+
+def test_shutdown_logs_notifications_left_in_the_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Like any other drop, messages lost at shutdown are logged, not silent."""
+    from horatio import notify
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        notify.httpx,
+        "AsyncClient",
+        lambda: real_client(transport=httpx.MockTransport(hang)),
+    )
+    logged: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(notify.core.logger, "warning", lambda *a: logged.append(a))
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            notify.notifier(notify.Settings("https://ntfy.sh/t", None, ()))
+        )
+        while notify._queue is None:
+            await asyncio.sleep(0)
+        for key in ("a", "b", "c"):
+            notify.alarm_events([{"event": "raised", "key": key, "text": key}])
+        while notify._queue.qsize() > 2:  # the first one is being sent
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+    assert any("not sent" in str(a[0]) and 2 in a for a in logged), logged

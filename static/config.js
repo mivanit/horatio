@@ -831,15 +831,17 @@ const dataCache = {
 
 function isCacheValid(key) {
   const cache = dataCache[key];
-  if (!cache || cache.data === null || cache.lastUpdate === null) return false;
+  // A copy kept after a failed refresh is never served as a fresh answer.
+  if (!cache || cache.data === null || cache.lastUpdate === null || cache.failed) return false;
   if (cache.ttl === Infinity) return true;
   return (Date.now() - cache.lastUpdate) < cache.ttl;
 }
 
-function updateCache(key, data, at = Date.now()) {
+function updateCache(key, data, at = Date.now(), failed = false) {
   if (dataCache[key]) {
     dataCache[key].data = data;
     dataCache[key].lastUpdate = at;
+    dataCache[key].failed = failed;
   }
 }
 
