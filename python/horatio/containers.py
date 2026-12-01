@@ -7,10 +7,12 @@ its sanitized snapshot. Docker inspection fields never leave this module.
 from __future__ import annotations
 
 import asyncio
+import configparser
 import copy
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -81,6 +83,10 @@ def read_settings(config: dict[str, Any]) -> Settings:
     if not isinstance(host, str):
         raise ValueError("containers.docker_host must be a socket or HTTP(S) URL")
     parsed = urlsplit(host)
+    # Accessing port validates it; otherwise an invalid port would kill the
+    # background observer before it can publish an unavailable observation.
+    if parsed.scheme in {"http", "https"}:
+        _ = parsed.port
     if (
         parsed.scheme not in {"unix", "http", "https"}
         or parsed.query
@@ -151,17 +157,31 @@ _sequence = 0
 def glances_options() -> tuple[list[str], dict[str, str] | None]:
     """Copy Glances' selected effective config; never mutate the original.
 
-    Config construction reads INI only; no backtick values are evaluated. Use
-    the upstream search order so user/system settings survive the override.
+    Follow Glances' Linux search order. Importing glances.config in this process
+    would replace json.dumps and reconfigure global logging. Read INI with the
+    standard library instead; Glances supplies its defaults in its own process.
     """
     if not SETTINGS.enabled:
         return [], None
-    from glances.config import Config
-
     if SETTINGS.glances_config and not Path(SETTINGS.glances_config).is_file():
         raise ValueError("containers.glances_config does not exist")
-    config = Config(config_dir=SETTINGS.glances_config, disable_config_exec=True)
-    parser = config.parser
+    paths = (
+        [Path(SETTINGS.glances_config)]
+        if SETTINGS.glances_config
+        else [
+            Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+            / "glances/glances.conf",
+            Path("/etc/glances/glances.conf"),
+            Path(sys.prefix) / "share/doc/glances/glances.conf",
+            Path(sys.base_prefix) / "share/doc/glances/glances.conf",
+        ]
+    )
+    parser = configparser.ConfigParser(interpolation=None)
+    for candidate in paths:
+        if candidate.exists():
+            with candidate.open(encoding="utf-8") as stream:
+                parser.read_file(stream)
+            break
     if not parser.has_section("containers"):
         parser.add_section("containers")
     for key, value in {
@@ -186,14 +206,12 @@ def glances_options() -> tuple[list[str], dict[str, str] | None]:
 
 
 def number(value: Any) -> float | None:
-    return (
-        float(value)
-        if isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value >= 0
-        else None
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        return float(value) if math.isfinite(value) and value >= 0 else None
+    except OverflowError:
+        return None
 
 
 def metric_rows(payload: Any) -> dict[str, dict[str, float | None]]:

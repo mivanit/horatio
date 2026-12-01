@@ -14,6 +14,12 @@
     { "address": "192.168.1.1" }
   ],
   "http_targets": [],
+  "containers": {
+    "enabled": false,
+    "check_interval": 15,
+    "docker_host": "unix:///var/run/docker.sock",
+    "expected": []
+  },
   "plugin_cards": [],
   "hidden_cards": [],
   "services": {
