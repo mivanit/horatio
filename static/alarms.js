@@ -941,9 +941,29 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
   let incomplete = false;
   for (const source of new Set([...Object.keys(sourceStatus), ...lastVoltageRows.keys(), ...grouped.keys()])) {
     if (sourceStatus[source] === false) {
-      const known = new Map((lastVoltageRows.get(source) || []).map(row => [row.id || row.selector || row.label, row]));
-      for (const row of grouped.get(source) || []) known.set(row.id || row.selector || row.label, row);
-      const unavailable = [...known.values()].map(row => ({ ...row, value: null }));
+      const previous = lastVoltageRows.get(source) || [], current = grouped.get(source) || [];
+      const key = row => row.identity_scope === 'observation' || row.key === false ? null : row.id || row.selector || null;
+      const duplicate = new Set();
+      for (const inventory of [previous, current]) {
+        const seen = new Set();
+        for (const row of inventory) {
+          const id = key(row);
+          if (id && seen.has(id)) duplicate.add(id);
+          if (id) seen.add(id);
+        }
+      }
+      const identified = new Map(), unknown = [[], []];
+      [previous, current].forEach((inventory, i) => {
+        for (const row of inventory) {
+          const id = key(row);
+          if (id && !duplicate.has(id)) identified.set(id, row);
+          else unknown[i].push(row);
+        }
+      });
+      // An unknown label/duplicate ID cannot join two observations. Preserve
+      // multiplicity without appending another copy on every failed poll.
+      const unidentified = unknown[1].length > unknown[0].length ? unknown[1] : unknown[0];
+      const unavailable = [...identified.values(), ...unidentified].map(row => ({ ...row, value: null }));
       incomplete ||= unavailable.length > 0;
       lastVoltageRows.set(source, unavailable);
       rows.push(...unavailable);

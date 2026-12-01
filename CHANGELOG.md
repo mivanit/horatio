@@ -75,7 +75,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   theme or tabbing past the list returns focus to the theme button; closing a
   picker immediately also cancels its pending outside-click listener.
 - Delayed theme-list requests cancel when the user moves elsewhere and have a
-  bounded timeout. Classic's selected theme option has a visible white focus ring.
+  bounded timeout. Startup validation cannot erase a newer theme selection.
+  Classic's selected theme option has a visible white focus ring.
 - Three more original retro/futuristic themes: Wiretap (violet and acid-green
   workstation), Vector (luminous geometric frames) and Afterglow (quiet charcoal
   with cyan seams). All use static CSS effects and keep plots and text sharp.
@@ -204,8 +205,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
   or applying generic voltage alarm limits.
 - BMC voltage history uses sensor numbers to distinguish same-name channels;
   unidentified inputs remain live-only. Failed sources retain their channel names
-  with unavailable values instead of silently disappearing. Voltage collection
-  uses the budget left after existing GPU health reads.
+  and ambiguous channel counts with unavailable values instead of silently
+  disappearing. Voltage collection uses the budget left after existing GPU health
+  reads.
 - Power keeps its bar and legend visible; individual meter details move into
   Info. Without a whole-machine meter, known components show a `≥` subtotal.
 - Separate RAPL DRAM readings count as components by default. New

@@ -1474,6 +1474,27 @@ function testVoltageReadings() {
   assert.equal(context.statuses.voltage, true);
   context.renderVoltageReadings([], {hwmon: false, bmc: false});
   assert.equal(context.statuses.voltage, true, 'an unobserved unavailable source does not fail a hidden card');
+  for (const identity of [{id: 'duplicate'}, {key: false}, {id: 'observation', identity_scope: 'observation'}]) {
+    const duplicate = [1, 5].map(value => ({...identity, source: 'hwmon', label: 'Input', value, unit: 'V'}));
+    context.renderVoltageReadings(duplicate, {hwmon: true});
+    for (let i = 0; i < 3; i++) {
+      context.renderVoltageReadings([{...duplicate[0], label: `Changed label ${i}`}], {hwmon: false});
+      const unavailable = context.elements.get('voltage-readings').innerHTML;
+      assert.equal((unavailable.match(/-- V/g) || []).length, 2, 'ambiguous channels neither collapse nor multiply during an outage');
+      assert.equal(context.elements.get('voltage-value').textContent, '0 / 2 sensors');
+    }
+  }
+  context.renderVoltageReadings([{id: 'known', source: 'hwmon', label: 'Known', value: 1}], {hwmon: true});
+  for (let i = 0; i < 3; i++) {
+    context.renderVoltageReadings([
+      {id: 'known', source: 'hwmon', label: 'Known renamed', value: 2},
+      {id: 'new', source: 'hwmon', label: 'Newly identified', value: 3},
+      {source: 'hwmon', label: `Unidentified ${i}`, value: 4},
+    ], {hwmon: false});
+    const unavailable = context.elements.get('voltage-readings').innerHTML;
+    assert.equal((unavailable.match(/-- V/g) || []).length, 3, 'new stable IDs join the failed inventory without accumulating unknown labels');
+    assert(unavailable.includes('Known renamed') && unavailable.includes('Newly identified'));
+  }
 }
 
 function testVoltageSourceFreshness() {
