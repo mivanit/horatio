@@ -507,6 +507,7 @@
       load: s.load,
       processes: historyProcesses(t),
       plugin_cards: pluginHistoryBlock(t),
+      containers: containerSnapshot(t),
       ping,
     });
   }
@@ -537,7 +538,7 @@
     return out;
   }
 
-  const SIDE_FIELDS = ['processes', 'temps', 'plugin_cards'];
+  const SIDE_FIELDS = ['processes', 'temps', 'plugin_cards', 'containers'];
   function history(query, field) {
     const t = now();
     // Clamped like the server's history.max_hours (CONFIG.history below).
@@ -584,6 +585,23 @@
     if (i === 2) return (Math.floor(t / SERVICES_INTERVAL) * 2654435761) % 4294967296 / 4294967296 >= 0.002;
     return true;
   }
+  function containerSnapshot(t) {
+    const fetched = Math.floor(t / 15) * 15;
+    const rows = ['photos', 'files', 'database'].map((name, i) => {
+      // A daily recreation keeps same-name instances separate in history.
+      const id = Math.floor(t / 86400).toString(16).padStart(8, '0') + (i + 1).toString(16).repeat(56);
+      return { id: 'docker:' + id, container_id: id, engine: 'docker', name,
+        state: 'running', health: i === 2 ? 'none' : 'healthy',
+        cpu_percent: (i + 1) * 12 * noise('container' + name, fetched, 30),
+        memory_bytes: (i + 1) * 180 * 1048576, memory_limit_bytes: 2147483648,
+        rx_bytes_s: 120000 * (i + 1), tx_bytes_s: 80000 * (i + 1),
+        read_bytes_s: i === 2 ? 0 : 1500000, write_bytes_s: 24000 };
+    });
+    return { enabled: true, status: 'ok', metrics_status: 'ok', fetched_at: fetched, age_sec: t - fetched, rows,
+      expected: rows.slice(0, 2).map(row => ({ id: row.name, engine: row.engine, name: row.name,
+        container_id: row.container_id, outcome: 'satisfied', reason: 'running' })) };
+  }
+
   function servicesSnapshot(t) {
     const last = Math.floor(t / SERVICES_INTERVAL) * SERVICES_INTERVAL;
     return { interval: SERVICES_INTERVAL, now: t, targets: SERVICES.map((s, i) => {
@@ -677,6 +695,7 @@
       notes: [...(storageHealth(t).info || []), ...(sensorsSnapshot(t).info || [])],
       sources: { state: { status: 'ok', expected: true, age_sec: Math.round(t % 900) }, sensors: { status: 'ok', expected: true, age_sec: Math.round(t % 60) },
                  dashboard: { status: 'ok' }, services: { status: 'ok', targets: services.length, alarms: services.filter(s => s.alarm).length },
+                 containers: { status: 'ok', expected: true, ts: Math.floor(t / 15) * 15, age_sec: t % 15 },
                  plugin_cards: { status: 'ok', ts: Math.floor(t / 30) * 30, cards: plugins.cards.length } },
       // A down service is an alarm unless its target says "alarm": false.
       active: [...alarms.active, ...services.filter(s => s.alarm && s.ok === false).map(s => ({
@@ -773,6 +792,7 @@
     title_emoji: '🔭 Horatio demo',
     ping_targets: PING_TARGETS.map(address => ({ address })),
     http_targets: SERVICES,
+    containers: { enabled: true, check_interval: 15, expected: [{ id: 'photos', engine: 'docker', name: 'photos' }, { id: 'files', engine: 'docker', name: 'files' }] },
     plugin_cards: PLUGIN_ENTRIES,
     history: { ...HISTORY_SETTINGS, sample_count: SAMPLE_COUNT, max_hours: 24 * HISTORY_DAYS },
     limits: { network_mbps: 1250, disk_io_mbps: 15000 },
@@ -789,7 +809,7 @@
     '/4/load', '/4/uptime', '/4/system', '/4/fs',
     '/cpu-info', '/gpu-info', '/ip-info', '/ping', '/gpu-processes', '/disk-processes', '/network-processes',
     '/processlist', '/history', '/history/settings', '/history/record', '/history/raw', '/history/field/temps',
-    '/history/field/processes', '/history/field/plugin_cards', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
+    '/containers', '/history/field/containers', '/history/field/processes', '/history/field/plugin_cards', '/mail', '/storage-health', '/sensors', '/alarms', '/alarms/history', '/alarms/retire', '/alarms/review', '/services',
     '/services/history', '/plugin-cards', '/version', '/list-endpoints',
   ];
 
@@ -873,6 +893,7 @@
     '/sensors': (q, t) => sensorsSnapshot(t),
     '/alarms': (q, t) => alarmsSnapshot(t),
     '/alarms/history': (q, t) => alarmsHistory(q, t),
+    '/containers': (q, t) => containerSnapshot(t),
     '/services': (q, t) => servicesSnapshot(t),
     '/services/history': (q, t) => servicesHistory(q, t),
     '/plugin-cards': (q, t) => pluginCardsSnapshot(t),

@@ -757,3 +757,83 @@ variables in `static/style.css` and can restyle any selector. See
 [the theme guide](../themes/README.md) for authoring instructions suitable for
 handing to an agent along with a description of the desired look. Lua installations
 must rerun their installer after adding or updating themes.
+
+## Docker containers (Python backend)
+
+Container monitoring is opt-in. After checking access to the Docker daemon from
+Horatio's service account, add a `containers` block to `config.json` and restart:
+
+```json
+"containers": {
+  "enabled": true,
+  "check_interval": 15,
+  "docker_host": "unix:///var/run/docker.sock",
+  "expected": [
+    { "id": "photos", "engine": "docker", "name": "immich_server" },
+    { "id": "files", "engine": "docker", "name": "opencloud" }
+  ]
+}
+```
+
+Use the actual Docker names on your host. `id` is a stable expectation identifier
+(1–64 lowercase letters, digits, `_` or `-`); `name` matches one exact Docker name,
+without a leading slash. Duplicate IDs or names are rejected. Only Docker is
+supported. An empty `expected` list shows discovered containers without runtime
+expectation alarms. `enabled` defaults to false; `check_interval` defaults to 15
+seconds and accepts 10–300. Configuration changes take effect on restart.
+
+Docker list-all and inspect responses determine lifecycle and health. An expected
+container must be running and either healthy or have no health check. No health
+check means **not health-tested**, rather than healthy. Paused, restarting,
+created, removing, exited, dead, health-starting and unhealthy states violate the
+expectation. A complete successful inventory without the configured name means
+“expected container not observed.” A failed or partial inventory means unknown;
+it cannot establish absence or clear an existing alarm. HTTP application checks
+remain in `http_targets` and the Services card.
+
+Two consecutive bad observations raise an alarm, with a 60-second startup grace
+for new incidents. Two good observations clear it. Unknown observations and long
+collection gaps break confirmation streaks. Existing incidents survive restarts;
+the startup grace does not erase them. Removing an expectation or disabling
+monitoring retires its incidents with that configuration reason. Alarm keys are
+`containers:expected/<id>` and `containers:collection`, usable with `alarm_latch`.
+The collection alarm reports Docker observation failures; unavailable resource
+metrics do not establish a runtime failure.
+
+The card shows Name, State, CPU and RAM. H opens CPU, RAM, network and disk-rate
+history. Instances use full Docker IDs, so recreations with the same name remain
+separate traces. Stored resource history remains accessible after monitoring is
+disabled. Histories exceeding 100 measured instances or one million chart points
+ask for fewer hours before allocating chart datasets.
+
+Glances supplies CPU, cache-adjusted RAM, and network/disk rates for running
+containers. A missing metric stays unknown. CPU can exceed 100% (100% is one
+core); network/disk rates are bytes/second. Glances does not provide a dependable
+sample timestamp for retained stats, so a successful metrics fetch cannot prove
+that an upstream stats stream is advancing. If Glances starts without Docker
+access, restore access and restart Horatio; an empty metrics list does not trigger
+a restart loop.
+
+Horatio requires Glances >=4.5.9, the Docker SDK and python-dateutil (included in
+the locked Python dependencies). It copies Glances' selected configuration into
+`logs/glances-containers.conf`, preserving other sections and overriding container
+filters and refresh timing. Set `containers.glances_config` to an absolute INI
+path to select a specific source config. Glances metrics use running containers;
+Horatio's independent Docker inventory includes stopped containers. When disabled,
+Horatio disables the Glances containers plugin too.
+
+`docker_host` accepts an absolute Unix socket URL, or a credential-free HTTP(S)
+origin. Omitted HTTP/HTTPS ports become 80/443 for both clients. Client-certificate
+endpoints and credentials in URLs are unsupported. The Glances child ignores
+inherited `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` variables so they cannot select
+different connection settings from Horatio's observer; HTTPS still verifies
+server certificates.
+Config is served to visitors: keep secrets out of it. Prefer a local socket or a
+restricted read-only proxy. Horatio only issues GET requests to Docker list and
+inspect endpoints; Glances also needs its read endpoints for version, images and
+container stats. A raw Docker socket still grants daemon-level authority to a
+process that can open it; the installer does not grant docker-group membership.
+Verify existing socket permissions and the systemd sandbox before enabling.
+Rootless sockets under `/run/user/<uid>` may need a specific bind mount through
+the service's `ProtectHome` sandbox. Do not broadly disable sandboxing to expose
+one socket. No container start, stop or delete controls are provided.

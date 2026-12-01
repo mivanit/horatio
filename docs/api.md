@@ -27,6 +27,7 @@ not protect the other endpoints; see the [security model](operations.md#access-a
 | `GET /api/4/fs` | Filesystem rows with `id`, `identity_scope`, `name`, `mounts`, space and independent `read_mbps`/`write_mbps` plus `io_status`; bind aliases collapse by resource identity. ZFS dataset names remain dataset names; only absolute device paths are resolved. |
 | `GET /api/disk-io` | Python whole-device activity, independent of mounts; see the contract below. |
 | `GET /api/network-io` | Python traffic entering or leaving the machine, plus every interface's own rates; see the contract below. |
+| `GET /api/containers` | Opt-in Docker lifecycle/health, Glances resource metrics and expected-name outcomes; [container contract](#get-apicontainers-python). |
 | `GET /api/processlist` | The process list used by the UI, with arguments stripped. |
 | `GET /api/list-endpoints` | Implemented API routes (relative to `/api`) and `backend: "python"`; a listed route does not imply its collector or data is available. |
 | `GET /api/version` | `{version, build}`: the running release and the commit `install.sh` installed on a git checkout (`null` otherwise). |
@@ -620,3 +621,62 @@ fields. Ordinary alarm `changed` events omit bulk `evidence`; current
 alarm rows and review records retain it. These changes affect future records only:
 measurement and event history is intentionally kept forever, without automatic
 deletion or rewriting.
+
+## Docker containers
+
+### `GET /api/containers` (Python)
+
+Returns the scheduled observer's sanitized snapshot; reading it does not inspect
+Docker, advance alarm counters or refresh observation age. Disabled monitoring
+returns `enabled: false`, `status: "disabled"`, empty rows and expectations.
+
+```json
+{
+  "enabled": true,
+  "status": "ok",
+  "metrics_status": "ok",
+  "fetched_at": 1796000000,
+  "age_sec": 4,
+  "rows": [{
+    "id": "docker:<full-64-character-id>",
+    "container_id": "<full-64-character-id>",
+    "engine": "docker", "name": "photos",
+    "state": "running", "health": "none",
+    "cpu_percent": 120.5, "memory_bytes": 268435456,
+    "memory_limit_bytes": 2147483648,
+    "rx_bytes_s": 12000, "tx_bytes_s": 500,
+    "read_bytes_s": 0, "write_bytes_s": null
+  }],
+  "expected": [{
+    "id": "photos", "engine": "docker", "name": "photos",
+    "container_id": "<full-64-character-id>",
+    "outcome": "satisfied", "reason": "running"
+  }]
+}
+```
+
+State status is `pending`, `ok`, `error`, `stale`, or `disabled`; metrics have their
+own status. More than three check intervals without a fresh observation is stale.
+Age advances independently of API reads. `fetched_at` marks the completed fetch,
+not the generation time of Glances stats. `health` is `none`, `starting`,
+`healthy`, `unhealthy`, or `unknown`. Docker lifecycle is separate from health.
+Missing numbers are null, including rates for stopped containers. CPU is per-core
+percentage, RAM excludes reported inactive file cache, rates are bytes/second.
+
+A failed Docker round can retain the prior rows for identity, but its state is
+unknown, resource values are null, and expectations become `unknown`. Only `ok`
+observations can yield `satisfied` or `violated`. Missing expected containers have
+an expectation row with a null `container_id`; the card supplies a placeholder.
+Glances-only failures leave Docker state checks valid. No raw inspection data,
+commands, environment, mounts, labels, or health-check output are returned.
+
+History stores the same snapshot under the heavy `containers` field when enabled.
+`GET /api/history/field/containers?hours=24` fetches it separately; regular history
+omits it. Numeric traces are identified by engine and full container ID and leave
+gaps for unavailable readings. Lua advertises neither endpoint.
+
+`GET /api/alarms` and its history include source `containers`, with stable keys
+`expected/<expectation-id>` (critical) and `collection` (warning). They use existing
+persistence, notifications, held/latched alarms, and retirement actions.
+Configuration retirement events have reason `expectation_removed` or
+`monitoring_disabled`; they are not recovery observations or operator actions.

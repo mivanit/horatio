@@ -7,6 +7,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ### Summary
 
+- **Docker containers** (Python, opt-in): strict lifecycle and health checks for
+  configured expected names, Glances resource readings, a compact live card and
+  resource history by container ID. Persistent alarms distinguish unknown
+  collection from confirmed missing or unhealthy containers.
+
 Changes since 0.4.0, in short; the full list is under Changes.
 
 - **Phone notifications** (Python backend, opt-in): alarms that are raised,
