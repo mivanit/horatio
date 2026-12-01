@@ -31,7 +31,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   `power_components` includes or excludes readings, and without a
   whole-machine meter the headline shows a `≥` lower bound.
 - **Sleeping drives** keep their last real health and test readings, labelled with
-  the read time in badge hover and Info. Old temperatures are hidden; alarms stay
+  the read time in badge hover and Info. A drive that last read FAILED (or a
+  failed self-test) stays red while asleep. Old temperatures are hidden; alarms stay
   held. Physical Drives history adds start/stop, power-cycle and head-load counts
   when reported. Routine standby notes no longer appear as alarm notes.
 - **Disk identity**: SATA disks without a WWID keep one history series across
@@ -76,6 +77,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   picker immediately also cancels its pending outside-click listener.
 - Delayed theme-list requests cancel when the user moves elsewhere and have a
   bounded timeout. Startup validation cannot erase a newer theme selection.
+  When the theme list cannot be read, the picker still offers the bundled themes
+  and the current one.
   Classic's selected theme option has a visible white focus ring.
 - Three more original retro/futuristic themes: Wiretap (violet and acid-green
   workstation), Vector (luminous geometric frames) and Afterglow (quiet charcoal
@@ -150,7 +153,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   drops to warning. A filesystem without a `/dev/disk/by-uuid` alias is keyed by
   mount point, so its alarm survives a reboot.
 - If the filesystem checks themselves fail, a critical `filesystem/checks`
-  alarm is raised (after about 90 seconds when only Glances is unreachable),
+  alarm is raised (after about 90 seconds when only Glances is unreachable or
+  answers with an HTTP error),
   instead of an error stopping the alarm tracker. Local filesystem collection has
   a 10-second deadline shared by live reads, recording and alarm checks. A stalled
   call encountered by the tracker raises the critical alarm without grace and
@@ -202,7 +206,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
   battery and USB-C channels exposed by drivers, with per-channel history.
   Values use volts with millivolt precision; unavailable readings remain gaps.
   Python and OpenWrt preserve physical channel identities without inferring rails
-  or applying generic voltage alarm limits.
+  or applying generic voltage alarm limits. A BMC voltage sensor past its own
+  threshold (status `nc`, `cr` or `nr`) is an alarm, like fans, temperatures and
+  power.
 - BMC voltage history uses sensor numbers to distinguish same-name channels;
   unidentified inputs remain live-only. Failed sources retain their channel names
   and ambiguous channel counts with unavailable values instead of silently

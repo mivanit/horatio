@@ -181,7 +181,7 @@ survives a reboot.
 If the checks themselves fail, a critical alarm `filesystem/checks` ("Filesystem
 capacity checks failing") is raised: at once for data nothing expected, such as a
 disk or mount in an odd state, and after three failed passes (about 90 seconds)
-when Glances cannot be reached. Earlier filesystem alarms are held, not cleared,
+when Glances cannot be reached or answers with an HTTP error. Earlier filesystem alarms are held, not cleared,
 and three consecutive successful tracker checks clear the check-failure alarm.
 
 Local filesystem collection has a 10-second deadline. When the alarm tracker

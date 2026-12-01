@@ -293,7 +293,8 @@ state["voltage"] = sensors(read("voltage.txt"), "voltage")
 state["voltage_status"] = "unavailable" if not has_bmc else (
     "ok" if capture_ok("voltage") and not any(a["key"] == "unparsed/voltage" for a in alarm_items) else "error"
 )
-label_sensors(state["voltage"])
+# The BMC's own nc/cr/nr thresholds; Horatio adds no voltage limits of its own.
+sensor_alarms(state["voltage"], "voltage")
 voltage_labels = [r["label"] for r in state["voltage"]]
 for r in state["voltage"]:
     if voltage_labels.count(r["label"]) > 1 and r.get("channel"):

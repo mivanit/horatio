@@ -153,8 +153,9 @@ whole-machine reading).
 table), `unavailable` when there is no BMC, or `error` for a failed or malformed
 capture. Partial voltage values become null on error, retaining channel
 descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
-labels or reordered rows cannot join different channels in history. Voltage is
-captured after the existing GPU health reads, within the remaining capture budget.
+labels or reordered rows cannot join different channels in history. A BMC voltage
+sensor whose status is `nc`, `cr` or `nr` raises a `bmc/voltage/<name>@<entity>`
+alarm, as fans, temperatures and power do. Voltage is captured after the existing GPU health reads, within the remaining capture budget.
 
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,
@@ -531,6 +532,8 @@ for installation, configuration paths, and service behavior.
   battery and USB-C channels exposed through hwmon. Channel identity, rather than
   the display label, keys the history `voltage` map; `voltage_labels` supplies its
   display names. Unknown identities remain visible live but are not recorded.
+  Labels are `<driver label or inN> [<chip>/inN]`, unlike Python's, and voltage
+  rows have no `warning` or `critical`.
 - History reads accept `hours` and report `cutoff` and `now`; they do not filter by `since`.
   They read at most `history.max_read_mb` (default 4 MiB) and report `truncated`
   when the range does not fit. The only `/api/history/field/{name}` route is `temps`.
