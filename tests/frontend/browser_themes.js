@@ -153,6 +153,48 @@ async function main() {
     return expanded && formatted && round && reduced && restored && JSON.stringify(records) === original;
   })()`), 'capacity axes change units without changing data');
 
+  // Custom names must not create horizontal scrolling on a small phone.
+  await viewport(360, 740);
+  await evaluate(`createDropdownPicker(themeSelectBtn, {
+    options: themeOptions(['custom'.repeat(30)]), currentValue: 'default', onSelect() {}
+  })`);
+  await settle();
+  assert(await evaluate(`(() => {
+    const picker = document.querySelector('.dropdown-picker');
+    return picker.scrollWidth <= picker.clientWidth;
+  })()`), 'long custom theme names wrap inside the picker');
+  await press('End');
+  await press('Tab');
+  assert(await evaluate("!document.querySelector('.dropdown-picker') && document.activeElement === themeSelectBtn"), 'Tab out closes the picker and restores focus');
+  await evaluate("themeSelectBtn.textContent = 'custom'.repeat(30)");
+  assert(await evaluate("document.documentElement.scrollWidth <= innerWidth"), 'long selected theme name fits the mobile toolbar');
+  await evaluate("themeSelectBtn.textContent = 'Default'");
+  await evaluate("createDropdownPicker(themeSelectBtn, { options: themeOptions([]), currentValue: 'default', onSelect() {} })");
+  await settle();
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  assert(await evaluate("!document.querySelector('.dropdown-picker') && document.activeElement === themeSelectBtn"), 'selecting the current theme preserves keyboard focus');
+  assert(await evaluate(`(async () => {
+    const add = document.addEventListener, remove = document.removeEventListener;
+    const pending = new Set();
+    document.addEventListener = function(type, handler, ...rest) {
+      if (type === 'mousedown') pending.add(handler);
+      return add.call(this, type, handler, ...rest);
+    };
+    document.removeEventListener = function(type, handler, ...rest) {
+      if (type === 'mousedown') pending.delete(handler);
+      return remove.call(this, type, handler, ...rest);
+    };
+    try {
+      createDropdownPicker(themeSelectBtn, { options: themeOptions([]), onSelect() {} }).close();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return pending.size === 0;
+    } finally {
+      for (const handler of pending) remove.call(document, 'mousedown', handler);
+      document.addEventListener = add; document.removeEventListener = remove;
+    }
+  })()`), 'closing immediately cancels the deferred outside-click listener');
+
   for (const theme of themes) {
     activeTheme = theme;
     await viewport(1480, 1100);

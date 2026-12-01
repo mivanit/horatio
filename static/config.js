@@ -977,7 +977,10 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   let groupName, container = picker;
 
   options.forEach(({ value, label, checked, group, swatches }) => {
-    if (group && group !== groupName) {
+    if (!group) {
+      groupName = undefined;
+      container = picker;
+    } else if (group !== groupName) {
       groupName = group;
       container = document.createElement('div');
       container.className = 'dropdown-picker-group';
@@ -1010,6 +1013,10 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     if (value === currentValue) btn.classList.add('active');
     btn.textContent = label;
     if (grouped) {
+      const name = document.createElement('span');
+      name.className = 'theme-name';
+      name.textContent = label;
+      btn.replaceChildren(name);
       btn.setAttribute('aria-pressed', String(value === currentValue));
       const palette = document.createElement('span');
       palette.className = 'theme-swatches';
@@ -1026,7 +1033,11 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
       mark.setAttribute('aria-hidden', 'true');
       btn.append(palette, mark);
     }
-    btn.addEventListener('click', () => { onSelect(value); close(); });
+    btn.addEventListener('click', () => {
+      onSelect(value);
+      close();
+      if (grouped) triggerEl.focus({ preventScroll: true });
+    });
     container.appendChild(btn);
   });
 
@@ -1096,9 +1107,18 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     window.addEventListener('resize', positionPicker);
     picker.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); close(); triggerEl.focus(); return; }
+      const buttons = [...picker.querySelectorAll('button.dropdown-picker-item')];
+      if (event.key === 'Tab') {
+        const edge = event.shiftKey ? buttons[0] : buttons[buttons.length - 1];
+        if (document.activeElement === edge) {
+          event.preventDefault();
+          close();
+          triggerEl.focus({ preventScroll: true });
+        }
+        return;
+      }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const buttons = [...picker.querySelectorAll('button.dropdown-picker-item')];
       const index = buttons.indexOf(document.activeElement);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
@@ -1112,9 +1132,10 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   function onOutsideClick(e) {
     if (!picker.contains(e.target) && e.target !== triggerEl) close();
   }
-  setTimeout(() => document.addEventListener('mousedown', onOutsideClick), 0);
+  const outsideClickTimer = setTimeout(() => document.addEventListener('mousedown', onOutsideClick), 0);
 
   function close() {
+    clearTimeout(outsideClickTimer);
     picker.remove();
     if (grouped) window.removeEventListener('resize', positionPicker);
     document.removeEventListener('mousedown', onOutsideClick);

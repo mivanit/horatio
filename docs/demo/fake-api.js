@@ -291,6 +291,10 @@
     };
     const poweredOn = { sdd: 9120, nvme0n1: 14650, sda: 41200, sdb: 41190, sdc: 56430 };
     health.physical_drives = health.drives.map(d => ({ ...d, id: 'demo:' + d.device, name: d.device,
+      smart_observed_at: Math.floor(t / 900) * 900, smart_retained: false,
+      ...(d.kind === 'HDD' ? { power_mode: 'ACTIVE or IDLE',
+        start_stop_count: 120 + Math.floor(t / 86400), power_cycle_count: 37,
+        load_cycle_count: 800 + Math.floor(t / 3600) } : {}),
       identity_scope: 'hardware', health_status: 'ok', power_on_hours: poweredOn[d.device] + Math.floor((t - BOOT) / 3600),
       self_tests: { status: 'ok', last_long: { result: 'passed' }, last_successful_long: { result: 'passed' },
         age_powered_hours: 72, age_basis: 'power_on_hours_lower_bound', completed_at: null, max_days: 8, overdue: false },

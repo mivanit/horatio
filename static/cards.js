@@ -560,7 +560,13 @@ function renderDriveHealth(data, fetchOk = true) {
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
     // From the drive's own counter, as of the collector's last read.
-    if (Number.isFinite(d.power_on_hours)) sub.push(`${Math.round(d.power_on_hours)} h powered on (${(d.power_on_hours / 8766).toFixed(1)} years)`);
+    let poweredOn = '';
+    if (Number.isFinite(d.power_on_hours) && d.power_on_hours >= 0) {
+      const seconds = d.power_on_hours * 3600;
+      const [divisor, unit] = seconds >= 1e9 ? [1e9, 'Gs'] : seconds >= 1e6 ? [1e6, 'Ms'] : [1e3, 'ks'];
+      const tip = `Powered on: ${(d.power_on_hours / 8766).toFixed(1)} years · ${(seconds / divisor).toFixed(1)} ${unit}`;
+      poweredOn = `<span class="drive-powered-on" title="${tip}">${Math.round(d.power_on_hours)} h</span>`;
+    }
     const tests = d.self_tests;
     if (tests?.overdue && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-bad', 'test overdue');
     else if (tests?.in_progress && !old && !d.error && d.passed !== false && !tests.failed) verdict = pill('hw-pill-muted', 'test running');
@@ -604,7 +610,7 @@ function renderDriveHealth(data, fetchOk = true) {
       `<div class="drive-tile-description"><span class="drive-tile-model" title="${escapeHtml(model)}"><span>${escapeHtml(d.model || '')}</span>${size ? `<span class="drive-tile-size">${escapeHtml(size)}</span>` : ''}</span>${usage}</div>` +
       `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}><div class="drive-tile-sub">${escapeHtml(statusSummary)}</div>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
       driveCapacityHTML(d, data) +
-      (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
+      (sub.length || poweredOn ? `<div class="drive-tile-sub drive-tile-footer"><span>${sub.join(' · ')}</span>${poweredOn}</div>` : '') +
       `</div>`;
   });
 

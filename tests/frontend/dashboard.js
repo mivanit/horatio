@@ -128,6 +128,16 @@ function testStorageCards() {
   const physical = { id: 'wwid:A', device: 'sda', name: 'Pool disk', size_bytes: 8000000000000,
     passed: true, health_status: 'ok', holds: ['ZFS pool tank'], self_tests: { last_long: { result: 'aborted' },
       age_powered_hours: 200, max_days: 7, overdue: true } };
+  for (const [hours, tip] of [[0, '0.0 years · 0.0 ks'], [1, '0.0 years · 3.6 ks'],
+    [9676, '1.1 years · 34.8 Ms'], [300000, '34.2 years · 1.1 Gs']]) {
+    context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, power_on_hours: hours }] });
+    assert(context.elements.get('drive-health-content').innerHTML.includes(
+      `class="drive-powered-on" title="Powered on: ${tip}">${hours} h</span>`), 'powered-on hours and scaled hover units');
+  }
+  for (const hours of [null, -1, NaN]) {
+    context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, power_on_hours: hours }] });
+    assert(!context.elements.get('drive-health-content').innerHTML.includes('class="drive-powered-on"'), 'invalid powered-on counters stay absent');
+  }
   evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 2, write_mbps: 3 }] };`);
   context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
   const physicalHtml = context.elements.get('drive-health-content').innerHTML;

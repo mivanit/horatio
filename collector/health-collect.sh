@@ -681,7 +681,7 @@ def self_tests(s, rc, name, did, identity=None):
 
 def smart():
     drives = state["drives"] = []
-    previous_drives = {d.get("device"): d for d in previous_state.get("drives", [])
+    previous_drives = {d.get("device"): d for d in (previous_state.get("drives") or [])
                        if isinstance(d, dict)}
     reports = {}
     serial_counts = {}
@@ -713,7 +713,7 @@ def smart():
             previous = previous_drives.get(name, {})
             retain = (bool(state["boot_id"]) and state["boot_id"] == previous_state.get("boot_id")
                       and diskseq is not None and diskseq == previous.get("diskseq")
-                      and isinstance(previous.get("smart_observed_at"), (int, float)))
+                      and number(previous.get("smart_observed_at")) and previous["smart_observed_at"] > 0)
             entry = dict(previous) if retain else {}
             entry.update(device=name, standby=True, smart_retained=retain, diskseq=diskseq,
                          power_mode=mode or "STANDBY", temperature_c=None)

@@ -143,6 +143,10 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
     assert.equal(root.used_bytes, root.referenced_bytes + root.usedbysnapshots_bytes + leaf.used_bytes + archive.used_bytes);
     assert.equal(pool.used_bytes, root.used_bytes + 8 * GiB, 'pool adds metadata once, not parent and children twice');
     assert.deepEqual(r.physical_drives.map(d => [d.id, d.size_bytes]), hardwareSizes, 'hardware capacity stays fixed');
+    for (const d of r.physical_drives.filter(d => d.kind === 'HDD')) {
+      assert(Number.isInteger(d.start_stop_count) && Number.isInteger(d.load_cycle_count));
+      assert(d.smart_observed_at <= Date.parse(r.timestamp) / 1000 && !d.smart_retained);
+    }
     assert.deepEqual(Array.from(r.zfs.datasets, d => d.id), ['demo-fs:tank', 'demo-fs:tank/library', 'demo-fs:tank/archive']);
     const mounted = r.filesystems.find(f => f.device_name === leaf.name);
     assert.equal(mounted.id, leaf.id, 'the existing mounted dataset identity is preserved');

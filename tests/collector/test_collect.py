@@ -1477,10 +1477,13 @@ def test_removable_media_are_not_queried(tmp_path: Path) -> None:
         (dev / name).write_text("")
         (block / name).mkdir()
         (block / name / "removable").write_text(f"{removable}\n")
+    (block / "sda" / "diskseq").write_text("42\n")
     (dev / "sda1").write_text("")
     fake_bin: Path = tmp_path / "bin"
     fake_bin.mkdir()
-    (fake_bin / "smartctl").write_text('#!/bin/bash\necho "{}"\n')
+    (fake_bin / "smartctl").write_text(
+        '#!/bin/bash\n[[ "$1 $2 $3 $4" == "--nocheck=standby,3 --all --log=selftest --json" ]] || exit 99\necho "{}"\n'
+    )
     (fake_bin / "smartctl").chmod(0o755)
     subprocess.run(
         [
@@ -1506,6 +1509,11 @@ def test_removable_media_are_not_queried(tmp_path: Path) -> None:
         "smart_sda.rc",
     ]
     assert [p.name for p in out.glob("removable_*")] == ["removable_sdb"]
+    assert (out / "smart_sda.rc").read_text().strip() == "0"
+    assert (out / "smart_sda.diskseq-before").read_text().strip() == "42"
+    assert (out / "smart_sda.diskseq-after").read_text().strip() == "42"
+    assert (out / "smart_nvme0n1.diskseq-before").read_text() == ""
+    assert int((out / "smart_sda.read-at").read_text()) > 0
 
 
 def test_removable_media_get_an_info_note(tmp_path: Path) -> None:
