@@ -108,6 +108,35 @@ def test_http_host_is_accepted_by_both_clients(host: str, canonical: str) -> Non
     ).join("/containers/json")
 
 
+def test_crash_loop_is_a_fault_but_one_restart_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A container that crashes after running >10 s is restarted at once, so
+    it reads "running" in nearly every sample; its RestartCount gives it away."""
+    from horatio import containers
+
+    settings(monkeypatch)
+    monkeypatch.setattr(containers, "_restarts", {})
+
+    def outcome(count: int, at: float) -> tuple[str, str]:
+        body = inspected(health=None)
+        body["RestartCount"] = count
+        rows = [containers.inspect_row(body, A)]
+        containers.count_recent_restarts(rows, at)
+        result = containers.expectations(rows, "ok")[0]
+        return result["outcome"], result["reason"]
+
+    assert outcome(5, 0) == ("satisfied", "running")  # history before Horatio
+    assert outcome(6, 15) == ("satisfied", "running")  # one restart (an OOM kill)
+    assert outcome(7, 75) == ("violated", "restarting repeatedly (crash loop)")
+    assert outcome(7, 90)[0] == "violated"  # still within the window
+    # Quiet for the whole window: the loop is over.
+    assert outcome(7, 90 + containers.RESTART_WINDOW_SEC)[0] == "satisfied"
+    # Gone containers are forgotten.
+    containers.count_recent_restarts([], 1000)
+    assert containers._restarts == {}
+
+
 @pytest.mark.parametrize("state", ["paused", "exited", "dead", "restarting", "created"])
 def test_retained_healthy_does_not_mask_lifecycle(
     state: str, monkeypatch: pytest.MonkeyPatch

@@ -41,6 +41,14 @@ METRICS = (
 )
 MAX_CONTAINERS = 512
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+# A crash loop: Docker restarts a container that runs over 10 s with almost no
+# delay, so it reads "running" in nearly every sample. Its RestartCount (restart
+# policy only, not `docker restart`) going up this much within the window is a
+# fault; one automatic restart (a single OOM kill) is not.
+RESTART_WINDOW_SEC = 600
+RESTART_LOOP = 2
+# container ID -> (time, RestartCount) samples within the window.
+_restarts: dict[str, list[tuple[float, int]]] = {}
 
 
 @dataclass(frozen=True)
@@ -324,6 +332,7 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
             "starting",
         }:
             health = "unknown"
+    count = payload.get("RestartCount")
     return {
         "id": "docker:" + identity,
         "container_id": identity,
@@ -331,8 +340,31 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
         "name": name[1:],
         "state": status,
         "health": health,
+        "restart_count": count if type(count) is int and count >= 0 else None,
+        "recent_restarts": None,
         **dict.fromkeys(METRICS),
     }
+
+
+def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
+    """Set each row's recent_restarts: RestartCount growth within the window."""
+    seen = set()
+    for row in rows:
+        identity, count = row["container_id"], row.get("restart_count")
+        seen.add(identity)
+        if count is None:
+            _restarts.pop(identity, None)
+            continue
+        samples = [
+            s
+            for s in _restarts.get(identity, [])
+            if now - s[0] <= RESTART_WINDOW_SEC and s[1] <= count
+        ]
+        samples.append((now, count))
+        _restarts[identity] = samples
+        row["recent_restarts"] = count - samples[0][1]
+    for identity in set(_restarts) - seen:
+        del _restarts[identity]
 
 
 async def _json(client: httpx.AsyncClient, path: str) -> Any:
@@ -409,6 +441,9 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
                 outcome, reason = "violated", "expected container not observed"
             elif row["state"] != "running":
                 outcome, reason = "violated", row["state"]
+            elif (row.get("recent_restarts") or 0) >= RESTART_LOOP:
+                # Fixed text: a count would change the alarm every round.
+                outcome, reason = "violated", "restarting repeatedly (crash loop)"
             elif row["health"] in {"none", "healthy"}:
                 outcome, reason = "satisfied", "running"
             elif row["health"] == "unhealthy":
@@ -458,6 +493,8 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
             metrics_status = "error"
     else:
         metrics_status = "error"
+    if status == "ok":
+        count_recent_restarts(rows, time.time())
     for row in rows:
         row.update(dict.fromkeys(METRICS))
         if status == "ok" and row["state"] == "running":
