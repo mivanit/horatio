@@ -785,9 +785,10 @@ seconds and accepts 10–300. Configuration changes take effect on restart.
 Docker list-all and inspect responses determine lifecycle and health. An expected
 container must be running and either healthy or have no health check. No health
 check means **not health-tested**, rather than healthy. Paused, restarting,
-created, removing, exited, dead, health "starting" and unhealthy states violate
-the expectation. The existing startup grace and confirmation checks apply to
-health "starting" too; it has no separate indefinite allowance.
+created, removing, exited, dead and unhealthy states violate the expectation.
+Health "starting" is shown as starting up, neither good nor bad: Docker ends it
+itself, healthy once a check passes or unhealthy once they keep failing after the
+health check's start period, and unhealthy alarms.
 A crash loop is a violation too: Docker's restart count (restart policy only)
 rising by 2 or more within 10 minutes, since
 such a container reads "running" most of the time; one automatic restart is not.

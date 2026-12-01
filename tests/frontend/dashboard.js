@@ -3125,6 +3125,9 @@ function testContainerCard() {
     if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
     else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
   }
+  Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, health: 'starting'}], expected: []}});
+  context.renderContainers();
+  assert(html().includes('class="text-warning">running · starting up'), 'health starting reads as starting up');
   context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
   context.renderContainers();
   assert(html().includes('class="text-error">paused'), 'an expectation failure overrides the normal paused color');

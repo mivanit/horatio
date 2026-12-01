@@ -643,29 +643,34 @@ def test_health_is_strict_and_malformed_health_is_unknown(
     body["State"]["Health"]["Status"] = health
     row = containers.inspect_row(body, A)
     outcome = containers.expectations([row], "ok")[0]
-    assert outcome["outcome"] == (
-        "violated" if health in ("starting", "unhealthy") else "unknown"
-    )
+    assert outcome["outcome"] == ("violated" if health == "unhealthy" else "unknown")
+    if health == "starting":
+        assert outcome["reason"] == "starting up"
     body["State"]["Status"] = []
     with pytest.raises(ValueError):
         containers.inspect_row(body, A)
 
 
-def test_starting_health_obeys_grace_confirmation_and_recovery(
+def test_starting_up_is_quiet_until_docker_calls_it_unhealthy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from horatio import alarms, containers
 
     settings(monkeypatch)
     memory: dict[str, Any] = {}
-    # Starting is a known failed expectation, but startup grace suppresses a
-    # new incident. Healthy recovery still requires two consecutive checks.
+    # A routine restart: starting up for several rounds raises nothing. If the
+    # checks keep failing, Docker says unhealthy and that alarms; recovery
+    # still needs two consecutive healthy checks.
     events = []
     for sequence, (health, grace) in enumerate(
         [
-            ("starting", True),
-            ("starting", True),
             ("starting", False),
+            ("starting", False),
+            ("starting", False),
+            ("healthy", False),
+            ("starting", False),
+            ("unhealthy", False),
+            ("unhealthy", False),
             ("healthy", False),
             (None, False),
             ("healthy", False),
@@ -683,7 +688,7 @@ def test_starting_health_obeys_grace_confirmation_and_recovery(
         }
         changes = alarms._apply_container_observation(memory, snapshot, sequence, grace)
         events.extend((sequence, event["event"]) for event in changes)
-    assert events == [(3, "raised"), (7, "cleared")]
+    assert events == [(7, "raised"), (11, "cleared")]
 
 
 def test_scheduler_retries_one_observation_before_publishing(

@@ -456,8 +456,14 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
                 outcome, reason = "violated", "restarting repeatedly (crash loop)"
             elif row["health"] in {"none", "healthy"}:
                 outcome, reason = "satisfied", "running"
-            elif row["health"] in {"starting", "unhealthy"}:
-                outcome, reason = "violated", "health " + row["health"]
+            elif row["health"] == "unhealthy":
+                outcome, reason = "violated", "health unhealthy"
+            elif row["health"] == "starting":
+                # Docker reports this itself and always ends it: healthy once a
+                # check passes, unhealthy once they keep failing after the start
+                # period. Neither good nor bad until then; a bad count already
+                # running is kept (unknown), so a failing restart still alarms.
+                reason = "starting up"
             else:
                 reason = "health unavailable"
         results.append(

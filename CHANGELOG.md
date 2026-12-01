@@ -225,7 +225,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - Docker container monitoring (`containers` in `config.json`, off by default): a
   Containers card with state, health and Glances CPU, memory, disk and network
   readings, container history keyed by container ID, and alarms for each
-  `expected` container that is missing, stopped, health-starting or unhealthy
+  `expected` container that is missing, stopped or unhealthy (health "starting"
+  is shown as starting up and does not alarm)
   (two bad observations without an intervening good one, after startup grace),
   plus a warning when Docker itself cannot be read. Horatio only reads
   Docker (list and inspect); a filtering read-only proxy can stand in for the

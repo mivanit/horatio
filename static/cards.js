@@ -180,7 +180,7 @@ function renderContainers() {
   const content = rows.map(row => {
     const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
     const state = !known ? 'unknown' : row.missing ? 'missing' : row.state +
-      (row.health !== 'none' ? ` · ${row.health}` : '');
+      (row.health === 'starting' ? ' · starting up' : row.health !== 'none' ? ` · ${row.health}` : '');
     // State colors describe every discovered container; expectation faults
     // take precedence (for example, a paused container required to be running).
     const cls = !known ? 'text-warning'
