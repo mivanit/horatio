@@ -533,7 +533,7 @@ let defaultHistoryHours = parseFloat(lsGet('defaultHistoryHours')) || _DEFAULT_H
 
 // History metric display names and colors
 const HISTORY_METRICS = {
-  containers: { name: 'Containers', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'containers',
+  containers: { name: 'Containers', help: 'Resource readings by full Docker ID. Recreated containers have separate traces; missing or stale observations leave gaps. CPU uses one core as 100%. RAM excludes reported inactive file cache. Glances fetch time does not prove an upstream stats stream is advancing.', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'containers',
     fieldSelect: [
       { key: 'cpu_percent', label: 'CPU (%)', unit: '%' },
       { key: 'memory_gib', label: 'RAM (GiB)', unit: ' GiB' },
@@ -842,6 +842,7 @@ const dataCache = {
   storageHealth: { ttl: 10000, data: null, lastUpdate: null },
   sensors: { ttl: 10000, data: null, lastUpdate: null },
   alarms: { ttl: 10000, data: null, lastUpdate: null },
+  // Fast-poll snapshots: comfortably inside the minimum 30s observation lifetime.
   containers: { ttl: 10000, data: null, lastUpdate: null },
   services: { ttl: 10000, data: null, lastUpdate: null },
   // Below the fast poll: every poll asks, and the server answers from memory.

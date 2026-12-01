@@ -645,7 +645,7 @@ async function refreshDataOnce(cacheKey) {
     case 'ipInfo': applyIpInfo(await safeFetch('/api/ip-info', {}, IP_INFO_TIMEOUT_MS)); break;
     case 'mail': applyMail(await safeFetch('/api/mail', {})); break;
     case 'storageHealth': await refreshAlarmSources(); break;
-    case 'containers': applyContainers(await safeFetch('/api/containers', {})); break;
+    case 'containers': await fetchContainers(true); break;
     case 'services': applyServices(await safeFetch('/api/services', {})); break;
     case 'sensors': {
       const sensors = await safeFetch('/api/sensors', {});

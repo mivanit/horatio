@@ -172,9 +172,14 @@ function historyErrorHTML(errorType) {
 // rangeType: 'avg' | 'min' | 'max' - for metrics with hasMinMax
 function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = null) {
   switch (metric) {
-    case 'containers':
+    case 'containers': {
       if (record.containers?.status !== 'ok' || record.containers?.metrics_status !== 'ok') return [];
-      return (record.containers.rows || []).map(row => {
+      // The chart/guard pass the selected field as rangeType. Skip missing
+      // measurements before copying rows or allocating per-record indexes.
+      const sourceField = {cpu_percent: 'cpu_percent', memory_gib: 'memory_bytes', rx_mbps: 'rx_bytes_s',
+        tx_mbps: 'tx_bytes_s', read_mbps: 'read_bytes_s', write_mbps: 'write_bytes_s'}[rangeType];
+      return (record.containers.rows || []).filter(row => !sourceField ||
+        (row.state === 'running' && Number.isFinite(row[sourceField]) && row[sourceField] >= 0)).map(row => {
         const value = key => row.state === 'running' && Number.isFinite(row[key]) && row[key] >= 0 ? row[key] : null;
         const divided = (key, divisor) => value(key) === null ? null : value(key) / divisor;
         return { id: row.id, name: row.name, container_id: row.container_id,
@@ -182,6 +187,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
           rx_mbps: divided('rx_bytes_s', 1000000), tx_mbps: divided('tx_bytes_s', 1000000),
           read_mbps: divided('read_bytes_s', 1000000), write_mbps: divided('write_bytes_s', 1000000) };
       });
+    }
     case 'cpu':
       return record.cpu?.[rangeType] ?? null;
     case 'cpu_cores': {
@@ -391,7 +397,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       hasIdentified ||= !row.legacy;
       if (metric === 'fans' && row.unit === '%') pctSensors.add(row.key);
     }
-    return extractHistoryValue(record, metric, 'avg', entries);
+    return extractHistoryValue(record, metric, metric === 'containers' ? selectedField.key : 'avg', entries);
   });
   const minValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'min')) : null;
   const maxValues = metricInfo.hasMinMax ? records.map(r => extractHistoryValue(r, metric, 'max')) : null;
@@ -458,6 +464,16 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       }
       return byId;
     }) : [];
+    if (metric === 'containers' && deviceNames.size) {
+      // A rename still applies when the latest selected reading is missing.
+      // Scan raw metadata only for measured IDs, without indexing empty rows.
+      for (const record of records) {
+        if (record.containers?.status !== 'ok' || record.containers?.metrics_status !== 'ok') continue;
+        for (const row of record.containers.rows || []) {
+          if (deviceNames.has(row.id)) diskLabels.set(row.id, `${row.name} [${row.container_id.slice(0, 12)}]`);
+        }
+      }
+    }
     const labelCounts = new Map();
     for (const label of diskLabels.values()) labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
 
@@ -1263,7 +1279,7 @@ function renderHistoryGrid(entry, box, render) {
 function containerHistoryTooLarge(records, field) {
   const ids = new Set();
   for (const record of records) {
-    for (const row of extractHistoryValue(record, 'containers')) {
+    for (const row of extractHistoryValue(record, 'containers', field)) {
       if (row.id && Number.isFinite(row[field])) ids.add(row.id);
     }
     if (ids.size > 100 || ids.size * records.length > 1000000) return true;
