@@ -127,6 +127,12 @@ def _apply_container_observation(
     updated, changes = alarm_state.track_alarms(
         previous, items, checked, ts, 2, latch=alarm_state.latch_patterns("containers")
     )
+    for key, entry in updated.items():
+        # A failed collection is not a new observation of the retained fault.
+        # Keep this source-specific timestamp through track_alarms' projection.
+        entry["observed_at"] = (
+            ts if key in checked else previous.get(key, {}).get("observed_at")
+        )
     memory["containers"] = {
         "ts": ts,
         "boot_id": None,
@@ -184,7 +190,7 @@ def _append_container_presentation(body: dict[str, Any]) -> None:
         }
         if current["status"] != "ok" and entry["key"] != "collection":
             body["last_known"].append(
-                {**row, "last_observed": alarm_state._alarm_memory["containers"]["ts"]}
+                {**row, "last_observed": entry.get("observed_at")}
             )
         elif "unchecked_since" in entry:
             body["held"].append({**row, "unchecked_since": entry["unchecked_since"]})

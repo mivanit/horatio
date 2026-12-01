@@ -1370,6 +1370,8 @@ JSON API (machine-readable; prefer these for exact values)
   GET /api/services              each http_targets URL: up or down at the last check,
                                  uptime {up, checks} over the last 1 / 24 / 168 h
   GET /api/services/history?hours=24   [passed, failed] checks per target per time bucket
+  GET /api/containers            scheduled Docker state/health and Glances resource readings
+  GET /api/history/field/containers?hours=24   resource history by full container ID
   GET /api/plugin-cards          plugin_cards: each card's values and level, and each
                                  script's latest run with a failure report (plugins/README.md)
   GET /api/sensors               fans/temps/power snapshot (root collector, when installed)

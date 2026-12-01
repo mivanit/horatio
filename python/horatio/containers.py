@@ -263,9 +263,13 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
     ):
         raise ValueError("invalid Docker inspection")
     status = state.get("Status")
-    if status not in STATES or any(
-        type(state.get(k)) is not bool
-        for k in ("Running", "Paused", "Restarting", "Dead")
+    if (
+        not isinstance(status, str)
+        or status not in STATES
+        or any(
+            type(state.get(k)) is not bool
+            for k in ("Running", "Paused", "Restarting", "Dead")
+        )
     ):
         raise ValueError("invalid Docker lifecycle")
     # Never allow retained Health.Status to override the lifecycle flags.
@@ -284,7 +288,11 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
             if isinstance(state["Health"], dict)
             else "unknown"
         )
-        if health not in {"healthy", "unhealthy", "starting"}:
+        if not isinstance(health, str) or health not in {
+            "healthy",
+            "unhealthy",
+            "starting",
+        }:
             health = "unknown"
     return {
         "id": "docker:" + identity,
@@ -378,7 +386,7 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
     status, metrics_status = "ok", "ok"
     try:
         rows = await asyncio.wait_for(docker_rows(client), timeout=10)
-    except (httpx.HTTPError, ValueError, TimeoutError):
+    except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
         rows = copy.deepcopy((_latest or {}).get("rows", []))
         status = "error"
     metrics: dict[str, dict[str, float | None]] = {}
@@ -390,7 +398,7 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
                     timeout=3,
                 )
             metrics = metric_rows(payload)
-        except (httpx.HTTPError, ValueError, TimeoutError, AttributeError):
+        except (httpx.HTTPError, ValueError, asyncio.TimeoutError, AttributeError):
             metrics_status = "error"
     else:
         metrics_status = "error"
