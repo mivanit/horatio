@@ -54,7 +54,7 @@ function applyPluginCards(result) {
 
 // Where a new card goes, as the card to insert it before (null: at the end).
 // Its place in the saved order when it has one; else after its entry's other
-// cards; else before the Processes card.
+// cards; else after the built-in cards and before any history cards.
 function pluginCardPlacement(grid, domId, entry, savedOrder) {
   const present = new Map(Array.from(grid.querySelectorAll('.card[data-card-id]')).map(card => [card.dataset.cardId, card]));
   const at = Array.isArray(savedOrder) ? savedOrder.indexOf(domId) : -1;
@@ -66,7 +66,7 @@ function pluginCardPlacement(grid, domId, entry, savedOrder) {
   }
   const siblings = Array.from(present.values()).filter(card => card.dataset.pluginEntry === entry);
   if (siblings.length) return siblings[siblings.length - 1].nextElementSibling;
-  return present.get('processes') || null;
+  return Array.from(grid.querySelectorAll('.card')).find(card => card.dataset.historyMetric) || null;
 }
 
 function pluginCardSavedOrder() {
@@ -95,7 +95,7 @@ function reconcilePluginCards(cards) {
       HISTORY_METRICS[el.dataset.cardId] = { name: String(card.title || card.id), color: GPU_COLORS[0], unit: '',
         perDevice: true, seriesDict: true, sideField: 'plugin_cards' };
     }
-    if (typeof registerCard === 'function') registerCard(el, 'processes');
+    if (typeof registerCard === 'function') registerCard(el);
     changed = true;
   }
   for (const id of Array.from(pluginCardViews.keys())) {

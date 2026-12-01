@@ -7,6 +7,7 @@ Linux or OpenWrt, see the [Lua guide](../lua/README.md). Commands run from the
 checkout root.
 
 - [Installation options](#installation-options) and [optional tools](#optional-tools)
+- [Configuring a deployed host](#configuring-a-deployed-host)
 - [Process permissions](#process-permissions)
 - [Updates](#updates) and [uninstall](#uninstall)
 - [Access and security](#access-and-security)
@@ -34,6 +35,71 @@ After install, `uv run python python/server.py --set-password` sets the password
 download, settings changes, and alarm closure/review (stored hashed in `.password`).
 Run it as the user the dashboard runs as, not with `sudo`: a root-owned `.password`
 cannot be read by the dashboard, and every password then reads as incorrect.
+
+## Configuring a deployed host
+
+The host's operator or agent can tune the installed configuration without changing
+application code. Preserve existing keys when editing JSON; installers preserve
+both configuration files on updates.
+
+### Container host
+
+Edit `config.json` in the dashboard's installed checkout, then restart `horatio`.
+The [container settings](configuration.md#docker-containers-python-backend) cover
+the Docker socket/read-only proxy endpoint, monitoring enabled/disabled, check
+interval (10–300 seconds), optional Glances config file, and exact expected names.
+
+For a host running Immich or OpenCloud:
+
+1. Discover the actual container names on that host; the names in the example
+   are placeholders. Choose stable expectation IDs and include the components
+   that must run, such as the application and its database. Leave disposable
+   jobs out of `expected`.
+2. Confirm the configured endpoint is readable by the Horatio service account.
+   The access options and required read endpoints are in the container guide.
+3. Configure application URL checks separately in `http_targets`; a running
+   container does not establish that the application answers correctly.
+4. After deployment and restart, inspect `/api/containers`, `/api/services`,
+   `/api/alarms` and the dashboard. Check discovered names, expected outcomes,
+   metrics availability and history. This is host verification, not something
+   fixture tests establish.
+
+Use `hidden_cards`, labels and thresholds for supported dashboard defaults.
+Card order, widths and open history views are saved per browser, not in the
+server's config. Docker health classification, restart-loop thresholds and
+alarm confirmation rules are documented policy, not extra config switches.
+
+### Storage host
+
+Collector settings belong in `/etc/horatio/config.json`, not the checkout's
+dashboard config. They are read on the next collector run; the normal hardware
+run is every 15 minutes. [The collector configuration table](../collector/README.md#config-etchoratioconfigjson)
+lists the supported settings, including SMART timeouts, accepted ATA/SAS error
+baselines, and successful-long-test overdue thresholds.
+
+For example, this policy uses eight powered days globally, fourteen for one
+drive, and disables only the overdue warning for another:
+
+```json
+"smart_selftests": {
+  "max_days": 8,
+  "drives": { "ACTUAL_SERIAL_A": 14, "ACTUAL_SERIAL_B": null }
+}
+```
+
+Replace serial placeholders with observed identities. Disabling overdue warnings
+does not disable SMART health or failed-test reporting. Horatio reads test results;
+the test schedule belongs to smartd or another external scheduler. Dashboard
+`temp_thresholds` can adjust displayed sensor warnings, including Physical Drives;
+that does not change the collector's hardware-temperature alarm policy.
+
+Per-drive polling intervals and explicit smartctl device-type overrides are not
+supported configuration keys. The proposed trial is to determine whether
+those additions are needed for its sleeping drives or controller/USB bridges, and
+whether its existing per-serial overdue thresholds suit its powered-on time.
+No collector policy change is required before that trial. The current command
+skips drives reporting standby; do not replace it with a probing command simply
+to obtain a fresh reading.
 
 ## Optional tools
 

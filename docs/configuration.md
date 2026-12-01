@@ -717,6 +717,10 @@ history is unaffected, and it is left out of the connection status.
 A plugin card's id is `plugin-<entry>.<card>` (for example `plugin-nas.queue`), and
 a plugin entry that has not run yet shows as `plugin-<entry>`.
 
+The default order is ordinary built-in cards, Alarms, Processes, custom plugin
+cards, then history cards. Existing saved arrangements take precedence; use
+**Reset Layout** to restore defaults. It also closes open history cards.
+
 Each card has a controls row: drag dots, History (when available), close, and
 Info (when there is an explanation) and a full-width toggle on the left; time
 since the last successful refresh and Refresh on the right (plugin cards have no

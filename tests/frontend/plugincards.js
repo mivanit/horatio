@@ -37,7 +37,7 @@ class El {
     if (!this.sub.has(sel)) this.sub.set(sel, new El(sel));
     return this.sub.get(sel);
   }
-  querySelectorAll() { return this.children.filter(c => c.dataset.cardId); }
+  querySelectorAll(selector) { return this.children.filter(c => c.dataset.cardId || (selector === '.card' && c.dataset.historyMetric)); }
   appendChild(child) { child.remove(); child.parent = this; this.children.push(child); return child; }
   insertBefore(child, ref) {
     child.parent = this;
@@ -112,7 +112,7 @@ function testNumbers() {
 function testPlaceholderThenCardsThenRemoval() {
   const c = makeContext();
   c.applyPluginCards(response([{ id: 'nas', entry: 'nas', title: 'NAS', status: 'pending', history: false, series: {}, widgets: [] }]));
-  assert.deepEqual(cardIds(c), ['cpu', 'plugin-nas', 'processes'], 'a new card goes before Processes');
+  assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas'], 'a new custom card goes after Processes');
   assert(body(c, 'nas').includes('Waiting for first run'));
   assert.equal(c.calls.noData['plugin-nas'], true, 'pending is not a failure');
   assert.deepEqual(c.calls.registered, ['plugin-nas']);
@@ -120,7 +120,7 @@ function testPlaceholderThenCardsThenRemoval() {
   assert.equal(view(c, 'nas').el.querySelector('.history-btn'), null);
 
   c.applyPluginCards(response([okCard(), okCard({ id: 'nas.r', title: 'Other' })]));
-  assert.deepEqual(cardIds(c), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes'], 'the placeholder is replaced; siblings stay together');
+  assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r'], 'the placeholder is replaced; siblings stay together');
   assert.deepEqual(c.calls.unregistered, ['plugin-nas']);
   assert(!('plugin-nas' in c.cardStatus) && 'plugin-nas.q' in c.cardStatus);
   assert.equal(c.HISTORY_METRICS['plugin-nas.q'].sideField, 'plugin_cards');
@@ -131,7 +131,7 @@ function testPlaceholderThenCardsThenRemoval() {
 
   c.historyCards.set('plugin-nas.r', {});
   c.applyPluginCards(response([okCard()]));
-  assert.deepEqual(cardIds(c), ['cpu', 'plugin-nas.q', 'processes']);
+  assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas.q']);
   assert.deepEqual(c.calls.removedHistory, ['plugin-nas.r'], 'its open history card closes first');
   assert(!c.HISTORY_METRICS['plugin-nas.r']);
 }
@@ -152,7 +152,7 @@ function testResetUsesTheInitialPluginPosition() {
   vm.runInContext("const defaultCardOrder = ['cpu', 'processes'];", c);
   vm.runInContext(between(app, '  globalThis.registerCard =', '  restoreCardOrder();'), c);
   c.applyPluginCards(response([okCard(), okCard({ id: 'nas.r' })]));
-  assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes']);
+  assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r']);
   c.document.getElementById = () => ({});
   c.document.querySelectorAll = () => c.grid.children;
   c.lsRemove = () => {};
@@ -163,7 +163,18 @@ function testResetUsesTheInitialPluginPosition() {
   c.charts = new Proxy({}, { get: () => ({ update() {} }) });
   vm.runInContext(between(app, '  function resetCardOrder()', '  // Reset layout button handler'), c);
   c.resetCardOrder();
-  assert.deepEqual(cardIds(c), ['cpu', 'plugin-nas.q', 'plugin-nas.r', 'processes']);
+  assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r']);
+}
+
+function testCustomCardsArrivingAfterHistoryStayBeforeIt() {
+  const c = makeContext();
+  const history = new El();
+  history.dataset.historyMetric = 'cpu';
+  c.grid.appendChild(history);
+  c.applyPluginCards(response([okCard(), okCard({id: 'other.q', entry: 'other'})]));
+  assert.deepEqual(c.grid.children.map(c.cardKey), ['cpu', 'processes', 'plugin-nas.q', 'plugin-other.q', 'history:cpu']);
+  c.applyPluginCards(response([okCard(), okCard({id: 'nas.r'}), okCard({id: 'other.q', entry: 'other'})]));
+  assert.deepEqual(c.grid.children.map(c.cardKey), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r', 'plugin-other.q', 'history:cpu']);
 }
 
 function testRowsReadEveryResponse() {
@@ -312,7 +323,7 @@ function testHistoryDatasets() {
 }
 
 for (const test of [testNumbers, testPlaceholderThenCardsThenRemoval, testPlacementFollowsTheSavedOrder,
-  testResetUsesTheInitialPluginPosition, testRowsReadEveryResponse, testSeriesNamedTDoesNotReplaceTime,
+  testResetUsesTheInitialPluginPosition, testCustomCardsArrivingAfterHistoryStayBeforeIt, testRowsReadEveryResponse, testSeriesNamedTDoesNotReplaceTime,
   testValuesAndEscaping, testStatesAndLevels, testChartsSurviveValueChangesAndRebuildOnShape, testHistoryDatasets]) {
   test();
 }

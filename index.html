@@ -394,24 +394,6 @@
       </div>
     </div>
 
-    <!-- Alarms: everything /api/alarms lists (the collector's hardware alarms, the server's own checks,
-         opted-in service checks, plugin cards) + memory/backup lines; drives are on Drive Health -->
-    <div class="card card-full-width" id="hardware-card" data-card-id="hardware">
-      <div class="drag-handle"></div>
-      <div class="card-header">
-        <h2>Alarms</h2>
-        <button class="history-btn" data-history-metric="alarms" title="Alarm history" aria-label="Alarm history">H</button>
-        <span class="value" id="hardware-value">--</span>
-        <div class="cache-info">
-          <span class="cache-time"></span>
-          <button class="refresh-btn" data-refresh="storageHealth">↻</button>
-        </div>
-      </div>
-      <div class="info-content" id="hardware-content">
-        Loading...
-      </div>
-    </div>
-
     <!-- Services: each config.json http_targets URL, up or down, with its uptime; hidden when there are none -->
     <div class="card" id="services-card" data-card-id="services" style="display: none;">
       <div class="drag-handle"></div>
@@ -441,6 +423,24 @@
         </div>
       </div>
       <div class="info-content" id="containers-content">Loading...</div>
+    </div>
+
+    <!-- Alarms: everything /api/alarms lists (the collector's hardware alarms, the server's own checks,
+         opted-in service checks, plugin cards) + memory/backup lines; drives are on Drive Health -->
+    <div class="card card-full-width" id="hardware-card" data-card-id="hardware">
+      <div class="drag-handle"></div>
+      <div class="card-header">
+        <h2>Alarms</h2>
+        <button class="history-btn" data-history-metric="alarms" title="Alarm history" aria-label="Alarm history">H</button>
+        <span class="value" id="hardware-value">--</span>
+        <div class="cache-info">
+          <span class="cache-time"></span>
+          <button class="refresh-btn" data-refresh="storageHealth">↻</button>
+        </div>
+      </div>
+      <div class="info-content" id="hardware-content">
+        Loading...
+      </div>
     </div>
 
     <div class="card card-full-width" data-card-id="processes">

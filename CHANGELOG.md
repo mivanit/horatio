@@ -266,6 +266,12 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Display and docs
 
+- Default layouts put all ordinary cards before Alarms, then Processes, custom
+  cards and history. Saved layouts retain their positions; new custom cards
+  arrive before history, and Reset Layout restores the default grouping.
+- Added deployed-host configuration guidance for container and storage hosts.
+  The collector example now matches the documented eight-day long-test age
+  default; existing installed configurations are unchanged.
 - Sizes use binary units (KiB, MiB, GiB, TiB) on the dashboard, in charts and in
   `/text`; the numbers were already binary.
 - History axes display TiB above 2 TiB (or TB above 2 TB for decimal GB
