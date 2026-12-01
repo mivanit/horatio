@@ -503,7 +503,7 @@ for installation, configuration paths, and service behavior.
 
 - `/api/4/*` reads Linux directly, without Glances. Supported names are `cpu`,
   `percpu`, `mem`, `memswap`, `network`, `fs`, `sensors`, `load`, `uptime`, and
-  `system`; sensors provide temperatures. GPU, fan, power, host-alarm,
+  `system`; sensors provide temperatures and voltages. GPU, fan, power, host-alarm,
   root-collector, service-check, plugin-card, and process endpoints described
   above are absent.
 - `/api/network-io` has the Python shape with `accounting_basis: "default_route_v1"`:
@@ -517,6 +517,10 @@ for installation, configuration paths, and service behavior.
 - Temperature readings include a history `key` derived from physical topology
   where available. Readings without a reliable, unique identity remain visible
   live but have `key: false` and are omitted from history with a log diagnostic.
+- `/api/4/sensors` also includes hwmon `voltage` readings in volts, including
+  battery and USB-C channels exposed through hwmon. Channel identity, rather than
+  the display label, keys the history `voltage` map; `voltage_labels` supplies its
+  display names. Unknown identities remain visible live but are not recorded.
 - History reads accept `hours` and report `cutoff` and `now`; they do not filter by `since`.
   They read at most `history.max_read_mb` (default 4 MiB) and report `truncated`
   when the range does not fit. The only `/api/history/field/{name}` route is `temps`.

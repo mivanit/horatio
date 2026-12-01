@@ -195,6 +195,11 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Power
 
+- A Voltage card lists every available hwmon/BMC voltage channel, including
+  battery and USB-C channels exposed by drivers, with per-channel history.
+  Values use volts with millivolt precision; unavailable readings remain gaps.
+  Python and OpenWrt preserve physical channel identities without inferring rails
+  or applying generic voltage alarm limits.
 - Power keeps its bar and legend visible; individual meter details move into
   Info. Without a whole-machine meter, known components show a `≥` subtotal.
 - Separate RAPL DRAM readings count as components by default. New
