@@ -71,6 +71,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
   Accessibility, with palette swatches and a checkmark for the current theme.
   Custom files remain discoverable. The list scrolls on short screens and supports
   arrow keys, Home, End and Escape; saved theme choices keep their existing IDs.
+- Long custom theme names fit the popup and mobile toolbar. Selecting the current
+  theme or tabbing past the list returns focus to the theme button; closing a
+  picker immediately also cancels its pending outside-click listener.
 - Three more original retro/futuristic themes: Wiretap (violet and acid-green
   workstation), Vector (luminous geometric frames) and Afterglow (quiet charcoal
   with cyan seams). All use static CSS effects and keep plots and text sharp.
@@ -206,6 +209,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - History axes display TiB above 2 TiB (or TB above 2 TB for decimal GB
   series), with round tick spacing such as 0, 0.5, 1, 1.5 TiB. Only axis
   presentation changes; recorded values and tooltip units stay unchanged.
+- Physical-drive powered-on time is right-aligned and shows hours only; hover
+  text adds years and seconds scaled to ks, Ms or Gs.
 - Plugin warning and critical row text is coloured. Plugin documentation says
   plugin output is public and which labels are stored permanently.
 - The demo's space history shows an upload, a deletion kept by snapshots, and
