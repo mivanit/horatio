@@ -222,14 +222,19 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - Docker container monitoring (`containers` in `config.json`, off by default): a
   Containers card with state, health and Glances CPU, memory, disk and network
   readings, container history keyed by container ID, and alarms for each
-  `expected` container that is missing, stopped or unhealthy (two bad rounds in
-  a row), plus a warning when Docker itself cannot be read. Horatio only reads
+  `expected` container that is missing, stopped, health-starting or unhealthy
+  (two bad observations without an intervening good one, after startup grace),
+  plus a warning when Docker itself cannot be read. Horatio only reads
   Docker (list and inspect); a filtering read-only proxy can stand in for the
   socket.
-- A round that cannot read Docker neither confirms nor resets an alarm streak,
-  health "starting" is not a fault, a crash loop (2+ automatic restarts in 10
-  minutes) is, and a `docker run --rm` job that disappears
+- Unknown observations preserve failure counts but reset consecutive-good
+  recovery counts. A crash loop (2+ automatic restarts in 10 minutes) is a fault,
+  and a `docker run --rm` job that disappears
   mid-round is skipped. Collection failures are logged with their reason.
+- Glances bypasses ambient proxies for the configured Docker host, matching
+  Horatio's direct connection while preserving other hosts' proxy settings.
+- Container history uses a scrollable, keyboard-accessible legend so every
+  instance remains selectable on narrow screens and after repeated recreations.
 
 #### Power
 

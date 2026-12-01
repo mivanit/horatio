@@ -336,6 +336,56 @@ def test_glances_effective_config_preserves_other_sections(
     assert containers.os.environ["DOCKER_TLS_VERIFY"] == "1"
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://docker.example:2375",
+        "http://127.0.0.1:2375",
+        "http://[::1]:2375",
+        "https://döcker.example",
+    ],
+)
+@pytest.mark.parametrize("bypass", ["existing.example", "*"])
+def test_docker_proxy_bypass_preserves_other_glances_connections(
+    monkeypatch: pytest.MonkeyPatch, host: str, bypass: str
+) -> None:
+    import requests
+
+    from horatio import containers
+
+    settings(monkeypatch, docker_host=host)
+    for key in ("http_proxy", "https_proxy", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:8080")
+    monkeypatch.setenv("NO_PROXY", "ignored.example")
+    monkeypatch.setenv("no_proxy", bypass)
+    _, environment = containers.glances_options()
+    assert environment is not None
+    assert containers.os.environ["no_proxy"] == bypass
+    assert environment["HTTP_PROXY"] == "http://proxy.example:8080"
+    with monkeypatch.context() as child:
+        for key, value in environment.items():
+            child.setenv(key, value)
+        # Exercise Requests' actual routing policy, used by the Docker SDK,
+        # including URL normalization (IDNA/IPv6); no network requests.
+        with requests.Session() as session:
+
+            def proxies(url: str) -> Any:
+                prepared = session.prepare_request(requests.Request("GET", url))
+                return session.merge_environment_settings(
+                    prepared.url, {}, None, None, None
+                )["proxies"]
+
+            assert not proxies(host + "/version")
+            assert not proxies("http://existing.example/")
+            other = proxies("https://other.example/")
+            if bypass == "*":
+                assert not other
+            else:
+                assert other["https"] == "http://proxy.example:8080"
+
+
 def observation(outcome: str, at: float, reason: str = "paused") -> dict[str, Any]:
     return {
         "status": "error" if outcome == "unknown" else "ok",
@@ -592,10 +642,47 @@ def test_health_is_strict_and_malformed_health_is_unknown(
     body["State"]["Health"]["Status"] = health
     row = containers.inspect_row(body, A)
     outcome = containers.expectations([row], "ok")[0]
-    assert outcome["outcome"] == ("violated" if health == "unhealthy" else "unknown")
+    assert outcome["outcome"] == (
+        "violated" if health in ("starting", "unhealthy") else "unknown"
+    )
     body["State"]["Status"] = []
     with pytest.raises(ValueError):
         containers.inspect_row(body, A)
+
+
+def test_starting_health_obeys_grace_confirmation_and_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarms, containers
+
+    settings(monkeypatch)
+    memory: dict[str, Any] = {}
+    # Starting is a known failed expectation, but startup grace suppresses a
+    # new incident. Healthy recovery still requires two consecutive checks.
+    events = []
+    for sequence, (health, grace) in enumerate(
+        [
+            ("starting", True),
+            ("starting", True),
+            ("starting", False),
+            ("healthy", False),
+            (None, False),
+            ("healthy", False),
+            ("healthy", False),
+        ],
+        1,
+    ):
+        body = inspected()
+        body["State"]["Health"]["Status"] = health
+        row = containers.inspect_row(body, A)
+        snapshot = {
+            "status": "ok",
+            "fetched_at": 1000 + sequence * 15,
+            "expected": containers.expectations([row], "ok"),
+        }
+        changes = alarms._apply_container_observation(memory, snapshot, sequence, grace)
+        events.extend((sequence, event["event"]) for event in changes)
+    assert events == [(3, "raised"), (7, "cleared")]
 
 
 def test_scheduler_retries_one_observation_before_publishing(

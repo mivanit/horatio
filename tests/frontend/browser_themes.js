@@ -164,13 +164,48 @@ async function main() {
     return table.getBoundingClientRect().width <= card.clientWidth && card.querySelector('.card-info-panel').hidden;
   })()`), 'container table fits a narrow card with guidance hidden in Info');
   await capture('containers-live-mobile');
-  await evaluate("createHistoryCard('containers', 24)");
-  await waitFor("historyCards.get('containers')?.chart?.data.datasets.length >= 3", 'container resource history');
+  await evaluate("createHistoryCard('containers', 120)");
+  await waitFor("historyCards.get('containers')?.chart?.data.datasets.length >= 12", 'recreated container resource history');
   assert(await evaluate("historyCards.get('containers').chart.data.datasets.every(ds => ds.sensorKey.startsWith('docker:') && ds.data.some(Number.isFinite))"), 'container history keys use Docker IDs');
   await evaluate("historyCards.get('containers').card.scrollIntoView({block: 'start'})");
   await settle();
   checkLayout(await layout(), 'mobile container history');
+  assert(await evaluate(`(() => {
+    const entry = historyCards.get('containers'), legend = entry.card.querySelector('.container-history-legend');
+    return legend.children.length === entry.chart.data.datasets.length && !legend.hidden
+      && legend.clientHeight <= 140 && legend.scrollHeight > legend.clientHeight
+      && entry.chart.height >= 200 && !entry.chart.options.plugins.legend.display;
+  })()`), 'every container has a control in the bounded legend, without shrinking the plot');
+  await evaluate(`(() => {
+    const entry = historyCards.get('containers');
+    entry.card.querySelector('[data-traces="none"]').click();
+    entry.card.querySelector('.container-history-legend button:last-child').focus();
+  })()`);
+  assert(await evaluate("[...historyCards.get('containers').card.querySelectorAll('.container-history-legend button')].every(b => b.getAttribute('aria-pressed') === 'false')"), 'none updates legend selection');
+  await press('Enter');
+  assert(await evaluate(`(() => {
+    const entry = historyCards.get('containers'), legend = entry.card.querySelector('.container-history-legend');
+    const last = legend.lastElementChild, box = last.getBoundingClientRect(), bounds = legend.getBoundingClientRect();
+    return entry.chart.data.datasets.filter((_, i) => entry.chart.isDatasetVisible(i)).length === 1
+      && entry.chart.isDatasetVisible(entry.chart.data.datasets.length - 1)
+      && last.getAttribute('aria-pressed') === 'true' && document.activeElement === last
+      && legend.scrollTop > 0 && box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
+  })()`), 'keyboard can reveal the last trace and retains focus on its scrolled control');
+  await evaluate("loadHistoryData('containers', 120)");
+  assert(await evaluate(`(() => {
+    const entry = historyCards.get('containers'), buttons = [...entry.card.querySelectorAll('.container-history-legend button')];
+    return buttons.every((b, i) => (b.getAttribute('aria-pressed') === 'true') === entry.chart.isDatasetVisible(i))
+      && buttons.filter(b => b.getAttribute('aria-pressed') === 'true').length === 1;
+  })()`), 'refresh preserves trace identity and synchronizes legend controls');
+  await evaluate("historyCards.get('containers').card.querySelector('[data-traces=all]').click()");
+  assert(await evaluate("[...historyCards.get('containers').card.querySelectorAll('.container-history-legend button')].every(b => b.getAttribute('aria-pressed') === 'true')"), 'all updates legend selection');
   await capture('containers-history-mobile');
+  await evaluate("loadHistoryData('containers', 120, {ok: true, records: []})");
+  assert(await evaluate(`(() => {
+    const entry = historyCards.get('containers'), legend = entry.card.querySelector('.container-history-legend');
+    return !entry.chart && legend.hidden && !legend.children.length;
+  })()`), 'empty history removes stale trace controls');
+  await evaluate("loadHistoryData('containers', 120)");
   await evaluate("createHistoryCard('physical-drives', 24)");
   await waitFor("!!historyCards.get('physical-drives')?.chart", 'physical drive numeric history');
   await evaluate("(() => { const s = historyCards.get('physical-drives').card.querySelector('.field-select'); s.value = 'power_state'; s.dispatchEvent(new Event('change')); })()");

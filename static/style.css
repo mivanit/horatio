@@ -1836,6 +1836,32 @@ a.svc-label:hover { text-decoration: underline; }
 }
 .history-chart-container.history-grid-container { height: auto; }
 
+.container-history-legend {
+  max-height: 140px;
+  overflow-y: auto;
+  flex: none;
+  margin-bottom: 8px;
+}
+.container-history-legend button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.container-history-legend button:hover { background: var(--bg-bar); }
+.container-history-legend button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.container-history-legend button[aria-pressed="false"] { color: var(--text-muted); text-decoration: line-through; }
+.history-trace-swatch { width: 12px; height: 12px; border: 2px solid; flex: none; }
+
 /* Loading state for history cards */
 .history-card.loading .chart-container::after {
   content: 'Loading...';

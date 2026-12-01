@@ -795,7 +795,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // test could never show them).
     interaction: { mode: metric === 'temps' ? 'nearest' : 'index', intersect: false },
     plugins: {
-      legend: { display: showLegend, position: 'top', labels: { color: CHART_TICK.color, boxWidth: 12 } },
+      legend: { display: showLegend && metric !== 'containers', position: 'top', labels: { color: CHART_TICK.color, boxWidth: 12 } },
       tooltip: {
         filter: (item) => item.parsed.y != null,
         callbacks: {
@@ -1030,6 +1030,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
         <button class="history-close-btn" title="Close">×</button>
       </div>
     </div>
+    ${metric === 'containers' ? '<div class="container-history-legend" role="group" aria-label="Container traces" hidden></div>' : ''}
     <div class="chart-container history-chart-container${metricInfo.grid ? ' history-grid-container' : ''}">
       ${metricInfo.grid ? '' : `<canvas id="${canvasId}"></canvas>`}
     </div>
@@ -1182,6 +1183,39 @@ function applyHistoryRangeVisibility(entry) {
     }
   });
   entry.chart.update();
+  renderContainerHistoryLegend(entry);
+}
+
+// A canvas legend clips large inventories. Keep every container selectable in
+// a bounded, keyboard-accessible list without taking height from the plot.
+function renderContainerHistoryLegend(entry) {
+  if (entry.card.dataset.historyMetric !== 'containers') return;
+  const legend = entry.card.querySelector('.container-history-legend');
+  if (!legend) return;
+  const chart = entry.chart;
+  const scroll = legend.scrollTop;
+  legend.replaceChildren();
+  legend.hidden = !chart?.data.datasets.length;
+  if (!chart) return;
+  chart.data.datasets.forEach((dataset, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(chart.isDatasetVisible(i)));
+    const swatch = document.createElement('span');
+    swatch.className = 'history-trace-swatch';
+    swatch.style.borderColor = dataset.borderColor;
+    swatch.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = dataset.label;
+    button.append(swatch, label);
+    button.addEventListener('click', () => {
+      chart.setDatasetVisibility(i, !chart.isDatasetVisible(i));
+      chart.update();
+      button.setAttribute('aria-pressed', String(chart.isDatasetVisible(i)));
+    });
+    legend.appendChild(button);
+  });
+  legend.scrollTop = scroll;
 }
 
 // A successful SMART read is evidence of an awake drive even when smartctl
@@ -1381,6 +1415,7 @@ async function loadHistoryData(metric, hours, data) {
       entry.chart.destroy();
       entry.chart = null;
     }
+    renderContainerHistoryLegend(entry);
     return;
   }
 
@@ -1388,6 +1423,7 @@ async function loadHistoryData(metric, hours, data) {
     if (entry.chart) entry.chart.destroy();
     entry.chart = null;
     box.innerHTML = '<div class="no-history-data"><p>Too many container instances for this range. Choose fewer hours.</p></div>';
+    renderContainerHistoryLegend(entry);
     return;
   }
 
@@ -1414,6 +1450,7 @@ async function loadHistoryData(metric, hours, data) {
     entry.chart.destroy();
     entry.chart = null;
     entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';
+    renderContainerHistoryLegend(entry);
   }
 
   // Restore min/max toggle state. The rebuilt chart starts from the metric's

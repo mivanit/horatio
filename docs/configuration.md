@@ -785,22 +785,23 @@ seconds and accepts 10–300. Configuration changes take effect on restart.
 Docker list-all and inspect responses determine lifecycle and health. An expected
 container must be running and either healthy or have no health check. No health
 check means **not health-tested**, rather than healthy. Paused, restarting,
-created, removing, exited, dead and unhealthy states violate the expectation.
-Health "starting" is unknown: every restart passes through it, and Docker reports
-unhealthy if the checks keep failing. A crash loop is a violation too: Docker's
+created, removing, exited, dead, health "starting" and unhealthy states violate
+the expectation. The existing startup grace and confirmation checks apply to
+health "starting" too; it has no separate indefinite allowance.
+A crash loop is a violation too: Docker's
 restart count (restart policy only) rising by 2 or more within 10 minutes, since
-such a container reads "running" most of the time; one automatic restart is not. A complete successful inventory without the
-configured name means “expected container not observed.” A failed or partial
-inventory means unknown;
+such a container reads "running" most of the time; one automatic restart is not.
+A complete successful inventory without the configured name means “expected
+container not observed.” A failed or partial inventory means unknown;
 it cannot establish absence or clear an existing alarm. HTTP application checks
 remain in `http_targets` and the Services card.
 
-Two consecutive bad observations raise an alarm, with a 60-second startup grace
-for new incidents. Two good observations clear it. Unknown observations neither
-confirm nor reset a streak, so a flaky Docker cannot hide a container that is down;
-a collection gap of over three check intervals resets it. Existing incidents
-survive restarts;
-the startup grace does not erase them. Removing an expectation or disabling
+Two bad observations without an intervening good observation raise an alarm,
+with a 60-second Horatio startup grace for new incidents. Unknown observations
+preserve the bad count without advancing it. Recovery requires two consecutive
+good observations; unknown observations reset that recovery count. A collection
+gap of over three check intervals resets both counts. Existing incidents survive
+restarts; the startup grace does not erase them. Removing an expectation or disabling
 monitoring retires its incidents with that configuration reason. Alarm keys are
 `containers:expected/<id>` and `containers:collection`, usable with `alarm_latch`.
 The collection alarm reports Docker observation failures; unavailable resource
@@ -808,7 +809,8 @@ metrics do not establish a runtime failure.
 
 The card shows Name, State, CPU and RAM. H opens CPU, RAM, network and disk-rate
 history. Instances use full Docker IDs, so recreations with the same name remain
-separate traces. Stored resource history remains accessible after monitoring is
+separate traces. A scrollable legend keeps every trace selectable on mobile and
+supports keyboard navigation. Stored resource history remains accessible after monitoring is
 disabled. Histories exceeding 100 measured instances or one million chart points
 ask for fewer hours before allocating chart datasets.
 
@@ -833,7 +835,9 @@ origin. Omitted HTTP/HTTPS ports become 80/443 for both clients. Client-certific
 endpoints and credentials in URLs are unsupported. The Glances child ignores
 inherited `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` variables so they cannot select
 different connection settings from Horatio's observer; HTTPS still verifies
-server certificates.
+server certificates. Both clients connect directly to the Docker host. Horatio
+adds that host to the Glances child's proxy bypass list, preserving proxy settings
+and existing bypasses for other hosts.
 Config is served to visitors: keep secrets out of it.
 
 **Access to the Docker socket is root on the host.** Anything that can open

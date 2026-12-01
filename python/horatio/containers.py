@@ -240,6 +240,16 @@ def glances_options() -> tuple[list[str], dict[str, str] | None]:
     # even a Unix-socket connection while trying to load unrelated certificates.
     for key in ("DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"):
         env.pop(key, None)
+    host = urlsplit(SETTINGS.docker_host)
+    if host.scheme in {"http", "https"}:
+        # The observer connects directly. Bypass ambient proxies for this host
+        # in the SDK too, preserving proxies used by other Glances plugins.
+        # Requests gives lowercase no_proxy precedence; set both consistently.
+        bypass = env.get("no_proxy") or env.get("NO_PROXY", "")
+        if bypass.strip() != "*":
+            hostname = (host.hostname or "").encode("idna").decode("ascii")
+            bypass = ",".join(filter(None, (bypass, hostname)))
+        env["no_proxy"] = env["NO_PROXY"] = bypass
     return ["-C", str(path)], env
 
 
@@ -446,13 +456,8 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
                 outcome, reason = "violated", "restarting repeatedly (crash loop)"
             elif row["health"] in {"none", "healthy"}:
                 outcome, reason = "satisfied", "running"
-            elif row["health"] == "unhealthy":
-                outcome, reason = "violated", "health unhealthy"
-            elif row["health"] == "starting":
-                # Every restart passes through this for at least one health
-                # interval (30 s by default). Docker turns it into unhealthy if
-                # the checks keep failing, so it is not a fault yet.
-                reason = "health starting"
+            elif row["health"] in {"starting", "unhealthy"}:
+                outcome, reason = "violated", "health " + row["health"]
             else:
                 reason = "health unavailable"
         results.append(

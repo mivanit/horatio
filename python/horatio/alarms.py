@@ -135,8 +135,8 @@ def _apply_container_observation(
         elif outcome == "satisfied":
             failures.pop(key, None)
             checked.append(key)
-        # Unknown (Docker unreadable, health starting) neither confirms nor
-        # resets a streak: a flaky Docker must not hide a container that is down.
+        # Unknown preserves the bad count: a flaky Docker must not hide a fault.
+        # track_alarms still resets the consecutive-good recovery count below.
     updated, changes = alarm_state.track_alarms(
         previous, items, checked, ts, 2, latch=alarm_state.latch_patterns("containers")
     )

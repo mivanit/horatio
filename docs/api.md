@@ -201,7 +201,8 @@ booleans. Availability does not guarantee an individual row is actionable.
 
 The sources are `state` (the 15-minute snapshot), `sensors` (the 60-second
 snapshot), `dashboard` (fan rules and host checks), `services` (a down target
-unless it has `"alarm": false`, counted while the checks are fresh), and
+unless it has `"alarm": false`, counted while the checks are fresh),
+`containers` (confirmed expected-container faults and Docker collection failures), and
 `plugin_cards` (a [plugin card](#get-apiplugin-cards) at warning or critical).
 `sources.services.alarms` counts the targets that can raise one.
 Rows can carry `severity` (`warning` or `critical`); a row without it is critical.
