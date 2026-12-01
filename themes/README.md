@@ -8,6 +8,8 @@ Built-in themes have readable names and four palette swatches, grouped into
 Everyday, Retro, Cinematic and Accessibility. Additional theme files appear under
 Custom. The picker scrolls on short screens; arrow keys, Home and End move between
 options, Enter selects, and Escape closes it and returns focus to the trigger.
+Tabbing past either end also closes the picker and returns focus. Long custom
+names wrap in the list and truncate in the toolbar to fit narrow screens.
 Display names do not change filenames or saved theme IDs.
 
 - **Name**: letters, digits, `_` and `-` only, and not `default`. Other files

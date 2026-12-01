@@ -171,7 +171,7 @@ async function main() {
   await evaluate("themeSelectBtn.textContent = 'Default'");
   await evaluate("createDropdownPicker(themeSelectBtn, { options: themeOptions([]), currentValue: 'default', onSelect() {} })");
   await settle();
-  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   assert(await evaluate("!document.querySelector('.dropdown-picker') && document.activeElement === themeSelectBtn"), 'selecting the current theme preserves keyboard focus');
   assert(await evaluate(`(async () => {
