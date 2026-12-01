@@ -926,20 +926,46 @@ function powerWarningWatts(rows, total) {
   return total ? total.value : powerComponents(rows).reduce((sum, row) => sum + row.value, 0);
 }
 
-function renderVoltageReadings(rows, sourceOk = true) {
+// Keep channel identity through a source outage, but never reuse its old value.
+// A successful empty inventory removes channels (for example an unplugged dock).
+function renderVoltageReadings(currentRows, sourceStatus = {}) {
   const card = document.getElementById('voltage-card');
+  const lastVoltageRows = card._voltageRows || (card._voltageRows = new Map());
+  const grouped = new Map();
+  for (const row of currentRows) {
+    const source = row.source || 'hwmon';
+    if (!grouped.has(source)) grouped.set(source, []);
+    grouped.get(source).push(row);
+  }
+  const rows = [];
+  let incomplete = false;
+  for (const source of new Set([...Object.keys(sourceStatus), ...lastVoltageRows.keys(), ...grouped.keys()])) {
+    if (sourceStatus[source] === false) {
+      const known = new Map((lastVoltageRows.get(source) || []).map(row => [row.id || row.selector || row.label, row]));
+      for (const row of grouped.get(source) || []) known.set(row.id || row.selector || row.label, row);
+      const unavailable = [...known.values()].map(row => ({ ...row, value: null }));
+      incomplete ||= unavailable.length > 0;
+      lastVoltageRows.set(source, unavailable);
+      rows.push(...unavailable);
+    } else {
+      const fresh = grouped.get(source) || [];
+      lastVoltageRows.set(source, fresh);
+      rows.push(...fresh);
+    }
+  }
   const content = document.getElementById('voltage-readings');
-  const wasVisible = card.style.display !== 'none';
-  card.style.display = rows.length || (!sourceOk && wasVisible) ? '' : 'none';
+  card.style.display = rows.length ? '' : 'none';
   const valid = rows.filter(row => Number.isFinite(row.value));
   document.getElementById('voltage-value').textContent = rows.length
     ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : '--';
   setHtml(content, rows.map(row => {
-    const detail = [row.source, row.selector || row.id].filter(Boolean).join(' · ');
+    const detail = [row.source, row.selector || row.id,
+      row.identity_scope === 'observation' || row.key === false ? 'Live only: sensor identity unavailable for history' : null,
+    ].filter(Boolean).join(' · ');
     return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
       + `<dd>${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
   }).join(''));
-  updateCardNoData('voltage', rows.length ? valid.length > 0 : sourceOk);
+  updateCardNoData('voltage', rows.length ? !incomplete && valid.length > 0 : true);
 }
 
 function renderPowerReadings(rows) {

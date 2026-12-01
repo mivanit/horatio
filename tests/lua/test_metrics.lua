@@ -564,6 +564,31 @@ do
     local key = volts[1].key
     files[hw .. "/in0_label"] = "Renamed"
     check(key and metrics.sensors()[1].key == key, "voltage labels do not change physical history identity")
+    -- Old drivers expose the same input under device/; a symlink alias must
+    -- not turn one physical channel into two ambiguous channels.
+    local alias = hw .. "/device/in0_input"
+    local canonical = "/sys/devices/pci0000:00/0000:01:00.0/in0_input"
+    realpaths[inputs[1]], realpaths[alias] = canonical, canonical
+    files[alias] = "1234"
+    globbed["/sys/class/hwmon/hwmon*/device/in*_input"] = {alias}
+    check(#metrics.sensors() == 4 and metrics.sensors()[1].key == key,
+        "voltage aliases do not duplicate or invalidate physical channels")
+    files[hw .. "/in0_enable"] = "0"
+    check(metrics.sensors()[1].value == nil and metrics.sensors()[1].key == key,
+        "disabled voltage retains identity but never reports an old value")
+    local moved = "/sys/class/hwmon/hwmon81"
+    files[moved .. "/device/name"] = "board"
+    files[moved .. "/device/in0_input"] = "2345"
+    files[moved .. "/device/in0_label"] = "Another label"
+    realpaths[moved .. "/device"] = realpaths[hw .. "/device"]
+    globbed["/sys/class/hwmon/hwmon*/in*_input"] = {}
+    globbed["/sys/class/hwmon/hwmon*/device/in*_input"] = {moved .. "/device/in0_input"}
+    check(metrics.sensors()[1].key == key and metrics.sensors()[1].value == 2.345,
+        "voltage history survives hwmon renumbering and old-driver attribute layout")
+    realpaths[moved .. "/device"] = nil
+    check(metrics.sensors()[1].key == false and metrics.sensors()[1].id == nil
+        and metrics.sensors()[1].value == 2.345,
+        "unidentified voltage stays visible without inventing a persistent channel")
 end
 
 globbed = {["/sys/class/thermal/thermal_zone*"] = {}, ["/sys/class/hwmon/hwmon*/temp*_input"] = {}}

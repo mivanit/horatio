@@ -81,7 +81,11 @@ def hwmon(row: dict[str, Any], boot: str) -> dict[str, Any] | None:
         label,
         row.get("value"),
         unit,
-        scope="source" if identity else "boot",
+        scope="source"
+        if identity
+        else "observation"
+        if metric == "voltage"
+        else "boot",
         boot=boot,
         selector=identity or label,
         warning=row.get("warning"),
@@ -130,11 +134,17 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
                     metric,
                     identity,
                     label,
-                    row.get("value"),
+                    None
+                    if metric == "voltage" and snapshot.get("voltage_status") == "error"
+                    else row.get("value"),
                     unit,
-                    scope="boot"
-                    if source == "rapl" or not row.get("entity")
-                    else "source",
+                    scope="observation"
+                    if metric == "voltage" and not row.get("id")
+                    else (
+                        "boot"
+                        if source == "rapl" or not row.get("entity")
+                        else "source"
+                    ),
                     boot=boot,
                     role=role,
                     kind="sensor",
@@ -265,6 +275,12 @@ def record(rows: list[dict[str, Any]], capture: str) -> dict[str, Any]:
     normalized = []
     for index, original in enumerate(rows):
         row = dict(original)
+        # Unknown voltage channels stay visible live, but a display-name/index
+        # fallback cannot safely connect them across inventory changes.
+        if row["metric"] == "voltage" and (
+            row.get("identity_scope") == "observation" or counts[row["id"]] > 1
+        ):
+            continue
         if counts[row["id"]] > 1:
             row.update(
                 id=json.dumps([row["id"], capture, index]), identity_scope="observation"

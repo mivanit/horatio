@@ -91,7 +91,6 @@ if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type fan          > "$tmp/fan.txt"   2> "$tmp/fan.err"   || echo "exit $?" >> "$tmp/fan.err"
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type temperature  > "$tmp/temp.txt"  2> "$tmp/temp.err"  || echo "exit $?" >> "$tmp/temp.err"
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type current      > "$tmp/power.txt" 2> "$tmp/power.err" || echo "exit $?" >> "$tmp/power.err"
-    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type voltage      > "$tmp/voltage.txt" 2> "$tmp/voltage.err" || echo "exit $?" >> "$tmp/voltage.err"
 else
     for f in fan temp power voltage; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
     : > "$tmp/no-bmc"
@@ -149,6 +148,12 @@ if command -v nvidia-smi > /dev/null; then
     fi
 else
     for f in gpu gpu-temp; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
+fi
+
+# Voltage uses the remaining capture budget after the established health reads;
+# a slow optional table must not starve GPU thermal/error observations.
+if [ ! -e "$tmp/no-bmc" ]; then
+    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type voltage > "$tmp/voltage.txt" 2> "$tmp/voltage.err" || echo "exit $?" >> "$tmp/voltage.err"
 fi
 
 python3 - "$tmp" "$OUT" <<'PY'
@@ -240,7 +245,7 @@ def sensors(text, what):
         if len(parts) != 5:
             alarm(f"unparsed/{what}", f"collector: {what}: unparsed line: {line.strip()!r}")
             continue
-        name, _, status, entity, reading = parts
+        name, sensor_number, status, entity, reading = parts
         # "17640 RPM" / "23 degrees C" -> number; "No Reading", "Fully Redundant" -> None.
         # Parsed here, once, so the dashboard never re-parses the string.
         try:
@@ -249,7 +254,13 @@ def sensors(text, what):
                 value = None
         except (ValueError, IndexError):
             value = None
-        rows.append({"name": name, "status": status, "entity": entity, "reading": reading, "value": value})
+        row = {"name": name, "status": status, "entity": entity, "reading": reading, "value": value}
+        if what == "voltage" and re.fullmatch(r"[0-9a-fA-F]{1,2}h", sensor_number):
+            # Two channels can share both a name and entity. The BMC's sensor
+            # number identifies the channel even when labels or row order change.
+            row["channel"] = f"{int(sensor_number[:-1], 16):02x}h"
+            row["id"] = f"ipmi:{entity}:{row['channel']}"
+        rows.append(row)
     return rows
 
 def label_sensors(rows):
@@ -279,10 +290,16 @@ state["fans"] = sensors(read("fan.txt"), "fan")
 state["temps"] = sensors(read("temp.txt"), "temp")
 state["power"] = sensors(read("power.txt"), "power")
 state["voltage"] = sensors(read("voltage.txt"), "voltage")
+state["voltage_status"] = "unavailable" if not has_bmc else (
+    "ok" if capture_ok("voltage") and not any(a["key"] == "unparsed/voltage" for a in alarm_items) else "error"
+)
 label_sensors(state["voltage"])
+voltage_labels = [r["label"] for r in state["voltage"]]
 for r in state["voltage"]:
+    if voltage_labels.count(r["label"]) > 1 and r.get("channel"):
+        r["label"] += f" [{r['channel']}]"
     r["unit"] = "V"
-    if r["value"] is not None and not r["reading"].endswith(" Volts"):
+    if state["voltage_status"] != "ok" or (r["value"] is not None and not r["reading"].endswith(" Volts")):
         r["value"] = None
 # What each power row is, written here so no consumer infers it from names: `unit`
 # from the reading ("238 Watts" -> W, PSU "1.20 Amps" -> A), and `total` for the

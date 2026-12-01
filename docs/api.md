@@ -58,6 +58,9 @@ include battery and USB-C hwmon inputs. Faulty, disabled or unreadable inputs ar
 null. Labels are the driver's own or `chip inN`; an unlabeled motherboard input
 may be a divider-pin reading, not a calibrated supply rail. No rail names,
 scaling factors or voltage alarm limits are inferred.
+When no physical channel identity can be established, voltage readings remain
+visible live with `identity_scope: "observation"` and are omitted from persistent
+history rather than joining unrelated inputs by their display labels.
 
 ### `GET /api/gpu-info`
 
@@ -145,6 +148,13 @@ The root collector's 60-second snapshot: `fans`, `temps`, `power`, `voltage`, `g
 300 seconds. GPU rows include nvidia-smi temperatures, driver limits, thermal
 slowdown, and ECC. Power rows carry `unit` and `total` (true for the BMC's
 whole-machine reading).
+
+`voltage_status` is `ok` for a completed voltage capture (including an empty
+table), `unavailable` when there is no BMC, or `error` for a failed or malformed
+capture. Partial voltage values become null on error, retaining channel
+descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
+labels or reordered rows cannot join different channels in history. Voltage is
+captured after the existing GPU health reads, within the remaining capture budget.
 
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,

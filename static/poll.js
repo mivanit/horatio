@@ -734,10 +734,11 @@ async function fetchDataOnce() {
     // card is driven purely by whether its array ended up non-empty -- so a
     // failure of one source (e.g. Glances /sensors returns empty) never hides
     // the IPMI-only fan card when the snapshot is fresh.
+    const collectorSensors = getFreshSnapshot('sensors', 300000);
     const readings = liveSensorReadings(
       sensors.ok && Array.isArray(sensors.data) ? sensors.data : [],
       gpu.ok ? (Array.isArray(gpu.data) ? gpu.data : gpu.data ? [gpu.data] : []) : [],
-      getFreshSnapshot('sensors', 300000), getFreshSnapshot('storageHealth', 3600000),
+      collectorSensors, getFreshSnapshot('storageHealth', 3600000),
       getFreshCache('gpuInfo', 300000) || [],
     );
     const temps = readings.filter(row => row.metric === 'temps' && Number.isFinite(row.value)).map(temperatureReading);
@@ -814,7 +815,10 @@ async function fetchDataOnce() {
     }
 
     renderPowerReadings(power);
-    renderVoltageReadings(voltage, sensors.ok);
+    renderVoltageReadings(voltage, {
+      hwmon: sensors.ok && Array.isArray(sensors.data),
+      bmc: collectorSensors !== null && collectorSensors.voltage_status !== 'error',
+    });
   });
 
   guard('load', () => {

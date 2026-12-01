@@ -30,7 +30,12 @@ BOUNDS: str = SHELL[
     )
     + 3
 ]
-GPU_CAPTURE: str = BOUNDS + LIMITS + SHELL[SHELL.index("if command -v nvidia-smi") :]
+GPU_CAPTURE: str = (
+    BOUNDS
+    + LIMITS
+    + SHELL[SHELL.index("if command -v nvidia-smi") : SHELL.index("# Voltage uses")]
+)
+VOLTAGE_CAPTURE: str = SHELL[SHELL.index("# Voltage uses") :]
 PYTHON = PYTHON.rsplit("\nPY", 1)[0]
 
 FAKE_SMI: str = """import json, os, sys
@@ -658,6 +663,110 @@ def test_voltage_rows_preserve_missing_readings_and_do_not_invent_alarms() -> No
     assert not any(
         item["key"].startswith("bmc/voltage/") for item in state["alarm_items"]
     )
+
+
+def test_voltage_channels_keep_distinct_history_after_rename_and_reordering() -> None:
+    before, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": (
+                "Rail | 60h | ok | 7.1 | 12.1 Volts\n"
+                "Rail | 61h | ok | 7.1 | 5.0 Volts\n"
+            )
+        }
+    )
+    after, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": (
+                "Renamed | 61h | ok | 7.1 | 5.1 Volts\n"
+                "Rail | 60h | ok | 7.1 | 12.2 Volts\n"
+            )
+        }
+    )
+    assert [row["label"] for row in before["voltage"]] == [
+        "Rail (7.1) [60h]",
+        "Rail (7.1) [61h]",
+    ]
+    assert {row["id"] for row in before["voltage"]} == {
+        row["id"] for row in after["voltage"]
+    }
+    assert len({row["id"] for row in before["voltage"]}) == 2
+    assert before["voltage"][0]["id"] == after["voltage"][1]["id"]
+
+
+@pytest.mark.parametrize("problem", ["timeout", "malformed"])
+def test_partial_voltage_capture_is_unavailable_not_a_fresh_reading(
+    problem: str,
+) -> None:
+    files = {"voltage.txt": "Rail | 60h | ok | 7.1 | 12.1 Volts\n"}
+    if problem == "timeout":
+        files["voltage.err"] = "exit 124\n"
+    else:
+        files["voltage.txt"] += "truncated row\n"
+    snapshot, _ = TestGPUSensors().collect(files=files)
+    assert snapshot["voltage_status"] == "error"
+    assert snapshot["voltage"][0]["id"] == "ipmi:7.1:60h"
+    assert snapshot["voltage"][0]["value"] is None
+
+
+def test_voltage_inventory_distinguishes_empty_capture_from_no_bmc() -> None:
+    empty, _ = TestGPUSensors().collect()
+    absent, _ = TestGPUSensors().collect(files={"no-bmc": ""})
+    assert empty["voltage"] == absent["voltage"] == []
+    assert empty["voltage_status"] == "ok"
+    assert absent["voltage_status"] == "unavailable"
+
+
+def test_voltage_capture_cannot_starve_existing_gpu_reads(tmp_path: Path) -> None:
+    # Advance Bash's SECONDS instead of sleeping: each command needs less than
+    # its configured timeout, but all four BMC reads plus GPU retries exceed the
+    # overall budget. Established health observations must finish first.
+    bmc = SHELL[SHELL.index("if command -v ipmitool") : SHELL.index("# RAPL.")]
+    bmc = bmc.replace("[ -e /dev/ipmi0 ]", "true")
+    script = (
+        BOUNDS
+        + r"""
+tmp="$1"
+SECONDS=0
+capture_deadline=110
+IPMI_TIMEOUT=20
+GPU_TIMEOUT=15
+ipmitool() { :; }
+nvidia-smi() { :; }
+timeout() {
+    shift
+    local limit="$1" command="$2" duration=14
+    shift; shift
+    [ "$command" != ipmitool ] || duration=19
+    echo "$command $*" >> "$tmp/calls"
+    if awk -v limit="$limit" -v duration="$duration" 'BEGIN {exit !(limit < duration)}'; then
+        SECONDS=$((SECONDS + ${limit%.*}))
+        return 124
+    fi
+    SECONDS=$((SECONDS + duration))
+    if [[ "$*" == *clocks_event_reasons_counters* ]]; then
+        echo 'Field "clocks_event_reasons_counters.sw_thermal_slowdown" is not a valid field to query' >&2
+        return 1
+    fi
+    echo 'read completed'
+}
+"""
+        + bmc
+        + "\nSECONDS=$((SECONDS + 1))\n"
+        + SHELL[SHELL.index("if command -v nvidia-smi") :]
+    )
+    subprocess.run(
+        ["bash", "-c", script, "fixture", str(tmp_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[-1] == "ipmitool sdr type voltage"
+    assert len([c for c in calls if c.startswith("nvidia-smi ")]) == 3
+    assert (tmp_path / "gpu.err").read_text() == ""
+    assert (tmp_path / "gpu-temp.err").read_text() == ""
+    assert (tmp_path / "voltage.err").read_text() == "exit 124\n"
 
 
 def test_power_rows_say_their_unit_and_which_is_the_total(tmp_path: Path) -> None:

@@ -126,6 +126,21 @@ async function main() {
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
   await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
+  // A delayed theme response must not replace a control opened afterward.
+  await evaluate(`(() => {
+    window.themeFetchBeforeTest = window.fetch;
+    window.fetch = (url, ...args) => url === 'themes/index.json'
+      ? new Promise(resolve => { window.releaseThemeFetch = () => resolve({ ok: true, json: async () => ['classic'] }); })
+      : window.themeFetchBeforeTest(url, ...args);
+    document.getElementById('theme-select').click();
+    document.getElementById('poll-select').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    document.getElementById('poll-select').click();
+    window.releaseThemeFetch();
+  })()`);
+  await settle();
+  assert(await evaluate("document.querySelector('.dropdown-picker') && !document.querySelector('.dropdown-picker-themed')"), 'late theme request leaves the newer refresh picker open');
+  await evaluate("window.fetch = window.themeFetchBeforeTest; delete window.themeFetchBeforeTest; delete window.releaseThemeFetch");
+  await closePicker();
   await waitFor("document.querySelectorAll('#voltage-readings dd').length === 4", 'live voltage channels');
   assert(await evaluate("[...document.querySelectorAll('#voltage-readings dd')].every(el => /^-?\\d+\\.\\d{3} V$/.test(el.textContent))"), 'voltage values use volts with millivolt precision');
   await evaluate("document.querySelector('[data-history-metric=voltage]').click()");
@@ -243,6 +258,14 @@ async function main() {
       ['Everyday', 'Retro', 'Cinematic', 'Accessibility'], theme + ': theme groups');
     assert(await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].every(el => el.querySelectorAll('.theme-swatch').length === 4)"), theme + ': palette samples');
     assert.equal(await evaluate("document.activeElement.dataset.value"), theme, theme + ': selected theme receives focus');
+    if (theme === 'classic') {
+      await press('ArrowDown');
+      await press('ArrowUp');
+      assert(await evaluate(`(() => {
+        const style = getComputedStyle(document.activeElement);
+        return document.activeElement.matches(':focus-visible') && style.outlineColor === 'rgb(255, 255, 255)' && style.backgroundColor === 'rgb(0, 0, 128)';
+      })()`), 'Classic selected theme has a visible white keyboard focus ring on navy');
+    }
     assert.equal(await evaluate("document.querySelectorAll('.dropdown-picker-item[aria-pressed=true]').length"), 1);
     await checkPickerBounds(theme);
     assert(await evaluate("document.querySelector('.dropdown-picker').scrollHeight <= document.querySelector('.dropdown-picker').clientHeight"), theme + ': desktop fits every theme without scrolling');

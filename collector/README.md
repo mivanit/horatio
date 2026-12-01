@@ -14,6 +14,13 @@ itself: Linux hwmon temperatures, fans, power and voltage (`hwmon.py`, served as
 the fan alarms from config.json `fans`, served in `/api/alarms` and shown on the
 Alarms card next to the collectors' alarms.
 
+BMC voltage is collected last, using the remaining capture budget so it cannot
+starve the existing GPU health reads. `voltage_status` distinguishes a completed
+empty table from an unavailable BMC or failed capture. Failed/partial voltage
+captures keep channel descriptors with null values. Sensor number and entity
+identify each voltage channel; display names are not history identities. Voltage
+readings do not introduce inferred rail limits or new threshold alarms.
+
 ```bash
 sudo bash install.sh   # scripts -> /usr/local/bin, units -> /etc/systemd/system, config once
                        # (../install.sh --collector does this for you, and re-runs it on every update)

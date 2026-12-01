@@ -222,15 +222,24 @@ function themeOptions(names) {
 }
 const themeSelectBtn = document.getElementById('theme-select');
 // Names in themes/ (themes/index.json), or null when the list can't be read.
-async function fetchThemeNames() {
+async function fetchThemeNames(signal) {
+  if (signal?.aborted) return null;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  // Keep the deadline through body consumption, not just response headers.
+  const deadline = setTimeout(abort, 5000);
   try {
-    const response = await fetch('themes/index.json', { cache: 'no-store' });
+    const response = await fetch('themes/index.json', { cache: 'no-store', signal: controller.signal });
     const names = response.ok ? await response.json() : null;
     return Array.isArray(names)
       ? names.filter(n => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n) && n !== 'default')
       : null;
   } catch (e) {
     return null;
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener('abort', abort);
   }
 }
 function selectTheme(name) {
@@ -249,8 +258,28 @@ if (lsGet(THEME_KEY)) {
     }
   });
 }
+let pendingThemePicker = null;
 themeSelectBtn.addEventListener('click', async () => {
-  const names = await fetchThemeNames() || [];
+  pendingThemePicker?.abort();
+  const request = new AbortController();
+  pendingThemePicker = request;
+  // A slow response must not open a popup after the user has moved elsewhere.
+  const cancelOutside = event => { if (!themeSelectBtn.contains(event.target)) request.abort(); };
+  const cancelKey = event => { if (event.key === 'Escape' || event.key === 'Tab') request.abort(); };
+  document.addEventListener('pointerdown', cancelOutside, true);
+  document.addEventListener('focusin', cancelOutside, true);
+  document.addEventListener('keydown', cancelKey, true);
+  let names;
+  try {
+    names = await fetchThemeNames(request.signal) || [];
+  } finally {
+    document.removeEventListener('pointerdown', cancelOutside, true);
+    document.removeEventListener('focusin', cancelOutside, true);
+    document.removeEventListener('keydown', cancelKey, true);
+  }
+  const current = pendingThemePicker === request;
+  if (current) pendingThemePicker = null;
+  if (request.signal.aborted || !current) return;
   createDropdownPicker(themeSelectBtn, {
     options: themeOptions(names),
     label: 'Choose theme',

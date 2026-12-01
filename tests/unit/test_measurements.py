@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -283,6 +284,7 @@ def test_voltage_api_descriptors_and_history_keep_sources_and_signed_values(
             {
                 "name": "Rail",
                 "label": "Rail",
+                "id": "ipmi:7.1:60h",
                 "entity": "7.1",
                 "value": 12.1,
                 "unit": "V",
@@ -313,6 +315,98 @@ def test_voltage_api_descriptors_and_history_keep_sources_and_signed_values(
     projected = json.loads(bytes(asyncio.run(history.get_history()).body))["records"][0]
     assert projected["voltage"] == record["voltage"]
     assert projected["sensor_meta"]["voltage"] == record["sensor_meta"]["voltage"]
+
+
+def test_bmc_voltage_history_preserves_channel_identity_and_capture_failures() -> None:
+    from horatio import measurements
+
+    rows = [
+        {
+            "id": "ipmi:7.1:60h",
+            "name": "Rail",
+            "label": "Rail",
+            "entity": "7.1",
+            "value": 12.1,
+            "unit": "V",
+        },
+        {
+            "id": "ipmi:7.1:61h",
+            "name": "Rail",
+            "label": "Rail",
+            "entity": "7.1",
+            "value": 5.0,
+            "unit": "V",
+        },
+    ]
+
+    def capture(
+        readings: list[dict[str, Any]], at: str, state: str = "ok"
+    ) -> dict[str, Any]:
+        return measurements.record(
+            measurements.collector(
+                {"status": "ok", "voltage_status": state, "voltage": readings}, "boot"
+            ),
+            at,
+        )
+
+    before = capture(rows, "before")
+    after = capture(
+        [
+            {**rows[1], "name": "New", "label": "New", "value": 5.1},
+            {**rows[0], "value": 12.2},
+        ],
+        "after",
+    )
+    assert len(before["voltage"]) == 2
+    assert before["voltage"].keys() == after["voltage"].keys()
+    first = next(key for key, value in before["voltage"].items() if value == 12.1)
+    assert after["voltage"][first] == 12.2
+    failed = capture(rows, "failed", "error")
+    assert before["voltage"].keys() == failed["voltage"].keys()
+    assert all(value is None for value in failed["voltage"].values())
+
+
+def test_unknown_voltage_identity_is_live_only_across_inventory_changes(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    from horatio import hwmon, measurements
+    from tests.unit.test_hwmon import tree
+
+    root = tree(
+        tmp_path,
+        {
+            "hwmon/hwmon0/name": "board",
+            "hwmon/hwmon0/in0_input": "1200",
+            "hwmon/hwmon1/name": "board",
+            "hwmon/hwmon1/in0_input": "5000",
+        },
+    )
+    before = hwmon.read_sensors(root / "hwmon", root / "thermal")
+    shutil.rmtree(root / "hwmon/hwmon0")
+    after = hwmon.read_sensors(root / "hwmon", root / "thermal")
+    assert (
+        before[0]["label"] == after[0]["label"]
+        and before[0]["value"] != after[0]["value"]
+    )
+    for raw in (before, after):
+        rows = [
+            row for item in raw if (row := measurements.hwmon(item, "boot")) is not None
+        ]
+        assert len(rows) == len(raw)
+        assert all(row["identity_scope"] == "observation" for row in rows)
+        assert "voltage" not in measurements.record(rows, "capture")
+    # A partial read with no evidenced sensor number is also not a durable BMC channel.
+    unknown = measurements.collector(
+        {
+            "status": "ok",
+            "voltage": [{"name": "Rail", "entity": "7.1", "value": 12, "unit": "V"}],
+        },
+        "boot",
+    )
+    assert unknown[0]["identity_scope"] == "observation"
+    assert "voltage" not in measurements.record(unknown, "capture")
 
 
 def test_gpu_proxy_descriptors_and_response_length(

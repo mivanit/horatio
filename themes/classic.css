@@ -160,6 +160,7 @@ input, select, .dropdown-picker-input, .history-range-input, .history-settings-i
   background: #000080;
   color: #fff;
 }
+.dropdown-picker-item:is(:hover, .active):focus-visible { outline-color: #fff; }
 
 /* The page title as a taskbar caption. */
 h1 { color: #fff; font-weight: bold; }

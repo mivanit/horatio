@@ -1463,13 +1463,59 @@ function testVoltageReadings() {
   assert(html.includes('&lt;input>') && !html.includes('<input>'));
   for (const value of ['1.234 V', '-12.000 V', '0.000 V', '-- V']) assert(html.includes(value));
   assert.equal(context.elements.get('voltage-card').style.display, '');
-  context.renderVoltageReadings([], false);
+  context.renderVoltageReadings([], {hwmon: false, bmc: false});
   assert.equal(context.elements.get('voltage-card').style.display, '', 'source failure keeps a visible no-data card');
   assert.equal(context.statuses.voltage, false);
-  assert.equal(context.elements.get('voltage-readings').innerHTML, '', 'failed source does not leave stale voltages visible');
-  context.renderVoltageReadings([], true);
+  const missing = context.elements.get('voltage-readings').innerHTML;
+  assert(!missing.includes('1.234 V') && !missing.includes('-12.000 V'), 'failed source does not leave stale voltages visible');
+  assert.equal((missing.match(/-- V/g) || []).length, 4, 'known channels remain listed as unavailable');
+  context.renderVoltageReadings([], {hwmon: true, bmc: true});
   assert.equal(context.elements.get('voltage-card').style.display, 'none', 'unsupported hardware has no empty card');
   assert.equal(context.statuses.voltage, true);
+  context.renderVoltageReadings([], {hwmon: false, bmc: false});
+  assert.equal(context.statuses.voltage, true, 'an unobserved unavailable source does not fail a hidden card');
+}
+
+function testVoltageSourceFreshness() {
+  const context = liveContext(['temps-value', 'temps-card', 'fans-card', 'fans-value', 'power-card', 'power-value',
+    'power-bar', 'power-readings', 'snapshot-age']);
+  let now = 100000000;
+  context.Date = {now: () => now};
+  const hw = {type: 'voltage', id: 'hw', label: 'Local input', value: 1.234, unit: 'V'};
+  context.sensors = {ok: true, data: [hw]};
+  context.gpu = {ok: false};
+  context.charts = {temps: makeChart(), fans: makeChart()};
+  context.sensorsAgeText = () => '';
+  context.abbreviateSensorLabel = value => value;
+  context.getTempColor = () => '#123456';
+  const bmc = {id: 'bmc', label: 'BMC input', value: 12, unit: 'V'};
+  context.dataCache.sensors = {lastUpdate: now, data: {status: 'ok', age_sec: 299, voltage: [bmc]}};
+  evaluate(context, between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
+    'function tickVoltage() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
+  const html = () => context.elements.get('voltage-readings').innerHTML;
+  context.tickVoltage();
+  assert(html().includes('1.234 V') && html().includes('12.000 V'));
+  now += 2000;
+  context.tickVoltage();
+  assert(html().includes('1.234 V') && html().includes('BMC input') && !html().includes('12.000 V'), 'stale BMC readings become unavailable while hwmon remains live');
+  assert.equal(context.statuses.voltage, false);
+  context.dataCache.sensors = {lastUpdate: now, data: {status: 'ok', age_sec: 0, voltage_status: 'error', voltage: [{...bmc, value: 99}]}};
+  context.tickVoltage();
+  assert(!html().includes('99.000 V') && html().includes('1.234 V'), 'partial output of a failed BMC query is never live');
+  context.dataCache.sensors.data.voltage_status = 'ok';
+  context.sensors = {ok: false};
+  context.tickVoltage();
+  assert(html().includes('99.000 V') && html().includes('Local input') && !html().includes('1.234 V'), 'hwmon failure retains its unavailable channels alongside healthy BMC values');
+  assert.equal(context.statuses.voltage, false);
+  context.sensors = {ok: true, data: []};
+  context.tickVoltage();
+  assert(!html().includes('Local input') && html().includes('99.000 V'), 'successful inventory removes disappeared channels');
+  assert.equal(context.statuses.voltage, true);
+  context.dataCache.sensors.data = {status: 'ok', age_sec: 0, voltage_status: 'unavailable', voltage: []};
+  context.tickVoltage();
+  assert.equal(context.elements.get('voltage-card').style.display, 'none');
+  assert.equal(context.statuses.voltage, true);
+  assert.deepEqual(context.errors, []);
 }
 
 function testPowerFromHwmonAndTotals() {
@@ -2521,8 +2567,15 @@ async function testThemes() {
     const dom = makeDOM(['theme-select']), store = new Map(stored ? [['horatioTheme', stored]] : []);
     const state = { store, reloads: 0, picked: null, click: null, button: dom.elements.get('theme-select') };
     state.button.addEventListener = (type, handler) => { state.click = handler; };
+    state.button.contains = target => target === state.button;
+    const events = new EventTarget();
+    dom.document.addEventListener = events.addEventListener.bind(events);
+    dom.document.removeEventListener = events.removeEventListener.bind(events);
+    state.dispatch = event => events.dispatchEvent(event);
     const context = vm.createContext({
-      ...dom, fetch: fetchImpl,
+      ...dom, fetch: fetchImpl, AbortController,
+      setTimeout: callback => { state.deadline = callback; return callback; },
+      clearTimeout: callback => { if (state.deadline === callback) state.deadline = null; },
       lsGet: key => store.get(key) ?? null, lsSet: (key, value) => store.set(key, String(value)),
       lsRemove: key => store.delete(key), location: { reload: () => state.reloads++ },
       createDropdownPicker: (el, options) => { state.picked = options; },
@@ -2580,6 +2633,35 @@ async function testThemes() {
   assert.equal(s.button.textContent, 'Classic');
   await s.click();
   assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default']);
+
+  for (const type of ['pointerdown', 'focusin', 'keydown']) {
+    let resolve;
+    s = pickerContext(null, () => new Promise(done => { resolve = done; }));
+    const pending = s.click();
+    const event = new Event(type);
+    if (type === 'keydown') event.key = 'Escape';
+    s.dispatch(event);
+    resolve({ ok: true, json: async () => ['classic'] });
+    await pending;
+    assert.equal(s.picked, null, type + ' cancels a delayed theme picker');
+  }
+  const resolveRequests = [];
+  s = pickerContext(null, () => new Promise(resolve => resolveRequests.push(resolve)));
+  const first = s.click(), second = s.click();
+  resolveRequests[1]({ ok: true, json: async () => ['light'] });
+  await second;
+  resolveRequests[0]({ ok: true, json: async () => ['classic'] });
+  await first;
+  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default', 'light'], 'late response cannot replace the newer picker');
+  s = pickerContext(null, async (_, { signal }) => ({ ok: true,
+    json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+  }));
+  const hungBody = s.click();
+  await tick();
+  s.deadline();
+  await hungBody;
+  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default'], 'body timeout still offers Default');
+  assert.equal(s.deadline, null, 'theme request always clears its deadline');
 }
 
 function testHistoryGapSkip() {
@@ -3867,7 +3949,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter]) {
