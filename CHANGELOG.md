@@ -86,6 +86,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   their layout and settings across reloads, including existing saved layouts.
   **H** opens or focuses a view; **×** closes only that view. Matching numeric
   views share requests, and the controls wrap on mobile.
+- The **+ view** menu stays within short screens, scrolls to every choice and
+  repositions when the screen rotates, using the shared dropdown picker.
 
 #### Themes
 
@@ -159,6 +161,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - Failed event-log writes retain the actual events in memory while observations
   continue, preserving escalation, recovery and recurrence notifications. Quiet
   passes retry pending events; state saves and operator actions wait for the log.
+- A failed alarm-state save no longer stalls container collection or startup
+  reconciliation. The error remains in the log and API; later observations retry
+  saving. Operator actions still require successful persistence.
 - A container crash loop survives collection gaps, missing restart counts and
   counter resets until an unchanged count establishes a full quiet window.
 

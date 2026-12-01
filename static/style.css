@@ -2078,7 +2078,7 @@ a.svc-label:hover { text-decoration: underline; }
   border-radius: var(--radius);
   padding: 6px 0;
   min-width: 120px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   max-height: calc(100vh - 16px);
   max-height: calc(100dvh - 16px);
   overflow-y: auto;

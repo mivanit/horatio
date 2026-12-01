@@ -306,6 +306,8 @@ async function main() {
   await checkPickerBounds('portrait history views');
   await viewport(568, 320);
   await checkPickerBounds('landscape history views after resize');
+  await viewport(568, 260);
+  await checkPickerBounds('history views with less vertical space');
   const lastViewChoice = await evaluate(`(() => {
     const picker = document.querySelector('.dropdown-picker');
     const last = picker.querySelector('button:last-child');
@@ -316,7 +318,7 @@ async function main() {
       visible: box.top >= bounds.top && box.bottom <= bounds.bottom,
       field: historyViewOptions('physical-drives').at(-1).unit };
   })()`);
-  assert(lastViewChoice.scrollable && lastViewChoice.visible, 'last history choice is reachable by scrolling within the popup');
+  assert(lastViewChoice.scrollable && lastViewChoice.visible, 'last history choice is reachable by scrolling within the popup: ' + JSON.stringify(lastViewChoice));
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: lastViewChoice.x, y: lastViewChoice.y, button: 'left', clickCount: 1 });
   await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: lastViewChoice.x, y: lastViewChoice.y, button: 'left', clickCount: 1 });
   await waitFor("!document.querySelector('.dropdown-picker') && [...historyCards.values()].filter(e => e.metric === 'physical-drives').length === 2", 'last menu choice creates a view');

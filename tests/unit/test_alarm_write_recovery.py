@@ -6,6 +6,7 @@ import asyncio
 import copy
 import errno
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -83,7 +84,10 @@ def test_container_collection_continues_when_first_state_save_fails(
     monkeypatch.setattr(core, "_atomic_write", write)
     monkeypatch.setattr(alarm_state, "_append_events", append)
     monkeypatch.setattr(containers, "collect", collect)
-    monkeypatch.setattr(containers.asyncio, "sleep", sleep)
+    # Dependencies may import asyncio.sleep lazily; keep the fake module-local.
+    monkeypatch.setattr(
+        containers, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep})
+    )
     monkeypatch.setattr(notify, "alarm_events", notified.extend)
     monkeypatch.setattr(notify, "warn", lambda text: None)
     alarms._alarm_ready.set()
@@ -131,7 +135,9 @@ def test_failed_startup_state_save_does_not_block_periodic_tracking(
 
     monkeypatch.setattr(core, "_atomic_write", write)
     monkeypatch.setattr(alarms, "track_alarms_once", track)
-    monkeypatch.setattr(alarms.asyncio, "sleep", stop)
+    monkeypatch.setattr(
+        alarms, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": stop})
+    )
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(alarms.alarm_tracker())
     assert tracked

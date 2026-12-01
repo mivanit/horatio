@@ -120,7 +120,9 @@ without the notifications you asked for.
   cannot be written" message is sent. Observation state continues advancing in
   memory, so escalation, recovery and a later recurrence still notify. Unwritten
   events are kept in memory and retried even on quiet passes, without notifying
-  again. They are flushed before state or operator actions are saved. Restarting
+  again. They are flushed before state or operator actions are saved. A failed
+  state-file save is reported in the log and API without stopping observations
+  or startup reconciliation; later observations retry saving. Restarting
   while the disk is unwritable loses this process-local queue; notifications
   still have the separate delivery limits above.
 - **A box cannot report its own death.** Have each box watch the other. If every
