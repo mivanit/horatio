@@ -2078,12 +2078,19 @@ a.svc-label:hover { text-decoration: underline; }
   border-radius: var(--radius);
   padding: 6px 0;
   min-width: 120px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 8px;
   box-shadow: 0 8px 32px var(--shadow-color);
   display: flex;
   flex-direction: column;
 }
 
 .dropdown-picker-item {
+  flex-shrink: 0;
   background: transparent;
   border: none;
   color: var(--text-secondary);
@@ -2114,13 +2121,7 @@ a.svc-label:hover { text-decoration: underline; }
 }
 .dropdown-picker-themed {
   width: 248px;
-  max-width: calc(100vw - 16px);
   min-width: 0;
-  max-height: calc(100vh - 16px);
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-block: 8px;
 }
 .dropdown-picker-group { display: flex; flex-direction: column; flex-shrink: 0; }
 .dropdown-picker-group + .dropdown-picker-group { border-top: 1px solid var(--border-color); margin-top: 5px; }
@@ -2152,6 +2153,7 @@ a.svc-label:hover { text-decoration: underline; }
 .dropdown-picker-themed .dropdown-picker-item:focus-visible { outline-offset: -3px; }
 
 .dropdown-picker-custom {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 4px;

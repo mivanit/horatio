@@ -182,7 +182,16 @@ async def _observe_containers_locked(
         alarm_state._alarm_memory = memory
         if not await _send_and_record(events):
             return
-        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        try:
+            await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        except OSError:
+            # Already applied in memory: retrying this observation would block
+            # the next collection (and startup reconciliation). A later round
+            # retries the save; _save_alarm_memory exposes the persistence error.
+            core.logger.exception(
+                "Alarm state cannot be saved; continuing observations"
+            )
+            return
         _alarm_memory_saved = snapshot["fetched_at"]
 
 

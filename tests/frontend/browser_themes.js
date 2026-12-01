@@ -299,6 +299,28 @@ async function main() {
   assert(await evaluate("!historyCards.get('physical-drives').chart && [...historyCards.get('physical-drives').card.querySelectorAll('.trace-btn')].every(b => b.hidden)"), 'state view replaces chart and hides numeric trace controls');
   await evaluate("historyCards.get('physical-drives').card.scrollIntoView({block: 'start'})");
   await settle();
+  await evaluate("historyCards.get('physical-drives').card.querySelector('.history-add-view-btn').click()");
+  await settle();
+  await checkPickerBounds('portrait history views');
+  await viewport(568, 320);
+  await checkPickerBounds('landscape history views after resize');
+  const lastViewChoice = await evaluate(`(() => {
+    const picker = document.querySelector('.dropdown-picker');
+    const last = picker.querySelector('button:last-child');
+    picker.scrollTop = picker.scrollHeight;
+    const box = last.getBoundingClientRect(), bounds = picker.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2,
+      scrollable: picker.scrollHeight > picker.clientHeight,
+      visible: box.top >= bounds.top && box.bottom <= bounds.bottom,
+      field: historyViewOptions('physical-drives').at(-1).unit };
+  })()`);
+  assert(lastViewChoice.scrollable && lastViewChoice.visible, 'last history choice is reachable by scrolling within the popup');
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', x: lastViewChoice.x, y: lastViewChoice.y, button: 'left', clickCount: 1 });
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: lastViewChoice.x, y: lastViewChoice.y, button: 'left', clickCount: 1 });
+  await waitFor("!document.querySelector('.dropdown-picker') && [...historyCards.values()].filter(e => e.metric === 'physical-drives').length === 2", 'last menu choice creates a view');
+  assert.equal(await evaluate("[...historyCards.values()].find(e => e.metric === 'physical-drives' && e.id !== 'physical-drives').unitType"), lastViewChoice.field);
+  await evaluate("removeHistoryCard([...historyCards.values()].find(e => e.metric === 'physical-drives' && e.id !== 'physical-drives').id); saveHistoryCards()");
+  await viewport(360, 740);
   checkLayout(await layout(), 'mobile drive state history');
   assert(await evaluate(`(() => {
     const card = historyCards.get('physical-drives').card, info = card.querySelector('.card-info-panel');

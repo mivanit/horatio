@@ -1105,21 +1105,15 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   picker.style.top = (rect.bottom + 4) + 'px';
   picker.style.left = rect.left + 'px';
 
-  // Grouped themes are taller than the other pickers: scroll within the screen
-  // and move up if there is insufficient space under the trigger.
+  // Keep every picker within the screen, including long history-view lists.
   function positionPicker() {
     if (!picker.isConnected) return;
     const rect = triggerEl.getBoundingClientRect();
     const pr = picker.getBoundingClientRect();
-    if (pr.right > window.innerWidth - 8) {
-      picker.style.left = (window.innerWidth - pr.width - 8) + 'px';
-    }
-    if (grouped) {
-      picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8)) + 'px';
-      picker.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - pr.height - 8)) + 'px';
-      if (picker.contains(document.activeElement)) {
-        document.activeElement.scrollIntoView({ block: 'nearest' });
-      }
+    picker.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8)) + 'px';
+    picker.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - pr.height - 8)) + 'px';
+    if (picker.contains(document.activeElement)) {
+      document.activeElement.scrollIntoView({ block: 'nearest' });
     }
   }
   requestAnimationFrame(() => {
@@ -1131,8 +1125,8 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
     }
   });
 
+  window.addEventListener('resize', positionPicker);
   if (grouped) {
-    window.addEventListener('resize', positionPicker);
     picker.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); close(); triggerEl.focus(); return; }
       const buttons = [...picker.querySelectorAll('button.dropdown-picker-item')];
@@ -1165,7 +1159,7 @@ function createDropdownPicker(triggerEl, { options, currentValue, onSelect, cust
   function close() {
     clearTimeout(outsideClickTimer);
     picker.remove();
-    if (grouped) window.removeEventListener('resize', positionPicker);
+    window.removeEventListener('resize', positionPicker);
     document.removeEventListener('mousedown', onOutsideClick);
     if (_activeDropdown?.picker === picker) _activeDropdown = null;
     if (grouped) triggerEl.setAttribute('aria-expanded', 'false');
