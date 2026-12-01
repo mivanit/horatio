@@ -31,6 +31,10 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - **Storage that cannot be refreshed** keeps its last known values, marked
   "(unverified)" or "(stale)" and drawn dashed in history, instead of
   disappearing.
+- **Voltage**: a Voltage card and history for hwmon and BMC voltage channels
+  (Python and OpenWrt); a BMC voltage sensor past its own threshold is an alarm.
+- **Collector and disk failures page**: a root collector that stops reporting
+  is a critical alarm, and a full disk no longer stops alarms reaching the phone.
 - **Power**: separate RAM (RAPL DRAM) readings count as components,
   `power_components` includes or excludes readings, and without a
   whole-machine meter the headline shows a `≥` lower bound.
@@ -48,8 +52,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 - **Python:** rerun `./install.sh` (or `./install.sh --update`). It offers
   notification setup; answer N to skip it. The installer also updates an installed
-  root collector; its new version is needed for sleeping-drive retention and
-  spin counters.
+  root collector; its new version is needed for sleeping-drive retention, spin
+  counters and BMC voltage alarms.
 - **OpenWrt:** run `sh lua/install-openwrt.sh --update` for the new history
   record format.
 - **Configuration:** every new setting is optional with a default. An invalid
@@ -74,6 +78,12 @@ Changes since 0.4.0, in short; the full list is under Changes.
     snapshots.
 
 ### Changes
+
+- History cards support multiple simultaneous views via **+ view**, with separate
+  measurements, time ranges, trace selections and refresh controls. Views retain
+  their layout and settings across reloads, including existing saved layouts.
+  **H** opens or focuses a view; **×** closes only that view. Matching numeric
+  views share requests, and the controls wrap on mobile.
 
 #### Themes
 
@@ -144,6 +154,13 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Alarms
 
+- A root collector (`horatio-collect`, `horatio-sensors`) that is installed but
+  not reporting, stale or unreadable raises a critical `collector/state` or
+  `collector/sensors` alarm, sent even when already broken at startup. Before,
+  only the Hardware card turned yellow.
+- Alarms are sent to the phone before they are written to the event log, so a
+  full disk no longer blocks them; the log failure is sent once, each alarm is
+  sent once, and the lines are written when there is room again.
 - Plugin runs that finish while Glances or a filesystem read is slow are
   recorded at once instead of waiting on the tracker and showing as stalled. A
   failed save of the alarm memory no longer repeats a plugin's events.
@@ -183,6 +200,10 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Storage and history
 
+- Physical Drives history has an **Awake / asleep** view: a timeline of 30-minute
+  cells from the collector's readings, counting EPC idle and standby modes
+  (`IDLE_B`, `STANDBY_Y` and the like). A drive whose last reading was FAILED, or
+  whose self-test failed, stays red while it sleeps; the hover says it is asleep.
 - After a failed refresh, the Filesystems and Physical Drives cards stay marked
   failed until a fetch succeeds; a cached copy is never shown as fresh.
 - Storage history has three primary views: Physical Drives, Filesystems /
@@ -266,6 +287,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Display and docs
 
+- Explanatory notes on cards and history charts move into each card's Info
+  panel. Network gets a header status like Disk I/O's: readings unavailable, no
+  selected interfaces or partial readings, plus "Rate cap applied."
 - Default layouts put all ordinary cards before Alarms, then Processes, custom
   cards and history. Saved layouts retain their positions; new custom cards
   arrive before history, and Reset Layout restores the default grouping.

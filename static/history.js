@@ -965,11 +965,12 @@ function historyPointAlone(values, times, i, gapMs, scopes = null) {
 
 // Create a history card for a metric. `saved`: the settings this browser kept
 // for a card it reopens (restoreHistoryCards), which also goes back to its place.
-async function createHistoryCard(metric, hours = defaultHistoryHours, saved = null) {
+async function createHistoryCard(metric, hours = defaultHistoryHours, saved = null, placement = {}) {
+  const id = placement.id || metric;
   // Check if card already exists
-  if (historyCards.has(metric)) {
+  if (historyCards.has(id)) {
     // Just update the data
-    await loadHistoryData(metric, hours);
+    await loadHistoryData(id, hours);
     return;
   }
 
@@ -977,13 +978,14 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   if (!metricInfo || !historyMetricAvailable(metric)) return;
   const fields = metricInfo.fieldSelect?.filter(field => !field.requires || historyMetricAvailable(field.requires));
 
-  const cardId = `history-${metric}-${Date.now()}`;
+  const cardId = `history-${id}`;
   const canvasId = `chart-${cardId}`;
 
   // Create card element
   const card = document.createElement('div');
   card.className = 'card card-full-width history-card loading';
   card.dataset.historyMetric = metric;
+  card.dataset.historyInstance = id;
   card.dataset.historyId = cardId;
   card.dataset.help = (metricInfo.help || 'Missing readings remain gaps. Use the legend to select traces.')
     + (metricInfo.grid ? '' : ' Data is recorded periodically. Use POST /api/history/record to trigger a manual recording.');
@@ -1018,9 +1020,9 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
 
   card.innerHTML = `
     <div class="card-header">
-      <h2>${escapeHtml(metricInfo.name)} History</h2>
+      <h2 tabindex="-1">${escapeHtml(metricInfo.name)} History</h2>
       <div class="history-controls">
-        ${rangeToggles}${unitToggle}${modeToggle}${fieldSelect}${traceButtons}<label class="history-range-label">hours:</label>
+        ${rangeToggles}${unitToggle}${modeToggle}${fieldSelect}<button type="button" class="history-add-view-btn" title="Add another history view" aria-label="Add view">+ view</button>${traceButtons}<label class="history-range-label">hours:</label>
         <input type="number" class="history-range-input" data-metric="${metric}"
                value="${hours}" min="0.1" step="any" max="8760" list="${datalistId}" title="Time range in hours">
         <datalist id="${datalistId}">${presetOptions}</datalist>
@@ -1038,24 +1040,34 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
 
   // Append to grid
   document.querySelector('.grid').appendChild(card);
+  if (placement.after) placement.after.after(card);
 
   registerHistoryCard(card);
 
   // Set up event listeners
   card.querySelector('.history-close-btn').addEventListener('click', () => {
-    removeHistoryCard(metric);
+    removeHistoryCard(id);
     saveHistoryCards();
   });
 
-  card.querySelector('.history-refresh-btn').addEventListener('click', refreshAllHistory);
+  card.querySelector('.history-refresh-btn').addEventListener('click', () => refreshHistoryCard(id));
 
   // Debounced input handler for custom time range
   // Create entry early so we can store debounce timer for cleanup.
   // loadSeq: monotonic per-card counter; loadHistoryData drops any response
   // that is no longer the newest request for this card (see there).
   // unitType: 'percent' | 'gb' for hasUnitToggle metrics, the selected field's key for fieldSelect ones.
-  const entry = { card, chart: null, debounceTimer: null, unitType: fields ? fields[0].key : 'percent', mode: '', loadSeq: 0 };
-  historyCards.set(metric, entry);
+  const entry = { id, metric, card, chart: null, debounceTimer: null, unitType: fields ? fields[0].key : 'percent', mode: '', loadSeq: 0 };
+  historyCards.set(id, entry);
+  card.querySelector('.history-add-view-btn').addEventListener('click', event => {
+    const views = historyViewOptions(metric);
+    if (views.length === 1) { addHistoryView(id, views[0]); return; }
+    createDropdownPicker(event.currentTarget, {
+      options: views.map((view, index) => ({ value: index, label: view.label })),
+      // Selecting the current view is useful too: compare two time ranges.
+      onSelect: index => addHistoryView(id, views[index]),
+    });
+  });
 
   const rangeInput = card.querySelector('.history-range-input');
 
@@ -1071,7 +1083,7 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
       rangeInput.value = clampedValue;
     }
     saveHistoryCards();
-    await loadHistoryData(metric, clampedValue);
+    await loadHistoryData(id, clampedValue);
   };
 
   // A change (Enter / blur) also cancels the pending debounced load of the same value.
@@ -1101,19 +1113,21 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
       unitBtn.dataset.unit = newUnit;
       unitBtn.textContent = (newUnit === 'percent' ? metricInfo.unit : metricInfo.altUnit).trim();
       entry.unitType = newUnit;
+      updateHistoryViewTitle(entry);
       saveHistoryCards();
       // loadHistoryData reads entry.unitType when it rebuilds the chart.
       const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
-      await loadHistoryData(metric, hours);
+      await loadHistoryData(id, hours);
     });
   }
 
   if (metricInfo.fieldSelect) {
     card.querySelector('.field-select').addEventListener('change', async (e) => {
       entry.unitType = e.target.value;
+      updateHistoryViewTitle(entry);
       saveHistoryCards();
       const hours = parseFloat(card.querySelector('.history-range-input').value) || defaultHistoryHours;
-      await loadHistoryData(metric, hours);
+      await loadHistoryData(id, hours);
     });
   }
 
@@ -1121,10 +1135,11 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
     const modeBtn = card.querySelector('.mode-toggle-btn');
     modeBtn.addEventListener('click', async () => {
       entry.mode = entry.mode ? '' : metricInfo.modeToggle.mode;
+      updateHistoryViewTitle(entry);
       modeBtn.classList.toggle('active', !!entry.mode);
       saveHistoryCards();
       const hours = parseFloat(rangeInput.value) || defaultHistoryHours;
-      await loadHistoryData(metric, hours);
+      await loadHistoryData(id, hours);
     });
   }
 
@@ -1157,18 +1172,20 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
       const box = card.querySelector(`.range-toggle input[data-range="${range}"]`);
       if (box && typeof saved[range] === 'boolean') box.checked = saved[range];
     });
-    placeCardBySavedOrder(card);
+    if (!placement.after) placeCardBySavedOrder(card);
   } else {
     saveCardOrder();   // a card opened here starts at the end
   }
+  if (placement.after) saveCardOrder();
+  updateHistoryViewTitle(entry);
   saveHistoryCards();
+  updateHistoryButtons();
 
   // Initial load. Marking the button active here (not inside loadHistoryData)
   // keeps it tied to "card exists", which removeHistoryCard undoes.
-  await loadHistoryData(metric, hours);
-  if (historyCards.get(metric) !== entry) return;   // closed while the first fetch was in flight
+  await loadHistoryData(id, hours);
+  if (historyCards.get(id) !== entry) return;   // closed while the first fetch was in flight
   card.classList.remove('loading');
-  updateHistoryButtons();
 }
 
 function applyHistoryRangeVisibility(entry) {
@@ -1324,9 +1341,10 @@ function containerHistoryTooLarge(records, field) {
   return false;
 }
 
-async function loadHistoryData(metric, hours, data) {
-  const entry = historyCards.get(metric);
+async function loadHistoryData(id, hours, data, force = false) {
+  const entry = historyCards.get(id);
   if (!entry) return;
+  const metric = entry.metric;
   const mySeq = ++entry.loadSeq;
 
   // Custom history cards have their own endpoints and no numeric chart: fetch, then
@@ -1337,7 +1355,7 @@ async function loadHistoryData(metric, hours, data) {
       safeFetch(`${gridUrl}?hours=${encodeURIComponent(hours)}`, null, 30000),
       metric === 'alarms' ? safeFetch('/api/alarms', null, 30000) : null,
     ]);
-    if (historyCards.get(metric) !== entry || entry.loadSeq !== mySeq) return;
+    if (historyCards.get(id) !== entry || entry.loadSeq !== mySeq) return;
     if (grid.ok && grid.data) entry.card.dataset.refreshedAt = Date.now();
     const box = entry.card.querySelector('.chart-container');
     if (metric === 'alarms') {
@@ -1364,14 +1382,14 @@ async function loadHistoryData(metric, hours, data) {
     return;
   }
 
-  if (!data) data = await fetchHistoryData(hours, { field: HISTORY_METRICS[metric].sideField || null });
+  if (!data) data = await fetchHistoryData(hours, { force, field: HISTORY_METRICS[metric].sideField || null });
 
   // Stale-response gate. Requests for one card can resolve out of order (a
   // 720 h fetch is slower than the 1 h fetch typed after it), and a load that
   // started before the card was closed/reopened must not touch the new card.
   // A per-`hours` counter cannot express this — each request is the newest for
   // its own range — so the counter is per card.
-  if (historyCards.get(metric) !== entry || entry.loadSeq !== mySeq) return;
+  if (historyCards.get(id) !== entry || entry.loadSeq !== mySeq) return;
 
   // Transient fetch failure: keep the existing chart (don't flash an error box
   // over good data on a periodic refresh) and just toast; only show the error
@@ -1465,15 +1483,15 @@ async function loadHistoryData(metric, hours, data) {
 }
 
 // Remove a history card
-function removeHistoryCard(metric) {
-  const entry = historyCards.get(metric);
+function removeHistoryCard(id) {
+  const entry = historyCards.get(id);
   if (entry) {
     // Clear pending debounce timer to prevent memory leak
     if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
     if (entry.chart) entry.chart.destroy();
     entry.gridObserver?.disconnect();
     entry.card.remove();
-    historyCards.delete(metric);
+    historyCards.delete(id);
     // Last card closed → drop the shared cache so a later "show" refetches.
     // In-flight fetches go too, so a card reopened meanwhile starts a fresh
     // fetch that is cached, instead of joining one whose result is discarded.
@@ -1490,7 +1508,7 @@ function showAllHistory() {
   const metrics = Object.keys(HISTORY_METRICS).filter(historyMetricAvailable)
     .filter(metric => !['zfs', 'zfs-snapshots'].includes(metric) || getCache('storageHealth')?.zfs?.status !== 'absent');
   metrics.forEach(metric => {
-    if (!historyCards.has(metric)) {
+    if (![...historyCards.values()].some(entry => entry.metric === metric)) {
       createHistoryCard(metric);
     }
   });
@@ -1498,9 +1516,9 @@ function showAllHistory() {
 
 // Hide all history cards
 function hideAllHistory() {
-  const metrics = Array.from(historyCards.keys());
-  metrics.forEach(metric => {
-    removeHistoryCard(metric);
+  const ids = Array.from(historyCards.keys());
+  ids.forEach(id => {
+    removeHistoryCard(id);
   });
   saveHistoryCards();
 }
@@ -1511,7 +1529,16 @@ function hideAllHistory() {
 function savedHistoryCards() {
   try {
     const saved = JSON.parse(lsGet('historyCards'));
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    // Old saves used the metric as the key. Keep that ID so their position,
+    // width and Info state survive; extra views explicitly store their metric.
+    return Object.fromEntries(Object.entries(saved).flatMap(([id, value]) => {
+      const settings = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      const metric = settings.metric ?? id;
+      if (typeof metric !== 'string' || !/^[a-z0-9][a-z0-9_.-]*$/.test(metric)) return [];
+      if (id !== metric && !(id.startsWith(metric + '~') && /^[a-z0-9-]+$/.test(id.slice(metric.length + 1)))) return [];
+      return [[id, { ...settings, metric }]];
+    }));
   } catch (e) {
     return {};
   }
@@ -1524,19 +1551,11 @@ function historyCardShowable(metric) {
 function saveHistoryCards() {
   const out = {};
   // A saved card this page cannot show yet (a plugin card still to arrive) stays saved.
-  for (const [metric, saved] of Object.entries(savedHistoryCards())) {
-    if (!historyCards.has(metric) && !historyCardShowable(metric)) out[metric] = saved;
+  for (const [id, saved] of Object.entries(savedHistoryCards())) {
+    if (!historyCards.has(id) && !historyCardShowable(saved.metric)) out[id] = saved;
   }
-  for (const [metric, entry] of historyCards) {
-    const settings = {
-      hours: parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours,
-      unit: entry.unitType, mode: entry.mode,
-    };
-    ['min', 'max'].forEach(range => {
-      const box = entry.card.querySelector(`.range-toggle input[data-range="${range}"]`);
-      if (box) settings[range] = box.checked;
-    });
-    out[metric] = settings;
+  for (const [id, entry] of historyCards) {
+    out[id] = historyViewSettings(entry);
   }
   lsSet('historyCards', JSON.stringify(out));
 }
@@ -1544,32 +1563,92 @@ function saveHistoryCards() {
 // Reopen the saved history cards. Runs once config and endpoints are known, and
 // again whenever plugin cards arrive (their history metrics exist only then).
 function restoreHistoryCards() {
-  for (const [metric, saved] of Object.entries(savedHistoryCards())) {
-    if (historyCards.has(metric) || !historyCardShowable(metric)) continue;
-    const settings = saved && typeof saved === 'object' ? saved : {};
+  for (const [id, settings] of Object.entries(savedHistoryCards())) {
+    const metric = settings.metric;
+    if (historyCards.has(id) || !historyCardShowable(metric)) continue;
     const hours = Number.isFinite(settings.hours) ? Math.min(Math.max(settings.hours, 0.1), 8760) : defaultHistoryHours;
-    createHistoryCard(metric, hours, settings);
+    createHistoryCard(metric, hours, settings, { id });
   }
 }
 
+function historyViewSettings(entry) {
+  const settings = {
+    metric: entry.metric,
+    hours: parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours,
+    unit: entry.unitType, mode: entry.mode,
+  };
+  ['min', 'max'].forEach(range => {
+    const box = entry.card.querySelector(`.range-toggle input[data-range="${range}"]`);
+    if (box) settings[range] = box.checked;
+  });
+  return settings;
+}
+
+function historyViewOptions(metric) {
+  const info = HISTORY_METRICS[metric];
+  if (info.fieldSelect) return info.fieldSelect
+    .filter(field => !field.requires || historyMetricAvailable(field.requires))
+    .map(field => ({ label: field.label, unit: field.key, mode: '' }));
+  if (info.hasUnitToggle) return [
+    { label: 'Percent (%)', unit: 'percent', mode: '' },
+    { label: info.altUnit.trim(), unit: 'gb', mode: '' },
+  ];
+  if (info.modeToggle) return [
+    { label: 'Individual sensors', unit: 'percent', mode: '' },
+    { label: 'Range across sensors', unit: 'percent', mode: info.modeToggle.mode },
+  ];
+  return [{ label: info.name, unit: 'percent', mode: '' }];
+}
+
+function updateHistoryViewTitle(entry) {
+  const info = HISTORY_METRICS[entry.metric], views = historyViewOptions(entry.metric);
+  const view = views.find(v => v.unit === entry.unitType && v.mode === entry.mode);
+  const title = `${info.name} History${views.length > 1 && view ? ' · ' + view.label : ''}`;
+  entry.card.querySelector('h2').textContent = title;
+  entry.card.querySelector('.history-close-btn').setAttribute('aria-label', `Close ${title}`);
+  const infoButton = entry.card.querySelector('.card-info-btn');
+  infoButton.title = `About ${title}`;
+  infoButton.setAttribute('aria-label', infoButton.title);
+}
+
+let historyViewSequence = 0;
+function addHistoryView(sourceId, view) {
+  const source = historyCards.get(sourceId);
+  if (!source || !view || !historyCardShowable(source.metric)) return;
+  let id;
+  do { id = `${source.metric}~${Date.now().toString(36)}-${++historyViewSequence}`; }
+  while (historyCards.has(id) || Object.hasOwn(savedHistoryCards(), id));
+  const settings = { ...historyViewSettings(source), unit: view.unit, mode: view.mode };
+  const sourceWidth = cardWidthChoices[cardKey(source.card)];
+  cardWidthChoices[`history:${id}`] = typeof sourceWidth === 'boolean' ? sourceWidth : source.card.classList.contains('card-full-width');
+  lsSet('cardWidths', JSON.stringify(cardWidthChoices));
+  const created = createHistoryCard(source.metric, settings.hours, settings, { id, after: source.card });
+  const card = historyCards.get(id)?.card;
+  card?.querySelector('h2').focus({ preventScroll: true });
+  card?.scrollIntoView({ block: 'nearest' });
+  return created.then(() => historyCards.get(id));
+}
+
 function updateHistoryButtons() {
+  const openMetrics = new Set([...historyCards.values()].map(entry => entry.metric));
   document.querySelectorAll('button[data-history-metric]').forEach(button => {
-    button.classList.toggle('active', historyCards.has(button.dataset.historyMetric));
+    button.classList.toggle('active', openMetrics.has(button.dataset.historyMetric));
   });
 }
 
 function openCardHistory(button) {
   const metric = button.dataset.historyMetric;
   if (!historyMetricAvailable(metric)) return;
+  const existing = [...historyCards.values()].find(entry => entry.metric === metric);
+  if (existing) {
+    existing.card.querySelector('h2').focus({ preventScroll: true });
+    existing.card.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   // Alarm browsing reads its existing log; it must not trigger metric recording.
   if (metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
 
-  if (historyCards.has(metric)) {
-    removeHistoryCard(metric);
-    saveHistoryCards();
-  } else {
-    createHistoryCard(metric);
-  }
+  createHistoryCard(metric);
 }
 
 // Set up history button handlers (event delegation)
@@ -1585,6 +1664,18 @@ document.getElementById('show-all-history-btn')?.addEventListener('click', () =>
   showAllHistory();
 });
 document.getElementById('hide-all-history-btn')?.addEventListener('click', hideAllHistory);
+async function refreshHistoryCard(id) {
+  const entry = historyCards.get(id);
+  if (!entry) return;
+  const button = entry.card.querySelector('.history-refresh-btn');
+  button.classList.add('refreshing');
+  try {
+    if (entry.metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
+    await loadHistoryData(id, historyViewSettings(entry).hours, undefined, true);
+  } finally {
+    button.classList.remove('refreshing');
+  }
+}
 async function refreshAllHistory() {
   const toolbarBtn = document.getElementById('refresh-history-btn');
   const cardBtns = document.querySelectorAll('.history-refresh-btn');
@@ -1602,14 +1693,15 @@ async function refreshAllHistory() {
     // the main result, which leaves its field out.
     const groups = new Map();
     const gridLoads = [];
-    for (const [metric, entry] of historyCards) {
+    for (const [id, entry] of historyCards) {
+      const metric = entry.metric;
       const hours = parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours;
       // A grid card fetches its own endpoint; it takes no part in the shared history fetch.
-      if (HISTORY_METRICS[metric].grid) { gridLoads.push(loadHistoryData(metric, hours)); continue; }
+      if (HISTORY_METRICS[metric].grid) { gridLoads.push(loadHistoryData(id, hours)); continue; }
       const field = HISTORY_METRICS[metric].sideField || null;
       const key = `${field || ''}|${hours}`;
       if (!groups.has(key)) groups.set(key, { hours, field, cards: [] });
-      groups.get(key).cards.push({ metric, entry, loadSeq: ++entry.loadSeq });
+      groups.get(key).cards.push({ id, entry, loadSeq: ++entry.loadSeq });
     }
     await Promise.all([...groups.values()].map(async ({ hours, field, cards }) => {
       // Top the cached window up from the server (only records newer than it
@@ -1617,10 +1709,10 @@ async function refreshAllHistory() {
       const data = await fetchHistoryData(hours, { force: true, field });
       // A reopened card or a newer load/Refresh owns its own result. Also skip
       // ranges edited while their debounced load is still pending.
-      const current = cards.filter(({ metric, entry, loadSeq }) =>
-        historyCards.get(metric) === entry && entry.loadSeq === loadSeq &&
+      const current = cards.filter(({ id, entry, loadSeq }) =>
+        historyCards.get(id) === entry && entry.loadSeq === loadSeq &&
         (parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours) === hours);
-      await Promise.all(current.map(({ metric }) => loadHistoryData(metric, hours, data)));
+      await Promise.all(current.map(({ id }) => loadHistoryData(id, hours, data)));
     }));
     await Promise.all(gridLoads);
   } catch (err) {
@@ -1642,10 +1734,10 @@ document.getElementById('history-default-time-btn')?.addEventListener('click', (
       defaultHistoryHours = val;
       lsSet('defaultHistoryHours', val);
       // And every open card follows (the shared fetch cache dedupes the request).
-      for (const [metric, entry] of historyCards) {
+      for (const [id, entry] of historyCards) {
         const input = entry.card.querySelector('.history-range-input');
         if (input) input.value = val;
-        loadHistoryData(metric, val);
+        loadHistoryData(id, val);
       }
       saveHistoryCards();
     },

@@ -5,8 +5,8 @@ function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { retu
 function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* not persisted */ } }
 function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) { /* not persisted */ } }
 // A card's name in the saved layout (order, widths): its card id, or
-// history:<metric> for a history card.
-function cardKey(card) { return card.dataset.cardId || `history:${card.dataset.historyMetric}`; }
+// history:<instance> for a history view. Legacy views keep their metric as ID.
+function cardKey(card) { return card.dataset.cardId || `history:${card.dataset.historyInstance || card.dataset.historyMetric}`; }
 // Panels this browser left open, by key: the ⓘ notes, drive test details and
 // folded sections. Reset Layout closes them all (resetSavedViews).
 let openPanels;
@@ -654,7 +654,7 @@ const HISTORY_METRICS = {
 };
 
 // Track active history cards
-const historyCards = new Map(); // metric -> { card, chart }
+const historyCards = new Map(); // instance ID -> { id, metric, card, chart, ... }
 
 // Endpoint discovery: which API endpoints does this backend support?
 let availableEndpoints = null; // null = not yet loaded (assume all available), Set = loaded

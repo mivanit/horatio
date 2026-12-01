@@ -178,8 +178,7 @@ async def _observe_containers_locked(
     async with _alarm_update_lock:
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         events = _apply_container_observation(memory, snapshot, sequence, grace)
-        await asyncio.to_thread(alarm_state._append_events, events)
-        notify.alarm_events(events)
+        await _send_and_record(events)
         alarm_state._alarm_memory = memory
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = snapshot["fetched_at"]
@@ -244,6 +243,28 @@ async def _finish_alarm_update(operation: asyncio.Task[_T]) -> _T:
             core.logger.exception("Alarm update failed while cancellation was pending")
         raise cancelled
     return operation.result()
+
+
+# (source, key, event) already sent while the log could not be written. The
+# memory does not move on then, so later passes rebuild the same events (and
+# write them once the disk recovers); each goes to the phone only once.
+_sent_unwritten: set[tuple[Any, Any, Any]] = set()
+
+
+async def _send_and_record(events: list[dict[str, Any]]) -> None:
+    """Send first, then log: a log that cannot be written (a full disk) must not
+    stop the alarm about it reaching the phone. A write failure still raises, so
+    the caller keeps its memory and the lines are written later, not lost."""
+    ids = [(e.get("source"), e.get("key"), e.get("event")) for e in events]
+    notify.alarm_events([e for e, i in zip(events, ids) if i not in _sent_unwritten])
+    try:
+        await asyncio.to_thread(alarm_state._append_events, events)
+    except OSError as error:
+        if not _sent_unwritten:
+            notify.warn(f"Alarm history cannot be written: {error}")
+        _sent_unwritten.update(ids)
+        raise
+    _sent_unwritten.clear()
 
 
 async def track_alarms_once() -> None:
@@ -354,8 +375,7 @@ async def _observe_plugins_locked(
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         now = time.time()
         events = _apply_plugin_observation(memory, observation)
-        await asyncio.to_thread(alarm_state._append_events, events)
-        notify.alarm_events(events)
+        await _send_and_record(events)
         # Before the save, like the tracker: a failed save must not make the next
         # pass apply this run again and repeat its lines and notifications.
         alarm_state._alarm_memory = memory
@@ -443,8 +463,7 @@ async def _track_alarms_once() -> None:
                 "alarm history: cannot follow the server's own findings"
             )
     events += _observe_plugins(memory, now)
-    await asyncio.to_thread(alarm_state._append_events, events)
-    notify.alarm_events(events)
+    await _send_and_record(events)
     collectors_moved: bool = any(
         memory.get(s, {}).get("ts") != alarm_state._alarm_memory.get(s, {}).get("ts")
         for s in ("state", "sensors")

@@ -78,6 +78,7 @@ body { font-size: 110%; }
 .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
 .history-btn, .history-icon-btn, .history-settings-btn, .refresh-btn,
 .refresh-btn-small, .range-toggle, .mode-toggle-btn, .unit-toggle-btn,
+.history-add-view-btn, .trace-btn,
 .dropdown-picker, .history-settings-popup, .status-tooltip,
 #data-tip-tooltip, #ping-tooltip, .toast {
   border-width: 2px;

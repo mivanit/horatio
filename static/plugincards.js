@@ -110,8 +110,10 @@ function removePluginCard(id) {
   const view = pluginCardViews.get(id);
   if (!view) return;
   const domId = pluginCardDomId(id);
-  // Its open history card goes first: it reads HISTORY_METRICS on every refresh.
-  if (typeof historyCards !== 'undefined' && historyCards.has(domId)) removeHistoryCard(domId);
+  // All of its views go first: each reads HISTORY_METRICS on every refresh.
+  if (typeof historyCards !== 'undefined') for (const [viewId, entry] of historyCards) {
+    if (entry.metric === domId) removeHistoryCard(viewId);
+  }
   delete HISTORY_METRICS[domId];
   pluginCardDestroyCharts(view);
   view.el.remove();

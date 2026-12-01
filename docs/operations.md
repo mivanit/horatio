@@ -94,12 +94,8 @@ the test schedule belongs to smartd or another external scheduler. Dashboard
 that does not change the collector's hardware-temperature alarm policy.
 
 Per-drive polling intervals and explicit smartctl device-type overrides are not
-supported configuration keys. The proposed trial is to determine whether
-those additions are needed for its sleeping drives or controller/USB bridges, and
-whether its existing per-serial overdue thresholds suit its powered-on time.
-No collector policy change is required before that trial. The current command
-skips drives reporting standby; do not replace it with a probing command simply
-to obtain a fresh reading.
+supported configuration keys. The collector skips drives reporting standby; do not
+replace it with a probing command simply to obtain a fresh reading.
 
 ## Optional tools
 

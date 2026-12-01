@@ -91,7 +91,7 @@ body { background-image: radial-gradient(#888880 0.65px, transparent 0.65px); ba
 }
 .card h2 { font-weight: 700; }
 .card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
-.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .history-add-view-btn, .trace-btn {
   border: 1px solid var(--text-primary); background: var(--bg-card); color: var(--text-primary);
   box-shadow: 1px 1px 0 var(--text-primary);
 }

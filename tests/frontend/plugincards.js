@@ -129,10 +129,11 @@ function testPlaceholderThenCardsThenRemoval() {
   assert(help.includes('plugins/nas.sh every 30 s') && help.includes('history (H)') && help.includes('entries.nas'), help);
   assert(view(c, 'nas.q').el.querySelector('.history-btn'));
 
-  c.historyCards.set('plugin-nas.r', {});
+  c.historyCards.set('plugin-nas.r', {metric: 'plugin-nas.r'});
+  c.historyCards.set('plugin-nas.r~extra', {metric: 'plugin-nas.r'});
   c.applyPluginCards(response([okCard()]));
   assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas.q']);
-  assert.deepEqual(c.calls.removedHistory, ['plugin-nas.r'], 'its open history card closes first');
+  assert.deepEqual(c.calls.removedHistory, ['plugin-nas.r', 'plugin-nas.r~extra'], 'all its open history views close first');
   assert(!c.HISTORY_METRICS['plugin-nas.r']);
 }
 

@@ -127,14 +127,14 @@
 .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
 .history-btn, .history-icon-btn, .history-close-btn, .history-refresh-btn,
 .history-settings-btn, .mode-toggle-btn, .refresh-btn, .refresh-btn-small,
-.trace-btn, .unit-toggle-btn, .range-toggle {
+.history-add-view-btn, .trace-btn, .unit-toggle-btn, .range-toggle {
   background: #c0c0c0;
   color: #000;
   border: none;
   box-shadow: var(--bevel-raised);
 }
 .reset-btn:active, .dropdown-trigger:active, .toggle-btn:active,
-.history-btn:active, .history-icon-btn:active, .refresh-btn:active,
+.history-btn:active, .history-icon-btn:active, .history-add-view-btn:active, .refresh-btn:active,
 .range-toggle.active, .mode-toggle-btn.active, .unit-toggle-btn.active {
   box-shadow: var(--bevel-sunken);
 }

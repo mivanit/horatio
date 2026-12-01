@@ -49,6 +49,9 @@ RESTART_WINDOW_SEC = 600
 RESTART_LOOP = 2
 # container ID -> (time, RestartCount) samples within the window.
 _restarts: dict[str, list[tuple[float, int]]] = {}
+# IDs in a crash loop: entered at RESTART_LOOP restarts in the window, left only
+# after a whole window with none, so a loop slower than the window cannot flap.
+_looping: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -352,6 +355,7 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
         "health": health,
         "restart_count": count if type(count) is int and count >= 0 else None,
         "recent_restarts": None,
+        "crash_loop": False,
         **dict.fromkeys(METRICS),
     }
 
@@ -364,6 +368,7 @@ def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
         seen.add(identity)
         if count is None:
             _restarts.pop(identity, None)
+            _looping.discard(identity)
             continue
         samples = [
             s
@@ -372,9 +377,15 @@ def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
         ]
         samples.append((now, count))
         _restarts[identity] = samples
-        row["recent_restarts"] = count - samples[0][1]
+        recent = row["recent_restarts"] = count - samples[0][1]
+        if recent >= RESTART_LOOP:
+            _looping.add(identity)
+        elif recent == 0:
+            _looping.discard(identity)
+        row["crash_loop"] = identity in _looping
     for identity in set(_restarts) - seen:
         del _restarts[identity]
+    _looping.intersection_update(seen)
 
 
 async def _json(client: httpx.AsyncClient, path: str) -> Any:
@@ -451,7 +462,7 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
                 outcome, reason = "violated", "expected container not observed"
             elif row["state"] != "running":
                 outcome, reason = "violated", row["state"]
-            elif (row.get("recent_restarts") or 0) >= RESTART_LOOP:
+            elif row.get("crash_loop"):
                 # Fixed text: a count would change the alarm every round.
                 outcome, reason = "violated", "restarting repeatedly (crash loop)"
             elif row["health"] in {"none", "healthy"}:

@@ -1803,6 +1803,7 @@ a.svc-label:hover { text-decoration: underline; }
 /* Unit toggle button (GB/% toggle for memory metrics) */
 .unit-toggle-btn,
 .mode-toggle-btn,
+.history-add-view-btn,
 .field-select,
 .trace-btn {
   background: var(--border-color);
@@ -1818,6 +1819,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 .unit-toggle-btn:hover,
 .mode-toggle-btn:hover,
+.history-add-view-btn:hover,
 .field-select:hover,
 .trace-btn:hover {
   background: var(--bg-bar);

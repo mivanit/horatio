@@ -86,7 +86,7 @@
   flex: 0 1 auto;
 }
 .card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
-.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .history-add-view-btn, .trace-btn {
   border: 1px solid var(--border-strong); background: linear-gradient(#fffefa, #dedcd1);
   color: var(--text-primary); box-shadow: inset 1px 1px 0 #fff;
 }

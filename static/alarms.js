@@ -344,9 +344,9 @@ async function refreshAlarmSources() {
 }
 async function refreshAlarmViews() {
   const ok = await queueSlowRefresh(refreshAlarmSources);
-  if (typeof historyCards !== 'undefined' && historyCards.has('alarms')) {
-    const entry = historyCards.get('alarms');
-    await loadHistoryData('alarms', Number(entry.card.querySelector('.history-range-input').value) || defaultHistoryHours);
+  if (typeof historyCards !== 'undefined') {
+    await Promise.all([...historyCards].filter(([, entry]) => entry.metric === 'alarms')
+      .map(([id, entry]) => loadHistoryData(id, Number(entry.card.querySelector('.history-range-input').value) || defaultHistoryHours)));
   }
   return ok;
 }

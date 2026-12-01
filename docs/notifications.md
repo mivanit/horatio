@@ -60,8 +60,9 @@ The Lua backend on a router answers that too, so a router can be watched.
 Some changes are never sent:
 
 - Collector and host alarms that were already open when Horatio first started
-  tracking them. Plugin faults and failures of filesystem collection are exceptions:
-  these notify even on their first observation. A plugin fault first seen after a
+  tracking them. Plugin faults, failures of filesystem collection and a root
+  collector that is not reporting are exceptions: these notify even on their
+  first observation. A plugin fault first seen after a
   restart may produce an extra notification rather than risk a silent fault.
 - Value changes, boots, gaps, and closing or reviewing an alarm.
 - A reviewed alarm whose review lapses only because its evidence cannot be read
@@ -114,6 +115,10 @@ without the notifications you asked for.
 - **No retries.** If ntfy cannot be reached, the message is logged in
   `logs/server.log` and dropped. The alarm is still on the dashboard and in
   `logs/events.jsonl`.
+- **A full disk does not stop alarms.** Alarms are sent before they are written
+  to `logs/events.jsonl`. If that file cannot be written, one "Alarm history
+  cannot be written" message is sent, each alarm is sent once, and the lines are
+  written once the disk has room again.
 - **A box cannot report its own death.** Have each box watch the other. If every
   box that could send is down, or the house loses power or internet, you get
   silence, not a message.

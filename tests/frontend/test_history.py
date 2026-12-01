@@ -80,9 +80,9 @@ const resp = (nowMin, records, extra = {}, hours = 24) => ({ ok: true, data: {
 const since = (url) => { const m = url.match(/since=([^&]+)/); return m ? decodeURIComponent(m[1]) : null; };
 const ok = (r) => Promise.resolve(r);
 const deferred = () => { let r; const p = new Promise(res => { r = res; }); return [p, r]; };
-const card = (hours) => {
+const card = (hours, metric = 'cpu') => {
   const range = { value: String(hours) }, container = { innerHTML: '' };
-  return { card: { dataset: { historyId: 'test' }, remove() {},
+  return { metric, card: { dataset: { historyId: 'test' }, remove() {},
     querySelector: selector => selector === '.history-range-input' ? range : container },
     chart: null, loadSeq: 0 };
 };
@@ -215,7 +215,7 @@ const card = (hours) => {
   assert.strictEqual(d.ok, false, 'explicit Refresh reports failed full fallback');
   assert.strictEqual(d.errorType, 'timeout');
   assert.strictEqual(historyCache.get(24), cached, 'failed full fallback does not replace the cache');
-  const fallbackCard = card(24);
+  const fallbackCard = card(24, 'memory');
   fallbackCard.unitType = 'gb';
   historyCards.set('memory', fallbackCard);
   await loadHistoryData('memory', 24);
@@ -264,7 +264,7 @@ const card = (hours) => {
   assert.strictEqual((await joiningUncached).ok, false, 'no cached data means no fallback');
   // 11. Refresh skips a card whose range changed while its fetch was in flight
   //     (the real refreshAllHistory); the others redraw.
-  const cpu = card(24), mem = card(24);
+  const cpu = card(24), mem = card(24, 'memory');
   historyCards.clear(); historyCards.set('cpu', cpu); historyCards.set('memory', mem);
   draws.length = 0;
   const [p4, resolve4] = deferred();
@@ -319,6 +319,29 @@ const card = (hours) => {
       await olderRefresh;
       assert.strictEqual(newCard.chart, freshChart, 'late superseded Refresh cannot overwrite the fresh chart');
     }
+  }
+  // Two views of one family share network work, but own their drawing lifetime.
+  for (const closeFirst of [true, false]) {
+    historyCards.clear(); historyCache.clear(); draws.length = 0;
+    const first = card(24), second = card(24);
+    historyCards.set('cpu', first); historyCards.set('cpu~comparison', second);
+    const [shared, finishShared] = deferred();
+    responder = () => shared;
+    before = calls.length;
+    const firstLoad = loadHistoryData('cpu', 24);
+    const secondLoad = loadHistoryData('cpu~comparison', 24);
+    assert.strictEqual(calls.length - before, 1, 'same-family views share their request');
+    if (closeFirst) removeHistoryCard('cpu');
+    else {
+      first.card.querySelector('.history-range-input').value = '1';
+      responder = () => ok(resp(140, recs(140), {}, 1));
+      await loadHistoryData('cpu', 1);
+    }
+    finishShared(resp(135, recs(135)));
+    await Promise.all([firstLoad, secondLoad]);
+    assert.deepStrictEqual(second.chart.records, recs(135), 'remaining view receives the shared result');
+    if (closeFirst) assert.strictEqual(first.chart, null, 'closed view is not drawn by the late result');
+    else assert.deepStrictEqual(first.chart.records, recs(140), 'changed range keeps its own newer result');
   }
   // 14. A clock rewind expands the window's older edge and can stamp new
   // records before the previous watermark. Refetch in full instead of losing

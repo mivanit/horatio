@@ -1144,3 +1144,39 @@ def test_sleeping_retained_failure_holds_but_does_not_undo_retirement(
     assert key in alarm_state._alarm_memory["state"]["alarms"]
     events = poll(False, passed=True)
     assert any(e["event"] == "cleared" and e["key"] == key for e in events)
+
+
+def test_full_disk_still_pages_once_and_keeps_the_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alarms go to the phone before the log write; while the log cannot be
+    written, rebuilt events are not sent again, and the failure is paged once."""
+    from horatio import alarm_state, alarms, notify
+
+    sent: list[list[str]] = []
+    warned: list[str] = []
+    monkeypatch.setattr(
+        notify, "alarm_events", lambda events: sent.append([e["key"] for e in events])
+    )
+    monkeypatch.setattr(notify, "warn", warned.append)
+    monkeypatch.setattr(alarms, "_sent_unwritten", set())
+    written: list[list[dict[str, Any]]] = []
+    full = [True]
+
+    def append(events: list[dict[str, Any]]) -> None:
+        if full[0]:
+            raise OSError("No space left on device")
+        written.append(events)
+
+    monkeypatch.setattr(alarm_state, "_append_events", append)
+    disk = {"source": "dashboard", "key": "filesystem/x", "event": "raised"}
+    fan = {"source": "dashboard", "key": "fan/cpu", "event": "raised"}
+    for events in ([disk], [disk], [disk, fan]):
+        with pytest.raises(OSError):
+            asyncio.run(alarms._send_and_record(events))
+    assert sent == [["filesystem/x"], [], ["fan/cpu"]]
+    assert len(warned) == 1 and "No space left" in warned[0]
+    full[0] = False
+    asyncio.run(alarms._send_and_record([disk, fan]))
+    assert sent[-1] == [] and written == [[disk, fan]], "written later, not resent"
+    assert not alarms._sent_unwritten

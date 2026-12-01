@@ -231,7 +231,11 @@ def _event_line(
     # to silence, without new persistent bookkeeping. Broken collection is also
     # actionable on startup; its initial observation must not suppress the alert.
     notify_initial = event.get("source") == "plugin_cards" or (
-        event.get("source") == "dashboard" and event.get("key") == "filesystem/checks"
+        event.get("source") == "dashboard"
+        and (
+            event.get("key") == "filesystem/checks"
+            or str(event.get("key")).startswith("collector/")
+        )
     )
     if (
         kind == "raised" and (not event.get("initial") or notify_initial)
@@ -369,6 +373,11 @@ def alarm_events(events: Sequence[dict[str, Any]]) -> None:
     batch = tuple(dict(event) for event in events if _event_line(event) is not None)
     if batch:
         _put(AlarmBatch(batch))
+
+
+def warn(text: str) -> None:
+    """Send one high-priority line about Horatio itself. Never blocks."""
+    _put(Message(HOST, text, 4))
 
 
 def _put(message: Message | AlarmBatch) -> None:

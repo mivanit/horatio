@@ -117,6 +117,7 @@ def test_crash_loop_is_a_fault_but_one_restart_is_not(
 
     settings(monkeypatch)
     monkeypatch.setattr(containers, "_restarts", {})
+    monkeypatch.setattr(containers, "_looping", set())
 
     def outcome(count: int, at: float) -> tuple[str, str]:
         body = inspected(health=None)
@@ -134,7 +135,18 @@ def test_crash_loop_is_a_fault_but_one_restart_is_not(
     assert outcome(7, 90 + containers.RESTART_WINDOW_SEC)[0] == "satisfied"
     # Gone containers are forgotten.
     containers.count_recent_restarts([], 1000)
-    assert containers._restarts == {}
+    assert containers._restarts == {} and containers._looping == set()
+
+    # A crash every 7 minutes leaves only one restart in the 10-minute window
+    # at times; once it is a loop it must stay failing, not flap. Rounds are a
+    # minute apart; the count rises at minutes 7, 14, 21 and 28, then stops.
+    results = {}
+    for minute in range(0, 40):
+        count = 20 + min(minute // 7, 4)
+        results[minute] = outcome(count, 5000 + minute * 60)[0]
+    assert {results[m] for m in range(0, 14)} == {"satisfied"}
+    assert {results[m] for m in range(14, 38)} == {"violated"}  # 2 in 10 min
+    assert results[38] == "satisfied"  # 10 minutes after the last restart
 
 
 @pytest.mark.parametrize("state", ["paused", "exited", "dead", "restarting", "created"])

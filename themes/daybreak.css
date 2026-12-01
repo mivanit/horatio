@@ -94,7 +94,7 @@ body {
 /* The canvas and tables always sit on an opaque surface. */
 .chart-container, .history-chart-container, .table-container { background: var(--bg-card); }
 .card-toolbar button, .reset-btn, .dropdown-trigger, .dropdown-trigger-small, .toggle-btn,
-.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .trace-btn {
+.history-settings-btn, .range-toggle, .mode-toggle-btn, .unit-toggle-btn, .history-add-view-btn, .trace-btn {
   border: 1px solid var(--border-strong);
   background: linear-gradient(#fff, #e7f2f8 48%, #ccdfeb 49%, #e5f0f7);
   color: var(--text-primary);

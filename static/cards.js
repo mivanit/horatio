@@ -21,7 +21,7 @@ const CARD_HELP = {
   zfs: 'Each ZFS pool: health, capacity, scrub age and snapshot freshness. Capacity limits come from zfs_storage in config.json; a pool named in zfs_pools that is missing is an alarm.',
   'ip-info': 'This machine\u2019s LAN and Tailscale addresses, and its public address as api.ipify.org sees it.',
   hardware: 'Everything /api/alarms lists: the root collector\u2019s hardware findings, the server\u2019s own fan and host checks, down service checks (unless the target has "alarm": false), container expectation and collection faults, and plugin cards at warning or critical. Red is critical; orange is a warning, or a source that could not be checked, which is never read as clear. H opens the alarm event log.',
-  containers: 'Docker supplies lifecycle and health; Glances supplies resource readings. Expected names match exactly. Missing means a successful complete inventory did not contain that name; collection failures are unknown. A running container without a health check satisfies its runtime expectation but is not health-tested. Paused, restarting, stopped, starting-health and unhealthy expected containers fail strict checks. Two or more automatic restarts observed within 10 minutes also fail the expectation. Alarms require two bad observations without an intervening good one, after a 60-second Horatio startup grace. Unknown preserves the bad count; recovery requires two consecutive good observations and unknown resets that recovery count. A collection gap over three check intervals resets both counts. State colors show running in green, transitional or unknown states in amber, stopped in muted text, and failures in red; configured expectation failures take precedence. CPU and RAM use the same color scales as Processes. CPU uses one core as 100% and can exceed 100%. RAM excludes inactive file cache when reported. Network and disk rates are bytes per second. Blank readings are unavailable, not zero. Glances may retain stats without a reliable sample timestamp. H shows resource history by Docker ID, so recreations are separate traces. Services independently checks application URLs.',
+  containers: 'Docker supplies lifecycle and health; Glances supplies resource readings. Expected names match exactly. Missing means a successful complete inventory did not contain that name; collection failures are unknown. A running container without a health check satisfies its runtime expectation but is not health-tested. Paused, restarting, stopped, crash-looping and unhealthy expected containers fail strict checks. Health starting reads as starting up: neither good nor bad, until Docker reports healthy or unhealthy. Two or more automatic restarts observed within 10 minutes also fail the expectation. Alarms require two bad observations without an intervening good one, after a 60-second Horatio startup grace. Unknown preserves the bad count; recovery requires two consecutive good observations and unknown resets that recovery count. A collection gap over three check intervals resets both counts. State colors show running in green, transitional or unknown states in amber, stopped in muted text, and failures in red; configured expectation failures take precedence. CPU and RAM use the same color scales as Processes. CPU uses one core as 100% and can exceed 100%. RAM excludes inactive file cache when reported. Network and disk rates are bytes per second. Blank readings are unavailable, not zero. Glances may retain stats without a reliable sample timestamp. H shows resource history by Docker ID, so recreations are separate traces. Services independently checks application URLs.',
   services: 'Each http_targets URL in config.json: up or down at the last check, its response time, and uptime over 1 hour, 24 hours and 7 days. A down target is also an alarm unless it has "alarm": false. H opens the outage grid.',
   mail: 'Newest local system-mail subjects. Read full messages with mail(1) on the server. Mail is separate from hardware alarms.',
   disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
@@ -179,15 +179,18 @@ function renderContainers() {
   if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
   const content = rows.map(row => {
     const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
+    // Docker keeps the last health status after a container stops; it is only
+    // current while the container runs.
+    const health = row.state === 'running' ? row.health : 'none';
     const state = !known ? 'unknown' : row.missing ? 'missing' : row.state +
-      (row.health === 'starting' ? ' · starting up' : row.health !== 'none' ? ` · ${row.health}` : '');
+      (health === 'starting' ? ' · starting up' : health !== 'none' ? ` · ${health}` : '');
     // State colors describe every discovered container; expectation faults
     // take precedence (for example, a paused container required to be running).
     const cls = !known ? 'text-warning'
-      : expectation?.outcome === 'violated' || row.state === 'dead' || row.health === 'unhealthy' ? 'text-error'
+      : expectation?.outcome === 'violated' || row.state === 'dead' || health === 'unhealthy' ? 'text-error'
       : expectation?.outcome === 'unknown' || row.missing ? 'text-warning'
       : row.state === 'exited' ? 'container-state-inactive'
-      : row.state === 'running' && ['none', 'healthy'].includes(row.health) ? 'text-success'
+      : row.state === 'running' && ['none', 'healthy'].includes(health) ? 'text-success'
       : 'text-warning';
     const measured = known && !row.missing && row.state === 'running' && data.metrics_status === 'ok';
     const cpu = measured && Number.isFinite(row.cpu_percent) ? `${row.cpu_percent.toFixed(1)}%` : '--';

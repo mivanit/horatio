@@ -3128,6 +3128,9 @@ function testContainerCard() {
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, health: 'starting'}], expected: []}});
   context.renderContainers();
   assert(html().includes('class="text-warning">running · starting up'), 'health starting reads as starting up');
+  Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state: 'exited', health: 'unhealthy'}], expected: []}});
+  context.renderContainers();
+  assert(html().includes('class="container-state-inactive">exited<'), 'a stopped container shows no leftover health');
   context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
   context.renderContainers();
   assert(html().includes('class="text-error">paused'), 'an expectation failure overrides the normal paused color');
@@ -3389,7 +3392,7 @@ async function testPowerHistoryPerRecord() {
   // user's hidden selection to the other sensor key.
   mixedTemps.setDatasetVisibility(2, false);
   const box = { innerHTML: '' };
-  const entry = { chart: mixedTemps, loadSeq: 0,
+  const entry = { metric: 'temps', chart: mixedTemps, loadSeq: 0,
     card: { dataset: { historyId: 'temps' }, querySelector: () => box } };
   context.historyCards = new Map([['temps', entry]]);
   evaluate(context, between(app, 'function applyHistoryRangeVisibility', '// Remove a history card'));
@@ -3429,6 +3432,11 @@ async function testHistoryCapabilities() {
   await context.fetchEndpointList();
   context.showAllHistory();
   assert.deepEqual(calls, metrics, 'Show All follows the backend inventory, including derived metrics');
+  calls.length = 0;
+  context.historyCards.set('cpu~comparison', { metric: 'cpu' });
+  context.showAllHistory();
+  assert.deepEqual(calls, metrics.filter(metric => metric !== 'cpu'), 'Show All keeps an extra view without creating a primary duplicate');
+  context.historyCards.clear();
   assert(!context.historyMetricAvailable('cpu_freq') && !context.historyMetricAvailable('processes'));
   const unavailable = context.historyErrorHTML('unavailable');
   assert(unavailable.includes('does not provide') && !unavailable.includes('Could not reach') && !unavailable.includes('retry'));
@@ -3625,10 +3633,10 @@ async function testAlarmHistory() {
   assert(context.alarmHistoryHTML(entry, 800).includes('No concerns reported'), 'unkeyed findings do not persist beyond their snapshot');
 
   let handler, recordings = 0;
-  const opened = [], closed = [], cards = new Map();
+  const opened = [], closed = [], focused = [], cards = new Map();
   const clickContext = vm.createContext({ document: { querySelector: () => ({ addEventListener: (_, cb) => { handler = cb; } }) },
     historyCards: cards, fetch: () => { recordings++; return Promise.resolve(); },
-    createHistoryCard: metric => { opened.push(metric); cards.set(metric, {}); },
+    createHistoryCard: metric => { opened.push(metric); cards.set(metric, {metric, card: {querySelector: () => ({focus: () => focused.push(metric)}), scrollIntoView() {}}}); },
     removeHistoryCard: metric => { closed.push(metric); cards.delete(metric); }, saveHistoryCards() {} });
   clickContext.historyMetricAvailable = () => true;
   evaluate(clickContext, between(app, 'function updateHistoryButtons', '// Set up global history controls'));
@@ -3650,10 +3658,11 @@ async function testAlarmHistory() {
   clickButton(textButton);
   assert.deepEqual(opened, ['alarms'], 'the rendered Hardware history button opens its card');
   clickButton(textButton);
-  assert.deepEqual(closed, ['alarms'], 'clicking again closes its card');
+  assert.deepEqual(closed, [], 'H never closes comparison views');
+  assert.deepEqual(focused, ['alarms'], 'clicking again focuses its card');
   const index = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
   clickButton(index.match(/<button[^>]*data-history-metric="alarms"[^>]*>/)[0]);
-  assert.deepEqual(opened, ['alarms', 'alarms'], 'the header H button still opens alarm history');
+  assert.deepEqual(opened, ['alarms'], 'the header H focuses the same alarm history');
   assert.equal(recordings, 0, 'neither alarm history button records a metric sample');
   clickButton(index.match(/<button[^>]*data-history-metric="cpu"[^>]*>/)[0]);
   assert.equal(opened.at(-1), 'cpu');
@@ -3662,7 +3671,7 @@ async function testAlarmHistory() {
   clickButton(filesystemButton);
   assert.equal(opened.at(-1), 'drive-usage', 'filesystem/dataset history opens directly');
   clickButton(filesystemButton);
-  assert.equal(closed.at(-1), 'drive-usage');
+  assert.equal(focused.at(-1), 'drive-usage');
   clickButton(index.match(/<button[^>]*data-history-metric="physical-drives"[^>]*>/)[0]);
   assert.equal(opened.at(-1), 'physical-drives', 'one primary drive history');
   assert(!index.includes('data-history-metric="physical-drive-fill"') && !index.includes('data-history-options='));
@@ -3672,7 +3681,7 @@ async function testAlarmHistory() {
 async function testAlarmHistoryRefresh() {
   const loads = [], rendered = [];
   const box = { innerHTML: '', clientWidth: 800 };
-  const entry = { loadSeq: 0, card: { dataset: {}, querySelector: () => box } };
+  const entry = { metric: 'alarms', loadSeq: 0, card: { dataset: {}, querySelector: () => box } };
   const context = vm.createContext({ historyCards: new Map([['alarms', entry]]),
     HISTORY_METRICS: { alarms: { grid: '/api/alarms/history' } },
     safeFetch: url => new Promise(resolve => loads.push({ url, resolve })),
@@ -3866,8 +3875,14 @@ function testFailingPluginNotClear() {
 }
 
 async function testPostActionRefreshQueue() {
-  const h = historySettingsContext(), applied = [], rendered = [], errors = [];
+  const h = historySettingsContext(), applied = [], rendered = [], errors = [], historyLoads = [];
   Object.assign(h.context, { dataCache: {},
+    historyCards: new Map([
+      ['alarms', { metric: 'alarms', card: { querySelector: () => ({ value: '24' }) } }],
+      ['alarms~comparison', { metric: 'alarms', card: { querySelector: () => ({ value: '6' }) } }],
+      ['cpu', { metric: 'cpu' }],
+    ]),
+    loadHistoryData: (id, hours) => { historyLoads.push([id, hours]); },
     updateCache: (key, data) => applied.push([key, data]),
     guard: (id, callback) => { try { callback(); } catch (error) { errors.push(id); } },
     renderHardware: () => { throw new Error('one renderer failed'); },
@@ -3890,6 +3905,7 @@ async function testPostActionRefreshQueue() {
   assert.deepEqual(plain(applied.filter(([key]) => key === 'alarms').map(([, data]) => data)), ['old', { active: ['new'] }]);
   assert.deepEqual(rendered, ['drives', 'zfs'], 'post-action observation refreshes sibling storage cards even if Hardware throws');
   assert.deepEqual(errors, ['hardware']);
+  assert.deepEqual(historyLoads, [['alarms', 24], ['alarms~comparison', 6]], 'an alarm action refreshes every alarm view at its own range');
 }
 
 async function testAlarmRetirement() {
@@ -4077,7 +4093,7 @@ function testSavedHistoryCards() {
     lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
     historyCards: new Map(), defaultHistoryHours: 24, HISTORY_METRICS: metrics,
     historyMetricAvailable: metric => Object.hasOwn(metrics, metric),
-    createHistoryCard: (metric, hours, saved) => { opened.push([metric, hours, plain(saved)]); context.historyCards.set(metric, entry(hours)); },
+    createHistoryCard: (metric, hours, saved, {id}) => { opened.push([metric, hours, plain(saved), id]); context.historyCards.set(id, entry(hours, {}, {metric})); },
   });
   evaluate(context, between(app, '// The open history cards and their settings', '// Set up history button handlers'));
   const saved = () => JSON.parse(store.historyCards);
@@ -4087,11 +4103,11 @@ function testSavedHistoryCards() {
   context.restoreHistoryCards();
   assert.deepEqual(opened.map(([metric, hours]) => [metric, hours]), [['cpu', 6], ['memory', 24], ['temps', 8760]],
     'saved cards reopen with their range (a bad one clamped or the default); a plugin card waits');
-  assert.deepEqual(opened[0][2], { hours: 6, unit: 'percent', mode: '' }, 'with their settings');
-  context.historyCards.set('temps', entry(12, { min: true, max: false }, { mode: 'avg' }));
+  assert.deepEqual(opened[0][2], { metric: 'cpu', hours: 6, unit: 'percent', mode: '' }, 'with their settings');
+  context.historyCards.set('temps', entry(12, { min: true, max: false }, { metric: 'temps', mode: 'avg' }));
   context.saveHistoryCards();
   assert.deepEqual(Object.keys(saved()).sort(), ['cpu', 'memory', 'plugin-nas.q', 'temps'], 'the waiting card stays saved');
-  assert.deepEqual(saved().temps, { hours: 12, unit: 'percent', mode: 'avg', min: true, max: false });
+  assert.deepEqual(saved().temps, { metric: 'temps', hours: 12, unit: 'percent', mode: 'avg', min: true, max: false });
 
   metrics['plugin-nas.q'] = {};
   opened.length = 0;
@@ -4104,7 +4120,25 @@ function testSavedHistoryCards() {
   context.historyCards.delete('plugin-nas.q');
   delete metrics['plugin-nas.q'];
   context.saveHistoryCards();
-  assert.deepEqual(saved()['plugin-nas.q'], { hours: 48, unit: 'percent', mode: '' }, 'a plugin card that went away still has its card saved');
+  assert.deepEqual(saved()['plugin-nas.q'], { metric: 'plugin-nas.q', hours: 48, unit: 'percent', mode: '' }, 'a plugin card that went away still has its card saved');
+
+  context.historyCards.clear();
+  opened.length = 0;
+  store.historyCards = JSON.stringify({
+    cpu: { hours: 6 }, 'cpu~comparison': { metric: 'cpu', hours: 48 },
+    'plugin-nas.q~comparison': { metric: 'plugin-nas.q', hours: 72 },
+    'memory~wrong': { metric: 'cpu', hours: 1 }, 'cpu~<invalid>': { metric: 'cpu', hours: 1 },
+  });
+  context.restoreHistoryCards();
+  assert.deepEqual(opened.map(([metric, hours, , id]) => [metric, hours, id]),
+    [['cpu', 6, 'cpu'], ['cpu', 48, 'cpu~comparison']], 'legacy and extra views restore separately; malformed identities are ignored');
+  context.saveHistoryCards();
+  assert.deepEqual(Object.keys(saved()).sort(), ['cpu', 'cpu~comparison', 'plugin-nas.q~comparison'], 'an unavailable extra view stays saved');
+  metrics['plugin-nas.q'] = {};
+  opened.length = 0;
+  context.restoreHistoryCards();
+  assert.deepEqual(opened.map(([metric, hours, , id]) => [metric, hours, id]),
+    [['plugin-nas.q', 72, 'plugin-nas.q~comparison']], 'extra plugin view restores with its original identity when available');
 
   for (const bad of ['[1, 2]', '{', 'null']) {
     store.historyCards = bad;
@@ -4123,7 +4157,7 @@ function testGlobalHistoryRangeSaved() {
     defaultHistoryHours: 24, HISTORY_TIME_RANGES: [], HISTORY_METRICS: { cpu: {}, mem: {} },
     historyMetricAvailable: () => true, loadHistoryData() {},
     historyCards: new Map(['cpu', 'mem'].map((metric, i) => [metric, {
-      card: { querySelector: selector => selector === '.history-range-input' ? inputs[i] : null },
+      metric, card: { querySelector: selector => selector === '.history-range-input' ? inputs[i] : null },
       unitType: 'percent', mode: '',
     }])),
     document: { getElementById: () => ({ addEventListener: (_, callback) => { click = callback; } }) },

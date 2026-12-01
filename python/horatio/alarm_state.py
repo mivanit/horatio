@@ -325,12 +325,33 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
         host, summary, status = _cached_host_checks()
     host = host.merge(system.filesystem_capacity_findings())
     items: list[dict[str, Any]] = [*hw["alarm_items"], *host.alarms]
+    checked: list[str] = [*hw["checked"], *host.checked]
+    # A stopped or broken root collector means SMART, RAID, failed units and the
+    # BMC log are no longer watched: an alarm, not just a yellow card.
+    for source, path, stale_sec, unit in (
+        ("state", system.STATE_PATH, system.STATE_STALE_SEC, "horatio-collect"),
+        ("sensors", system.SENSORS_PATH, system.SENSORS_STALE_SEC, "horatio-sensors"),
+    ):
+        snapshot = system._get_storage_health(path, stale_sec)
+        status = snapshot.get("status")
+        key = f"collector/{source}"
+        if status == "ok":
+            checked.append(key)
+        elif status != "missing" or _collector_expected(source, snapshot):
+            items.append(
+                {
+                    "key": key,
+                    "text": f"Root collector {unit} is not reporting ({status});"
+                    f" is {unit}.timer running?",
+                    "severity": "critical",
+                }
+            )
     return {
         "status": status,
         "zfs": summary,
         "alarms": [item["text"] for item in items],
         "alarm_items": items,
-        "checked": [*hw["checked"], *host.checked],
+        "checked": checked,
         "partial": host.partial,
         "notes": [*hw.get("notes", []), *host.notes],
     }

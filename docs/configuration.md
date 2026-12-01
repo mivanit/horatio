@@ -737,6 +737,19 @@ selections (legend clicks) are not saved. Cards in the same grid row share a hei
 The title and current values occupy the row beneath it. Source snapshot ages
 remain separate from refresh age. Info contains explanations.
 
+Use **+ view** on a history card to open another view beside it in the card order.
+Choose another measurement, or the same one to compare time ranges. The new view
+copies the source's range and width; each view has its own measurement, range,
+trace selection, refresh and close controls. Views stack on phones. The browser
+remembers each view separately, including its position, width and Info panel;
+existing saved history layouts keep their settings when upgraded.
+
+**H** opens a history view or focuses an existing one for that card. **Show All**
+opens one default view for each available family that has none open; **Hide All**
+closes every view. A history card's refresh updates that view; the toolbar's
+history refresh updates all of them. Numeric views with the same range and
+history field share a request.
+
 History axes switch from GiB to TiB when the visible maximum exceeds 2 TiB
 (GB to TB above 2 TB for decimal-unit series), using round tick spacing in the
 displayed unit. Only axis presentation changes; tooltips retain the original

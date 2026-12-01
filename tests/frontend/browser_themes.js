@@ -212,10 +212,90 @@ async function main() {
     return !entry.chart && legend.hidden && !legend.children.length;
   })()`), 'empty history removes stale trace controls');
   await evaluate("loadHistoryData('containers', 120)");
+  // Multiple views use independent IDs/settings but share the container fetch.
+  await evaluate(`(() => {
+    const entry = historyCards.get('containers');
+    if (entry.card.querySelector('.card-width-btn').getAttribute('aria-pressed') === 'true') entry.card.querySelector('.card-width-btn').click();
+    entry.card.querySelector('.history-add-view-btn').click();
+  })()`);
+  await waitFor("!!document.querySelector('.dropdown-picker')", 'add-view picker');
+  await evaluate("[...document.querySelectorAll('.dropdown-picker-item')].find(b => b.textContent.includes('RAM (GiB)')).click()");
+  await waitFor("[...historyCards.values()].filter(e => e.metric === 'containers' && e.chart).length === 2", 'CPU and RAM views');
+  const ramViewId = await evaluate("[...historyCards.values()].find(e => e.metric === 'containers' && e.id !== 'containers').id");
+  const ramView = `historyCards.get(${JSON.stringify(ramViewId)})`;
+  assert(await evaluate(`(() => {
+    const cpu = historyCards.get('containers'), ram = ${ramView};
+    return cpu.unitType === 'cpu_percent' && ram.unitType === 'memory_gib'
+      && cpu.card.nextElementSibling === ram.card && ram.card.querySelector('.history-range-input').value === '120'
+      && cardWidthChoices[cardKey(ram.card)] === false && cpu.chart !== ram.chart
+      && cpu.card.querySelector('canvas').id !== ram.card.querySelector('canvas').id
+      && ram.card.querySelector('h2').textContent.includes('RAM (GiB)');
+  })()`), 'new view copies range/width and has its own chart, title and identity');
+  assert.equal(await evaluate(`(async () => {
+    const previous = window.fetch, calls = [];
+    window.fetch = (url, ...args) => { if (String(url).includes('/api/history/field/containers?')) calls.push(url); return previous(url, ...args); };
+    try { await refreshAllHistory(); return calls.length; }
+    finally { window.fetch = previous; }
+  })()`), 1, 'Refresh All fetches matching container views once');
+  assert(await evaluate(`(async () => {
+    const cpu = historyCards.get('containers'), ram = ${ramView}, chart = cpu.chart;
+    ram.card.querySelector('[data-traces=none]').click();
+    const independent = cpu.chart.data.datasets.some((_, i) => cpu.chart.isDatasetVisible(i));
+    await refreshHistoryCard(ram.id);
+    return independent && cpu.chart === chart && ram.chart.data.datasets.every((_, i) => !ram.chart.isDatasetVisible(i));
+  })()`), 'trace choices and per-card refresh do not affect the other view');
+  await evaluate(`(() => {
+    const ram = ${ramView}, range = ram.card.querySelector('.history-range-input');
+    range.value = '6'; range.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor(`${ramView}.chart.options.scales.x.max - ${ramView}.chart.options.scales.x.min === 6 * 3600000`, 'independent six-hour range');
+  assert.equal(await evaluate("historyCards.get('containers').card.querySelector('.history-range-input').value"), '120');
+  checkLayout(await layout(), 'multiple mobile history views');
+  await evaluate(`(() => {
+    const ram = ${ramView}, cpu = historyCards.get('containers');
+    cpu.card.before(ram.card); saveCardOrder();
+    ram.card.querySelector('.card-info-btn').click();
+    // Read a genuine old-format primary view alongside a new extra view.
+    const saved = JSON.parse(localStorage.getItem('historyCards'));
+    delete saved.containers.metric;
+    localStorage.setItem('historyCards', JSON.stringify(saved));
+  })()`);
+  const beforeViewsReload = pageLoads;
+  await command('Page.reload');
+  await waitFor(() => pageLoads > beforeViewsReload, 'multi-view reload');
+  await waitFor(`!!historyCards.get('containers')?.chart && !!${ramView}?.chart`, 'restored independent views');
+  assert(await evaluate(`(() => {
+    const cpu = historyCards.get('containers'), ram = ${ramView};
+    return ram.card.nextElementSibling === cpu.card && cpu.unitType === 'cpu_percent' && ram.unitType === 'memory_gib'
+      && cpu.card.querySelector('.history-range-input').value === '120' && ram.card.querySelector('.history-range-input').value === '6'
+      && cardWidthChoices[cardKey(cpu.card)] === false && cardWidthChoices[cardKey(ram.card)] === false
+      && !ram.card.querySelector('.card-info-panel').hidden && cpu.card.querySelector('.card-info-panel').hidden;
+  })()`), 'legacy and extra views retain order, width, ranges, fields and independent Info state');
+  await evaluate(`(() => {
+    const ram = ${ramView}, key = cardKey(ram.card), field = ram.card.querySelector('.field-select');
+    window.comparisonKey = key;
+    field.value = 'cpu_percent'; field.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor(`${ramView}.card.querySelector('h2').textContent.includes('CPU (%)')`, 'updated view title');
+  assert(await evaluate(`${ramView}.id === ${JSON.stringify(ramViewId)} && cardKey(${ramView}.card) === window.comparisonKey`), 'changing view does not change layout identity');
+  await evaluate("historyCards.get('containers').card.querySelector('.history-close-btn').click()");
+  await evaluate("document.querySelector('button[data-history-metric=containers]').click()");
+  assert(await evaluate(`!historyCards.has('containers') && [...historyCards.values()].filter(e => e.metric === 'containers').length === 1
+    && document.activeElement === ${ramView}.card.querySelector('h2')
+    && document.querySelector('button[data-history-metric=containers]').classList.contains('active')`), 'H focuses the remaining view without closing it or creating another');
+  await evaluate(`${ramView}.card.querySelector('.history-close-btn').click()`);
+  assert(await evaluate("!document.querySelector('button[data-history-metric=containers]').classList.contains('active')"), 'H stays active until the final view closes');
+  await evaluate("createHistoryCard('containers', 120)");
   await evaluate("createHistoryCard('physical-drives', 24)");
   await waitFor("!!historyCards.get('physical-drives')?.chart", 'physical drive numeric history');
   await evaluate("(() => { const s = historyCards.get('physical-drives').card.querySelector('.field-select'); s.value = 'power_state'; s.dispatchEvent(new Event('change')); })()");
   await waitFor("!!historyCards.get('physical-drives').card.querySelector('.svc-cell-asleep, .svc-cell-mixed')", 'drive sleep observations');
+  const driveViewId = await evaluate(`(async () => {
+    const entry = await addHistoryView('physical-drives', historyViewOptions('physical-drives').find(v => v.unit === 'temperature_c'));
+    return entry.id;
+  })()`);
+  assert(await evaluate(`historyCards.get('physical-drives').hasGrid && !!historyCards.get(${JSON.stringify(driveViewId)}).chart`), 'drive sleep grid and numeric temperature view can coexist');
+  await evaluate(`removeHistoryCard(${JSON.stringify(driveViewId)}); saveHistoryCards()`);
   assert(await evaluate("!historyCards.get('physical-drives').chart && [...historyCards.get('physical-drives').card.querySelectorAll('.trace-btn')].every(b => b.hidden)"), 'state view replaces chart and hides numeric trace controls');
   await evaluate("historyCards.get('physical-drives').card.scrollIntoView({block: 'start'})");
   await settle();
@@ -408,6 +488,13 @@ async function main() {
 
     await evaluate("createHistoryCard('cpu')");
     await waitFor("historyCards.get('cpu')?.chart?.data.datasets.some(ds => ds.data.some(Number.isFinite))", 'history values');
+    assert(await evaluate(`(() => {
+      const card = historyCards.get('cpu').card;
+      const add = getComputedStyle(card.querySelector('.history-add-view-btn'));
+      const trace = getComputedStyle(card.querySelector('.trace-btn'));
+      return ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'borderWidth', 'boxShadow']
+        .every(property => add[property] === trace[property]);
+    })()`), theme + ': Add view follows the history button styling');
     const focus = await evaluate(`(() => {
       const el = historyCards.get('cpu').card.querySelector('.history-range-input');
       el.focus(); const style = getComputedStyle(el);

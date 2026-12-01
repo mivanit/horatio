@@ -251,3 +251,40 @@ def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
         )
     assert known == {}
     assert events[0]["event"] == "cleared"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected", "alarmed"),
+    [
+        ("ok", True, False),
+        ("stale", True, True),
+        ("error", True, True),
+        ("missing", True, True),  # installed (or seen before) but no snapshot
+        ("missing", False, False),  # never installed, or uninstalled on purpose
+    ],
+)
+def test_a_root_collector_that_stops_reporting_is_an_alarm(
+    monkeypatch: pytest.MonkeyPatch, status: str, expected: bool, alarmed: bool
+) -> None:
+    from horatio import alarm_state, notify, system
+
+    monkeypatch.setattr(
+        alarm_state, "get_hw_sensors", lambda: {"alarm_items": [], "checked": []}
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path, stale: {"status": status if path == system.STATE_PATH else "ok"},
+    )
+    monkeypatch.setattr(alarm_state, "_collector_expected", lambda *a: expected)
+    found: dict[str, Any] = alarm_state.server_findings()
+    keys = [item["key"] for item in found["alarm_items"]]
+    assert keys == (["collector/state"] if alarmed else [])
+    assert "collector/sensors" in found["checked"]
+    assert ("collector/state" in found["checked"]) == (status == "ok")
+    if alarmed:
+        assert found["alarm_items"][0]["severity"] == "critical"
+        # Sent even when already broken at startup, like filesystem/checks.
+        event = {**found["alarm_items"][0], "source": "dashboard"}
+        event.update(event="raised", initial=True)
+        assert notify.alarm_message("box", [event]) is not None
