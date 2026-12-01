@@ -169,12 +169,15 @@ local function build_record()
     -- Temperature
     local sensors = metrics.sensors()
     if #sensors > 0 then
-        local temps = {}
+        local temps, voltage, voltage_labels = {}, {}, {}
         local ambiguous = false
         for _, s in ipairs(sensors) do
             if s.type == "temperature_core" then
                 if s.key == false then ambiguous = true
                 else temps[s.key or s.label] = s.value end
+            elseif s.type == "voltage" and s.key then
+                voltage[s.key] = s.value
+                voltage_labels[s.key] = s.label
             end
         end
         -- Report at recording frequency, not on every live sensor request.
@@ -182,6 +185,10 @@ local function build_record()
             io.stderr:write("[dashboard] temperature history: some sensors lack a unique stable identity; live readings remain available\n")
         end
         if next(temps) then record.temps = temps end
+        if next(voltage) then
+            record.voltage = voltage
+            record.voltage_labels = voltage_labels
+        end
     end
 
     -- Load

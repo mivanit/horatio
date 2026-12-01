@@ -7,10 +7,10 @@ if you want one, a login MOTD script) only read:
 | Script | Every | Writes | What |
 |---|---|---|---|
 | `health-collect.sh` | 15 min | `/var/lib/horatio/state.json` | SMART per drive (serial, model, kind, size, temperature, verdict, SAS grown defects, what it holds), md arrays, EDAC counters, BMC event log (memory events + hardware faults), backup timer, failed units, journal errors, and the `alarms` / `info` lists |
-| `health-sensors.sh` | 60 s | `/var/lib/horatio/sensors.json` | fans, chassis temperatures, PSU amps + BMC watts (IPMI), CPU and DRAM watts per socket (Intel RAPL), per-GPU core and memory temperature, the driver's thermal limits, thermal slowdown state and counters, ECC (`nvidia-smi`), and their `alarms`. Power rows carry `unit` (W/A/V) and `total` (true for the BMC's whole-machine reading: Dell "Pwr Consumption", or a name with "System Power" / "Total Power"), so no consumer guesses from names |
+| `health-sensors.sh` | 60 s | `/var/lib/horatio/sensors.json` | fans, chassis temperatures, voltage, PSU amps + BMC watts (IPMI), CPU and DRAM watts per socket (Intel RAPL), per-GPU core and memory temperature, the driver's thermal limits, thermal slowdown state and counters, ECC (`nvidia-smi`), and their `alarms`. Power rows carry `unit` (W/A/V) and `total` (true for the BMC's whole-machine reading: Dell "Pwr Consumption", or a name with "System Power" / "Total Power"), so no consumer guesses from names |
 
 The collectors read only what needs root. Everything world-readable is read by the dashboard
-itself: Linux hwmon temperatures, fans and power (`hwmon.py`, served as `/api/4/sensors`), and
+itself: Linux hwmon temperatures, fans, power and voltage (`hwmon.py`, served as `/api/4/sensors`), and
 the fan alarms from config.json `fans`, served in `/api/alarms` and shown on the
 Alarms card next to the collectors' alarms.
 
@@ -60,7 +60,7 @@ remain usable, and a separate whole-machine reading does not need this sum.
 - A backup timer to watch, or `"backup_timer": null` in the config.
 
 Cost: the 15-min run is a few seconds of mostly waiting (SMART answers come from the drive's
-controller, a sleeping drive is left asleep); the 60 s run is three BMC table walks, a 1 s
+controller, a sleeping drive is left asleep); the 60 s run is four BMC table walks, a 1 s
 RAPL sample and two `nvidia-smi` reads, ~0 CPU.
 
 ## Config: `/etc/horatio/config.json`

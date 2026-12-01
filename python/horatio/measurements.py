@@ -64,12 +64,13 @@ def reading(
 
 def hwmon(row: dict[str, Any], boot: str) -> dict[str, Any] | None:
     kind = row.get("type")
-    if kind not in ("temperature_core", "fan_speed", "power"):
+    if kind not in ("temperature_core", "fan_speed", "power", "voltage"):
         return None
     metric, unit = {
         "temperature_core": ("temps", "C"),
         "fan_speed": ("fans", "RPM"),
         "power": ("power", "W"),
+        "voltage": ("voltage", "V"),
     }[kind]
     label = str(row.get("label", "Unknown"))
     identity = row.get("id")
@@ -96,7 +97,12 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
     if snapshot.get("status") != "ok":
         return []
     rows = []
-    for metric, unit in (("temps", "C"), ("fans", "RPM"), ("power", "W")):
+    for metric, unit in (
+        ("temps", "C"),
+        ("fans", "RPM"),
+        ("power", "W"),
+        ("voltage", "V"),
+    ):
         for row in snapshot.get(metric) or []:
             if not isinstance(row, dict):
                 continue

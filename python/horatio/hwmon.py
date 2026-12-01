@@ -1,4 +1,4 @@
-"""Hardware sensors (temperatures, fans, power) read straight from Linux hwmon sysfs.
+"""Hardware sensors (temperatures, fans, power, voltage) from Linux hwmon sysfs.
 
 Every file read here is world-readable, so the unprivileged dashboard does this itself;
 the root collectors keep only what needs root (IPMI, RAPL energy counters, SMART).
@@ -38,6 +38,7 @@ THERMAL_ROOT: Final[str] = "/sys/class/thermal"
 TEMP: Final[str] = "temperature_core"  # Glances' type names, kept for the frontend
 FAN: Final[str] = "fan_speed"
 POWER: Final[str] = "power"
+VOLTAGE: Final[str] = "voltage"
 
 # A reading outside this range is a disconnected or faulty input (nct6775 AUXTIN pins
 # read -128 or 127.5, some chips 255), never a real component temperature.
@@ -55,7 +56,7 @@ POWER_DRIVERS: Final[dict[str, dict[str, Any]]] = {
     "amdgpu": {"label": "GPU (amdgpu)", "total": False},
 }
 
-_NUMBERED: Final[re.Pattern[str]] = re.compile(r"^(temp|fan|power)(\d+)_")
+_NUMBERED: Final[re.Pattern[str]] = re.compile(r"^(temp|fan|power|in)(\d+)_")
 
 
 def _read(path: Path) -> str | None:
@@ -447,12 +448,58 @@ def _fans_and_power(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _voltages(root: Path) -> list[dict[str, Any]]:
+    """Read millivolt inputs, including battery and USB-C power-supply hwmons.
+
+    A motherboard input can be a raw divider-pin voltage. Preserve the driver's
+    label or chip/channel name; never infer a rail or apply invented scaling.
+    """
+    rows: list[dict[str, Any]] = []
+    taken: set[str] = set()
+    for hwmon in sorted(root.glob("hwmon*"), key=_device_key):
+        chip = _chip_name(hwmon)
+        if chip is None:
+            continue
+        seen: set[int] = set()
+        for attr_dir in (hwmon, hwmon / "device"):
+            for n in _numbered(attr_dir, "in"):
+                if n in seen or not (attr_dir / f"in{n}_input").exists():
+                    continue
+                seen.add(n)
+                value = _number(attr_dir / f"in{n}_input", 1000)
+                if (
+                    value is not None
+                    and not math.isfinite(value)
+                    or _read(attr_dir / f"in{n}_fault") == "1"
+                    or _read(attr_dir / f"in{n}_enable") == "0"
+                ):
+                    value = None
+                label = _read(attr_dir / f"in{n}_label") or f"{chip} in{n}"
+                rows.append(
+                    {
+                        "type": VOLTAGE,
+                        "label": _unique(label, taken),
+                        "id": _channel_id(hwmon, chip, f"in{n}"),
+                        "value": value,
+                        "unit": "V",
+                        "warning": None,
+                        "critical": None,
+                        "chip": chip,
+                    }
+                )
+    return rows
+
+
 def read_sensors(
     root: str | Path = HWMON_ROOT, thermal_root: str | Path = THERMAL_ROOT
 ) -> list[dict[str, Any]]:
-    """All temperature, fan and power rows. Never raises for a bad sensor; an
+    """All temperature, fan, power and voltage rows. Never raises for a bad sensor; an
     unreadable root gives an empty list."""
-    return _temperatures(Path(root), Path(thermal_root)) + _fans_and_power(Path(root))
+    return (
+        _temperatures(Path(root), Path(thermal_root))
+        + _fans_and_power(Path(root))
+        + _voltages(Path(root))
+    )
 
 
 # ---- fan rules -------------------------------------------------------------------

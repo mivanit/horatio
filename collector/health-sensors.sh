@@ -1,6 +1,6 @@
 #!/bin/bash
 # health-sensors.sh -- root-only snapshot of the FAST sensors (fans, chassis
-# temperatures, power) for the dashboard, once a minute. health-collect.sh does
+# temperatures, power, voltage) for the dashboard, once a minute. health-collect.sh does
 # the slow, heavy things (SMART, SEL, journal) every 15 minutes; this one exists
 # because a power bar or fan chart that is 15 minutes old is useless, and the web
 # process must never have root to read IPMI itself.
@@ -14,7 +14,7 @@
 # as unknown, not clear) and by the MOTD script, alongside state.json's.
 #
 # Sources:
-#   - ipmitool sdr type fan / temperature / current: the BMC's own readings. Dell
+#   - ipmitool sdr type fan / temperature / current / voltage: BMC readings. Dell
 #     files "Pwr Consumption" (Watts) under type Current, next to the per-PSU
 #     "Current N" (Amps) rows.
 #   - Intel RAPL energy counters (/sys/class/powercap, root-only): two reads 1 s
@@ -68,10 +68,10 @@ bounded_timeout() {
 # installed on a box without a BMC fails every run with "Could not open device
 # at /dev/ipmi0 ...", and that is not a fault.
 # Per-call limits for the BMC and nvidia-smi: config `ipmi_timeout_s` and
-# `gpu_timeout_s`, defaults 20 and 15. Three ipmitool calls plus up to three
-# nvidia-smi calls must end inside the unit's TimeoutStartSec=2min (3x20 + 3x15 =
-# 105 s); past that, systemd kills the run before a hung BMC's `exit 124` reaches
-# the sidecar, and the alarm never appears. A missing key or a value that is not
+# `gpu_timeout_s`, defaults 20 and 15. Four ipmitool calls plus up to three
+# nvidia-smi calls share the capture deadline above. Every call is capped by
+# the remaining budget so the timeout sidecar is published before systemd's
+# TimeoutStartSec=2min. A missing key or a value that is not
 # a positive number means the default; malformed JSON crashes the python stage below.
 read -r IPMI_TIMEOUT GPU_TIMEOUT < <(python3 -c '
 import json, math, sys
@@ -91,8 +91,9 @@ if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type fan          > "$tmp/fan.txt"   2> "$tmp/fan.err"   || echo "exit $?" >> "$tmp/fan.err"
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type temperature  > "$tmp/temp.txt"  2> "$tmp/temp.err"  || echo "exit $?" >> "$tmp/temp.err"
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type current      > "$tmp/power.txt" 2> "$tmp/power.err" || echo "exit $?" >> "$tmp/power.err"
+    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type voltage      > "$tmp/voltage.txt" 2> "$tmp/voltage.err" || echo "exit $?" >> "$tmp/voltage.err"
 else
-    for f in fan temp power; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
+    for f in fan temp power voltage; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
     : > "$tmp/no-bmc"
 fi
 
@@ -251,13 +252,17 @@ def sensors(text, what):
         rows.append({"name": name, "status": status, "entity": entity, "reading": reading, "value": value})
     return rows
 
-def sensor_alarms(rows, what):
+def label_sensors(rows):
     # Two sensors can share a name (Dell BMCs expose several plain "Temp"); the
     # entity id (e.g. 3.1) tells them apart. The label is stored on the row so
     # the dashboard keys its charts and history by the same string.
     dup = {r["name"] for r in rows if sum(x["name"] == r["name"] for x in rows) > 1}
     for r in rows:
         r["label"] = f"{r['name']} ({r['entity']})" if r["name"] in dup else r["name"]
+
+def sensor_alarms(rows, what):
+    label_sensors(rows)
+    for r in rows:
         # `ns` = no reading (unpopulated slot / disabled sensor), normal on Dell;
         # nc / cr / nr are threshold crossings. Discrete sensors (Fan Redundancy,
         # PS Redundancy) are only ever ok/ns: "Redundancy Lost" shows in their
@@ -273,6 +278,12 @@ has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
 state["fans"] = sensors(read("fan.txt"), "fan")
 state["temps"] = sensors(read("temp.txt"), "temp")
 state["power"] = sensors(read("power.txt"), "power")
+state["voltage"] = sensors(read("voltage.txt"), "voltage")
+label_sensors(state["voltage"])
+for r in state["voltage"]:
+    r["unit"] = "V"
+    if r["value"] is not None and not r["reading"].endswith(" Volts"):
+        r["value"] = None
 # What each power row is, written here so no consumer infers it from names: `unit`
 # from the reading ("238 Watts" -> W, PSU "1.20 Amps" -> A), and `total` for the
 # BMC's whole-machine reading (Dell "Pwr Consumption"; other vendors' "System Power"

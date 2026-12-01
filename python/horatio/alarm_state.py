@@ -139,7 +139,7 @@ async def sensors_snapshot() -> Response:
 
 
 # ---------------------------------------------------------------------------
-# Hardware sensors from hwmon (hwmon.py): temperatures, fans, power. World-readable,
+# Hardware sensors from hwmon: temperatures, fans, power and voltage. World-readable,
 # so the server reads them itself; the root collectors keep only what needs root.
 # ---------------------------------------------------------------------------
 
@@ -251,7 +251,7 @@ def get_hw_sensors() -> dict[str, Any]:
 
 @router.get("/api/4/sensors")
 async def hw_sensors() -> Response:
-    """Temperatures, fans and power from hwmon, in Glances' sensors shape (it used to
+    """Temperatures, fans, power and voltage in Glances' sensors shape (it used to
     be Glances' plugin; the Lua backend serves the same shape). Power rows carry
     ``total``: true only for a reading of the whole machine."""
     data: dict[str, Any] = await asyncio.to_thread(get_hw_sensors)

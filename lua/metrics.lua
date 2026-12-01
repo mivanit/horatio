@@ -739,6 +739,33 @@ function M.sensors()
         end
     end
 
+    -- Voltage inputs are millivolts, including battery/USB-C hwmon devices.
+    -- Keep the driver's label: a raw inN channel is not necessarily a named rail.
+    local seen_voltage = {}
+    for _, pattern in ipairs({"/sys/class/hwmon/hwmon*/in*_input", "/sys/class/hwmon/hwmon*/device/in*_input"}) do
+        for _, input in ipairs(glob(pattern)) do
+            local dir, channel = input:match("^(.*)/(in%d+)_input$")
+            if dir then
+                local hw = dir:gsub("/device$", "")
+                local chip = read_line(dir .. "/name") or read_line(hw .. "/name") or "hwmon"
+                local device = device_key(hw)
+                local key = device and ("hwmon:" .. chip .. ":" .. device .. "/" .. channel) or false
+                local canonical = fs.realpath(input) or input
+                if not seen_voltage[canonical] then
+                    seen_voltage[canonical] = true
+                    local value = tonumber(read_line(input))
+                    if not value or value ~= value or value == math.huge or value == -math.huge
+                        or read_line(dir .. "/" .. channel .. "_fault") == "1"
+                        or read_line(dir .. "/" .. channel .. "_enable") == "0" then value = nil end
+                    local label = read_line(dir .. "/" .. channel .. "_label") or channel
+                    sensors[#sensors + 1] = {type = "voltage", unit = "V", key = key,
+                        id = key or nil, label = label .. " [" .. chip .. "/" .. channel .. "]",
+                        value = value and round(value / 1000, 3) or nil}
+                end
+            end
+        end
+    end
+
     -- Keep unidentified duplicates visible, but do not overwrite a history
     -- series or manufacture an identity from enumeration order.
     local counts = {}

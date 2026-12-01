@@ -191,7 +191,7 @@ routes["/list-endpoints"] = function()
     end
     table.sort(endpoint_list)
     send_json({ endpoints = endpoint_list, backend = "lua", history_metrics = {
-        "cpu", "cpu_cores", "memory", "network", "network-interfaces", "temps", "load", "swap",
+        "cpu", "cpu_cores", "memory", "network", "network-interfaces", "temps", "voltage", "load", "swap",
         "drive-usage", "ping"
     } })
 end
