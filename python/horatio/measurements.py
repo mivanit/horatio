@@ -222,11 +222,13 @@ def drives(rows: list[dict[str, Any]], boot: str) -> list[dict[str, Any]]:
             if number(d.get("drive_trip_c", 55)) is not None
             else 50,
             critical=d.get("drive_trip_c") or 60,
-            observed_at=d.get("observed_at"),
+            observed_at=d.get("smart_observed_at") or d.get("observed_at"),
             kind="drive",
         )
         for d in rows
         if d.get("health_status") == "ok"
+        and not d.get("standby")
+        and not d.get("smart_retained")
         and not d.get("collector_only")
         and d.get("device")
         and d.get("temperature_c") is not None

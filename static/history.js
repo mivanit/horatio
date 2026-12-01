@@ -262,7 +262,9 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       return record.physical_drives?.flatMap(d => [{ ...d,
         size_gb: Number.isFinite(d.size_bytes) ? d.size_bytes / 1024**3 : null,
         read_mbps: d.read_mbps?.avg ?? null, write_mbps: d.write_mbps?.avg ?? null,
-        test_age_days: (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
+        test_age_days: !d.standby && !d.smart_retained && (!d.health_status || d.health_status === 'ok') && Number.isFinite(d.self_tests?.age_powered_hours) ? d.self_tests.age_powered_hours / 24 : null,
+        ...Object.fromEntries(['start_stop_count', 'power_cycle_count', 'load_cycle_count'].map(key => [key,
+          !d.standby && !d.smart_retained && d.health_status === 'ok' && !d.collector_only && !d.error && Number.isFinite(d[key]) ? d[key] : null])),
       }, ...driveCapacityRows(d, record.filesystems, record.zfs).map(row => ({
         id: row.id, name: row.name, resource_used_gb: row.used_gb,
         resource_size_gb: row.size_gb, resource_percent: row.percent, capacity_note: row.capacity_note,

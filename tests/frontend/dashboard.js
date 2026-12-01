@@ -110,7 +110,7 @@ function testDeviceDiskActivity() {
 }
 
 function testStorageCards() {
-  const context = liveContext(['drive-health-content', 'drive-usage-card', 'drive-usage-content', 'zfs-content', 'zfs-card']);
+  const context = liveContext(['drive-health-content', 'drive-health-last-readings', 'drive-usage-card', 'drive-usage-content', 'zfs-content', 'zfs-card']);
   const critical = {}, warnings = {};
   Object.assign(context, {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
@@ -122,6 +122,7 @@ function testStorageCards() {
     updateCardWarning: (id, value) => { warnings[id] = value; },
   });
   context.document.querySelector = selector => selector.includes('snapshot-time') ? { textContent: '' } : context.elements.get('zfs-card');
+  evaluate(context, between(config, 'function formatAgeSeconds', 'function updateCacheDisplay'));
   evaluate(context, between(app, 'function renderDriveHealth', '// Click-to-copy handler') +
     between(app, 'function renderZfs', '// The process table: per-process'));
   const physical = { id: 'wwid:A', device: 'sda', name: 'Pool disk', size_bytes: 8000000000000,
@@ -193,6 +194,20 @@ function testStorageCards() {
   assert(!renderTemperature([smart], { ...withTemperature, temperature_c: null }).includes('52 °C'), 'a replaced or stale drive cannot inherit the sensor temperature');
   assert(!renderTemperature([]).includes('52 °C'), 'an empty normalized source is authoritative');
   assert(renderTemperature(undefined).includes('class="text-bad">52 °C'), 'old-server fallback uses the same 50°C warning');
+  const sleeping = { ...withTemperature, standby: true, smart_retained: true, passed: false,
+    smart_observed_at: 1000, start_stop_count: 12, power_cycle_count: 0,
+    self_tests: { ...physical.self_tests, in_progress: true, overdue: true } };
+  const sleepHtml = renderTemperature([smart], sleeping);
+  assert(sleepHtml.includes('>asleep</span>') && !sleepHtml.includes('>test running</span>') && !sleepHtml.includes('>test overdue</span>'));
+  assert(!sleepHtml.includes('52 °C') && sleepHtml.includes('Was running'));
+  assert(sleepHtml.includes('title="Asleep; Last SMART health check: FAILED; read '));
+  const sleepInfo = context.elements.get('drive-health-last-readings').innerHTML;
+  assert(sleepInfo.includes('Last SMART health check: FAILED; read '));
+  assert(sleepInfo.includes('Power-cycle count</dt><dd>0</dd>'));
+  context.renderDriveHealth({ status: 'stale', physical_drives: [sleeping] });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('last observed asleep'));
+  renderTemperature(undefined, { ...physical, standby: true, passed: null, observed_at: 1000 });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('No previous health reading available'));
   context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, passed: null, health_status: 'missing', self_tests: null }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('health missing'), 'hardware remains visible without the root collector');
   context.renderDriveHealth({ status: 'missing', expected: true, physical_drives: [] });
@@ -452,6 +467,12 @@ function testDiskAccountingHistory() {
   assert.equal(context.formatBytes(1024**3), '1.0 GiB');
   assert.equal(context.formatBytes(1024**2), '1.0 MiB');
   assert.equal(context.formatBytes(4e12), '3.6 TiB', 'a 4 TB drive reads in TiB, not 3725.3 GiB');
+
+  const spinHistory = [{ health_status: 'ok', start_stop_count: 0, power_cycle_count: 2, load_cycle_count: 5 },
+    { health_status: 'ok', standby: true, smart_retained: true, start_stop_count: 0 },
+    { health_status: 'stale', start_stop_count: 1 }, { health_status: 'ok', start_stop_count: 2 }, {}];
+  assert.deepEqual(plain(spinHistory.map(d => context.extractHistoryValue({ physical_drives: [{ id: 'disk', ...d }] }, 'physical-drives')[0].start_stop_count)),
+    [0, null, null, 2, null], 'zero is a reading; sleep, stale and legacy missing counters are gaps');
 
   evaluate(context, between(charts, 'function axisNumber', '// Every history card'));
   for (const [unit, base, largeUnit] of [['GiB', 1024, 'TiB'], ['GB', 1000, 'TB'], ['MB/s', 1000, 'MB/s']]) {

@@ -640,6 +640,46 @@ def test_io_exclusion_does_not_hide_health_or_temperature(serial: str) -> None:
     assert measurements.record(readings, "capture")["temps"] == {readings[0]["id"]: 48}
 
 
+def test_sleeping_health_keeps_old_evidence_but_no_current_temperature() -> None:
+    from horatio import measurements, storage
+
+    inv = inventory()
+    inv.devices["sda"]["diskseq"] = 42
+    report = {
+        "device": "sda",
+        "diskseq": 42,
+        "standby": True,
+        "smart_retained": True,
+        "smart_observed_at": 100,
+        "temperature_c": 40,
+        "passed": False,
+        "start_stop_count": 12,
+        "power_cycle_count": 0,
+        "load_cycle_count": 80,
+        "power_mode": "STANDBY",
+        "holds": ["/"],
+    }
+    health = {"status": "ok", "boot_id": "current", "ts": 1000, "drives": [report]}
+    rows = storage.physical_rows(inv, storage.settings({}), health, boot="current")
+    d = rows[0]
+    assert d["passed"] is False and d["smart_observed_at"] == 100
+    assert (
+        d["health_status"] == "ok" and d["observed_at"] == 1000 and d["holds"] == ["/"]
+    )
+    assert d["temperature_c"] is None and measurements.drives(rows, "current") == []
+    assert (d["start_stop_count"], d["power_cycle_count"], d["load_cycle_count"]) == (
+        12,
+        0,
+        80,
+    )
+    # A replacement since collection cannot inherit old readings, even in this boot.
+    inv.devices["sda"]["diskseq"] = 43
+    rows = storage.physical_rows(inv, storage.settings({}), health, boot="current")
+    assert rows[0]["passed"] is None
+    assert rows[-1]["collector_only"] and rows[-1]["passed"] is False
+    assert measurements.drives(rows, "current") == []
+
+
 @pytest.mark.parametrize(
     ("live_serial", "snapshot_boot", "empty_inventory"),
     [

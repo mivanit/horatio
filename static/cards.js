@@ -486,6 +486,9 @@ function sensorsAgeText() {
 // then the arrays. Mounts are on Drive Usage; this is the SMART side.
 function renderDriveHealth(data, fetchOk = true) {
   const content = document.getElementById('drive-health-content');
+  const lastReadings = document.getElementById('drive-health-last-readings');
+  if (lastReadings) setHtml(lastReadings, '');
+  const healthSummaries = [];
   const collector = 'horatio-collect.timer';
   const ageEl = document.querySelector('#drive-health-card .snapshot-time');
 
@@ -515,10 +518,22 @@ function renderDriveHealth(data, fetchOk = true) {
   const pill = (cls, text) => `<span class="hw-pill ${cls}">${escapeHtml(text)}</span>`;
 
   const drives = (Array.isArray(data.physical_drives) ? data.physical_drives : Array.isArray(data.drives) ? data.drives : []).map(d => {
-    const old = d.health_status ? d.health_status !== 'ok' : stale;
+    const snapshotOld = stale || (d.health_status && d.health_status !== 'ok');
+    const old = snapshotOld || d.standby || d.smart_retained;
+    const readAt = d.smart_observed_at ?? (!d.standby ? d.observed_at : null);
+    const readTime = Number.isFinite(readAt) && readAt > 0
+      ? `${formatAgeSeconds(Date.now() / 1000 - readAt)} (${new Date(readAt * 1000).toLocaleString()})` : null;
+    const lastHealth = d.passed === true ? 'passed' : d.passed === false ? 'FAILED' : 'unknown';
+    const healthSummary = `Last SMART health check: ${lastHealth}; ${readTime ? 'read ' + readTime : 'no previous read time available'}`;
+    const powerState = d.standby ? snapshotOld ? 'Last observed asleep' : 'Asleep'
+      : d.power_mode ? `${snapshotOld ? 'Last observed power mode' : 'Power mode'}: ${d.power_mode}` : '';
+    const statusSummary = [powerState, healthSummary].filter(Boolean).join('; ');
+    const counters = [['start_stop_count', 'Start/stop count'], ['power_cycle_count', 'Power-cycle count'], ['load_cycle_count', 'Head-load count']]
+      .filter(([key]) => Number.isFinite(d[key])).map(([key, label]) => `<div><dt>${label}</dt><dd>${d[key]}</dd></div>`).join('');
+    healthSummaries.push(`<div class="hw-row"><strong>${escapeHtml(diskDisplayName(d))}</strong>: ${escapeHtml(statusSummary)}${counters ? `<dl class="drive-tests">${counters}</dl>` : ''}</div>`);
     let verdict;
-    if (old && (d.passed != null || d.self_tests)) verdict = pill('hw-pill-muted', 'last observed: ' + (d.self_tests?.failed ? 'test failed' : d.passed === false ? 'FAILED' : d.passed === true ? 'passed' : 'unknown'));
-    else if (d.standby) verdict = pill('hw-pill-muted', 'asleep');
+    if (d.standby) verdict = pill('hw-pill-muted', snapshotOld ? 'last observed asleep' : 'asleep');
+    else if (old && (d.passed != null || d.self_tests)) verdict = pill('hw-pill-muted', 'last observed: ' + (d.self_tests?.failed ? 'test failed' : d.passed === false ? 'FAILED' : d.passed === true ? 'passed' : 'unknown'));
     else if (d.error) { verdict = pill('hw-pill-bad', 'error'); bad++; }
     else if (d.health_status && d.health_status !== 'ok') verdict = pill('hw-pill-muted', 'health ' + d.health_status);
     else if (d.self_tests?.failed) { verdict = pill('hw-pill-bad', 'test failed'); bad++; }
@@ -531,7 +546,7 @@ function renderDriveHealth(data, fetchOk = true) {
     const rawTemp = Array.isArray(data.measurements)
       ? data.measurements.find(row => row.source === 'smart' && row.metric === 'temps' && row.label === d.device)
       : legacyDriveTemperature(d);
-    const tempReading = rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
+    const tempReading = !old && rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
     const temp = tempReading && Number.isFinite(tempReading.value)
       ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
     const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
@@ -540,6 +555,7 @@ function renderDriveHealth(data, fetchOk = true) {
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
     // and the collector's notes about this drive ("no self-test on record").
     const sub = [];
+    if (d.standby) sub.push(escapeHtml(readTime ? `Health last read ${formatAgeSeconds(Date.now() / 1000 - readAt)}` : 'No previous health reading available'));
     if (d.collector_only) sub.push('Collector report; not associated with current inventory');
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
     else sub.push('Membership unavailable');
@@ -583,15 +599,16 @@ function renderDriveHealth(data, fetchOk = true) {
     return `<div class="drive-tile" title="${escapeHtml(d.serial ? `serial ${d.serial}` : '')}">` +
       `<div class="drive-tile-main">` +
         `<span class="drive-tile-dev">${escapeHtml(diskDisplayName(d))}${d.kind ? `<span class="drive-kind">${escapeHtml(d.kind)}</span>` : ''}</span>` +
-        `<span>${temp}</span><span><button class="drive-test-toggle" aria-controls="${detailId}" aria-expanded="${expanded}" title="SMART status and test details">${verdict}</button></span>` +
+        `<span>${temp}</span><span><button class="drive-test-toggle" aria-controls="${detailId}" aria-expanded="${expanded}" title="${escapeHtml(statusSummary)}">${verdict}</button></span>` +
       `</div>` +
       `<div class="drive-tile-description"><span class="drive-tile-model" title="${escapeHtml(model)}"><span>${escapeHtml(d.model || '')}</span>${size ? `<span class="drive-tile-size">${escapeHtml(size)}</span>` : ''}</span>${usage}</div>` +
-      `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
+      `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}><div class="drive-tile-sub">${escapeHtml(statusSummary)}</div>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
       driveCapacityHTML(d, data) +
       (sub.length ? `<div class="drive-tile-sub">${sub.join(' · ')}</div>` : '') +
       `</div>`;
   });
 
+  if (lastReadings) setHtml(lastReadings, healthSummaries.join(''));
   const arrays = (Array.isArray(data.md) ? data.md : []).map(a => {
     const degraded = a.degraded != null && String(a.degraded) !== '0';
     if (degraded) bad++;

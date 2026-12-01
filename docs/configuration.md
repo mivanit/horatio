@@ -647,6 +647,16 @@ overdue warning. A positive serial override can enable the warning when
 finding; test results, successful-test ages, and self-test failure alarms are
 still reported. Horatio never schedules or starts tests.
 
+Sleeping drives show **asleep**; badge hover and the card's Info show the last
+SMART health verdict and its original read time. Old temperature is hidden, and
+old running/overdue tests are labelled as last observed. Retention requires the
+same boot and kernel disk instance, so a newly discovered sleeping drive may
+have no previous reading. Alarms stay held while asleep, including after a
+restart; closing a held alarm does not cause retained evidence to reopen it.
+Physical Drives history also offers start/stop, power-cycle and head-load counts
+where the drive reports them. Sleeping or stale observations leave gaps in these
+counter charts rather than inventing new readings. No drive queries were added.
+
 Physical metadata/test evidence, filesystem space/rates, pool capacity and selected
 snapshot ages are recorded in separate history fields. Existing history is retained
 forever and remains readable; legacy mount-keyed filesystem series are labeled

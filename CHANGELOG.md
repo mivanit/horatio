@@ -30,6 +30,10 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - **Power**: separate RAM (RAPL DRAM) readings count as components,
   `power_components` includes or excludes readings, and without a
   whole-machine meter the headline shows a `≥` lower bound.
+- **Sleeping drives** keep their last real health and test readings, labelled with
+  the read time in badge hover and Info. Old temperatures are hidden; alarms stay
+  held. Physical Drives history adds start/stop, power-cycle and head-load counts
+  when reported. Routine standby notes no longer appear as alarm notes.
 - **Disk identity**: SATA disks without a WWID keep one history series across
   reboots, using udev's serial.
 - **Units**: sizes use binary units (KiB, MiB, GiB, TiB) everywhere, `/text`
@@ -38,7 +42,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 ### Upgrade requirements
 
 - **Python:** rerun `./install.sh` (or `./install.sh --update`). It offers
-  notification setup; answer N to skip it. The root collector is unchanged.
+  notification setup; answer N to skip it. The installer also updates an installed
+  root collector; its new version is needed for sleeping-drive retention and
+  spin counters.
 - **OpenWrt:** run `sh lua/install-openwrt.sh --update` for the new history
   record format.
 - **Configuration:** every new setting is optional with a default. An invalid

@@ -136,6 +136,7 @@ def read_inventory(
             udev_serial = _udev_serial(udev_data / f"b{number}") if number else ""
             persistent = f"udev:{udev_serial}" if udev_serial else ""
         size = _read(path / "size")
+        diskseq = _read(path / "diskseq")
         devices[name] = {
             "device": name,
             "id": persistent,
@@ -143,6 +144,7 @@ def read_inventory(
             "model": model,
             "serial": serial,
             "size_bytes": int(size) * 512 if size.isdigit() else None,
+            "diskseq": int(diskseq) if diskseq.isdigit() else None,
         }
     counts = Counter(d["id"] for d in devices.values() if d["id"])
     for name, device in devices.items():
@@ -443,6 +445,10 @@ def physical_rows(
             wrong_boot
             or (serials and d["serial"] != report["serial"])
             or not (serials or (boot and snapshot_boot == boot))
+            or (
+                report.get("smart_retained")
+                and (not d.get("diskseq") or d["diskseq"] != report.get("diskseq"))
+            )
         ):
             report = {}
         elif report:
@@ -473,11 +479,20 @@ def physical_rows(
             "health_status": status if report else "missing",
             "passed": report.get("passed"),
             "temperature_c": report.get("temperature_c")
-            if fresh and not d.get("collector_only")
+            if fresh
+            and not d.get("collector_only")
+            and not report.get("standby")
+            and not report.get("smart_retained")
             else None,
             "drive_trip_c": report.get("drive_trip_c"),
             "power_on_hours": report.get("power_on_hours"),
             "standby": report.get("standby", False),
+            "smart_retained": report.get("smart_retained", False),
+            "smart_observed_at": report.get("smart_observed_at"),
+            "power_mode": report.get("power_mode"),
+            "start_stop_count": report.get("start_stop_count"),
+            "power_cycle_count": report.get("power_cycle_count"),
+            "load_cycle_count": report.get("load_cycle_count"),
             "error": report.get("error"),
             "holds": report.get("holds", []),
             "zfs_pools": report.get("zfs_pools", []),

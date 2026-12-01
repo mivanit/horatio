@@ -61,6 +61,12 @@ def collect(
             continue
         (stage / path).parent.mkdir(parents=True, exist_ok=True)
         (stage / path).write_text(text)
+    # Bash always creates these sidecars, even on kernels without diskseq.
+    for rc_path in (stage / "tmp").glob("smart_*.rc"):
+        for suffix in (".diskseq-before", ".diskseq-after", ".read-at"):
+            sidecar = rc_path.with_suffix(suffix)
+            if not sidecar.exists():
+                sidecar.write_text("")
     (stage / "out").mkdir(exist_ok=True)
     (stage / "edac").mkdir(exist_ok=True)
     (stage / "block").mkdir(exist_ok=True)
@@ -300,7 +306,141 @@ def test_drives_health_standby_baseline_and_holds(tmp_path: Path) -> None:
     assert state["drives"][0]["holds"] == ["/"]
     assert state["drives"][1]["grown_defect_baseline"] == 4
     assert state["alarms"] == ["sda: SMART health FAILED"]
-    assert state["info"] == ["sdc: standby"]
+    assert state["info"] == []
+    assert state["drives"][2]["standby"] is True
+
+
+def test_sleeping_drive_retains_last_read_without_rechecking(tmp_path: Path) -> None:
+    capture = {
+        "tmp/smart_sda.diskseq-before": "42",
+        "tmp/smart_sda.diskseq-after": "42",
+    }
+    report = {
+        "serial_number": "S1",
+        "smart_status": {"passed": False},
+        "temperature": {"current": 40},
+        "power_on_time": {"hours": 250},
+        "power_mode": {"ata_value": 255, "name": "ACTIVE or IDLE"},
+        "ata_smart_attributes": {
+            "table": [
+                {"id": 4, "name": "Start_Stop_Count", "raw": {"value": 10}},
+                {"id": 12, "name": "Power_Cycle_Count", "raw": {"value": 0}},
+                {"id": 193, "name": "Load_Cycle_Count", "raw": {"value": 30}},
+            ]
+        },
+    }
+    awake, rc, _ = collect(
+        tmp_path,
+        {
+            **capture,
+            "tmp/smart_sda.read-at": "1000",
+            **smart(tmp_path, "sda", 0, report),
+        },
+    )
+    assert rc == 0
+    first = awake["drives"][0]
+    assert (
+        first["start_stop_count"],
+        first["power_cycle_count"],
+        first["load_cycle_count"],
+    ) == (10, 0, 30)
+    assert first["power_mode"] == "ACTIVE or IDLE"
+    for stamp in (2000, 3000):
+        asleep, rc, _ = collect(
+            tmp_path,
+            {
+                **capture,
+                "tmp/capture-start": str(stamp),
+                **smart(tmp_path, "sda", 3, {"power_mode": {"name": "STANDBY"}}),
+            },
+        )
+        assert rc == 0
+        d = asleep["drives"][0]
+        assert d["standby"] and d["smart_retained"] and d["passed"] is False
+        assert d["smart_observed_at"] == 1000 and d["power_on_hours"] == 250
+        assert d["start_stop_count"] == 10 and d["self_tests"] == first["self_tests"]
+        assert d["temperature_c"] is None and d["power_mode"] == "STANDBY"
+        assert not any(key.startswith("smart/") for key in asleep["checked"])
+        assert not asleep["alarm_items"] and "sda: standby" not in asleep["info"]
+    report["smart_status"]["passed"] = True
+    report["ata_smart_attributes"]["table"][0]["raw"]["value"] = 11
+    recovered = collect(
+        tmp_path,
+        {
+            **capture,
+            "tmp/smart_sda.read-at": "4000",
+            **smart(tmp_path, "sda", 0, report),
+        },
+    )[0]["drives"][0]
+    assert recovered["passed"] and not recovered["smart_retained"]
+    assert (
+        recovered["smart_observed_at"] == 4000 and recovered["start_stop_count"] == 11
+    )
+
+
+@pytest.mark.parametrize(
+    "boot,before,after",
+    [
+        ("boot-2", "42", "42"),
+        ("", "42", "42"),
+        ("boot-1", "43", "43"),
+        ("boot-1", "42", "43"),
+        ("boot-1", "", ""),
+        ("boot-1", "bad", "bad"),
+    ],
+)
+def test_sleeping_drive_never_inherits_another_instance(
+    tmp_path: Path, boot: str, before: str, after: str
+) -> None:
+    previous = {
+        "boot_id": "boot-1",
+        "drives": [
+            {
+                "device": "sda",
+                "diskseq": 42,
+                "smart_observed_at": 1000,
+                "passed": False,
+                "serial": "OLD",
+            }
+        ],
+    }
+    state = collect(
+        tmp_path,
+        {
+            "out/state.json": json.dumps(previous),
+            "boot_id": boot,
+            "tmp/smart_sda.diskseq-before": before,
+            "tmp/smart_sda.diskseq-after": after,
+            **smart(tmp_path, "sda", 3, {}),
+        },
+    )[0]
+    drive = state["drives"][0]
+    assert drive["standby"] and not drive["smart_retained"]
+    assert (
+        "serial" not in drive
+        and "passed" not in drive
+        and "smart_observed_at" not in drive
+    )
+
+
+def test_spin_counters_do_not_invent_meanings_or_values(tmp_path: Path) -> None:
+    report = {
+        "smart_status": {"passed": True},
+        "ata_smart_attributes": {
+            "table": [
+                {"id": 4, "name": "Start_Stop_Count", "raw": {"value": -1}},
+                {"id": 12, "name": "Power_Cycle_Count", "raw": {"value": True}},
+                {"id": 193, "name": "Dynamic_Remaps", "raw": {"value": 300}},
+            ]
+        },
+    }
+    state = collect(tmp_path, smart(tmp_path, "sda", 0, report))[0]
+    assert not any(
+        key in state["drives"][0]
+        for key in ("start_stop_count", "power_cycle_count", "load_cycle_count")
+    )
+    assert not any("cycle" in key or "stop" in key for key in state["checked"])
+    assert state["alarm_items"] == []
 
 
 def test_md_degraded(tmp_path: Path) -> None:

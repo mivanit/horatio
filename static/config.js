@@ -597,6 +597,9 @@ const HISTORY_METRICS = {
       { key: 'read_mbps', label: 'Read (MB/s)', unit: ' MB/s' },
       { key: 'write_mbps', label: 'Write (MB/s)', unit: ' MB/s' },
       { key: 'test_age_days', label: 'Successful long-test age (powered days)', unit: ' d' },
+      { key: 'start_stop_count', label: 'Start/stop count', unit: '', decimals: 0 },
+      { key: 'power_cycle_count', label: 'Power-cycle count', unit: '', decimals: 0 },
+      { key: 'load_cycle_count', label: 'Head-load count', unit: '', decimals: 0 },
     ],
   },
   zfs: {

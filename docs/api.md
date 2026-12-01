@@ -550,6 +550,13 @@ recorded associations and filesystem/pool capacities. Neither changes existing I
 missing. I/O include/exclude rules do not hide physical health. Reports that cannot
 be associated with current inventory remain separate `collector_only: true` rows;
 they do not inherit current device rates or supply current temperature descriptors.
+Sleeping rows use `standby: true` and, when the same boot and kernel disk instance
+are verified, `smart_retained: true`. `smart_observed_at` is the original SMART
+read time (Unix seconds), distinct from the snapshot `observed_at`. Health,
+self-tests and counters can be retained; `temperature_c` is null while asleep.
+`power_mode` preserves the name already reported by smartctl. Informational
+`start_stop_count`, `power_cycle_count` and `load_cycle_count` are numbers or null;
+retained counters must not be plotted as fresh samples. Existing IDs are unchanged.
 Each row's `power_on_hours` is the drive's own counter as of the collector's last
 read (null without a report). The raw collector `drives` remain available. `zfs` includes the existing evaluated
 `alarms` and `expected` pool evidence as well as pool/dataset/snapshot information.

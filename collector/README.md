@@ -101,7 +101,7 @@ capture start, so earlier observations do not acquire a fresh completion time.
 emit one string per finding; the dashboard's Alarms card (and any MOTD script) prints both
 lists and adds no rules of its own. The card counts the 60 s file's alarms only while that file
 is fresh; a stale or missing one shows as "sensors stale" (alarms unknown), never as clear.
-`info` carries non-problems worth knowing (a drive in standby, a scrub in progress,
+`info` carries non-problems worth knowing (a scrub in progress,
 no self-test on record) and hardware that is not there to monitor: with no BMC,
 `sel_memory` and `sel_hardware` are `null`; with no DIMMs under EDAC (non-ECC memory, or
 ECC without its driver), `edac` is `null`. Each comes with one note, so an absent source
@@ -304,3 +304,25 @@ within 7 days), a routine line (`Presence detected`), a recovery (`Fully Redunda
 
 On a live box, start a run with `sudo systemctl start horatio-collect.service`, not by
 running the script directly: the unit serialises runs.
+
+### Sleeping drives
+
+The existing `smartctl --nocheck=standby,3 --all --log=selftest --json` call is
+unchanged. No additional drive queries are made. The collector reads cached
+kernel `diskseq` before and after that call. A standby row reuses its last awake
+SMART evidence only if the boot ID and disk instance match; after a reboot,
+replacement, or on a kernel without diskseq, it stays unknown until read awake.
+
+`smart_observed_at` is the original SMART read time; `smart_retained` identifies
+reused evidence. The current `standby` and reported `power_mode` describe the power
+observation. Temperature is null while asleep. Retained health and tests never
+enter alarm checks: existing faults stay held, and retired faults stay retired
+until a new awake observation reports them again. Routine standby is no longer
+an `info` note.
+
+ATA start/stop, power-cycle and head-load counts are informational fields
+(`start_stop_count`, `power_cycle_count`, `load_cycle_count`). Only attributes
+with the corresponding decoded names are accepted: vendor-specific uses of an
+attribute ID must not acquire the wrong meaning. Counters remain in retained
+rows with their read time, but charts leave gaps while asleep. Reading frequency,
+SMART device-type overrides and powered-hours overdue policy are unchanged.

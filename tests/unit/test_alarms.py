@@ -1088,3 +1088,59 @@ def test_duplicate_smart_identity_stays_ambiguous_across_polls(
     assert not any(e["event"] == "cleared" for e in events)
     assert "unchecked_since" in memory["state"]["alarms"][failed_key]
     assert previous["smart_ambiguous_serials"] == ["DUP"]
+
+
+def test_sleeping_retained_failure_holds_but_does_not_undo_retirement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from horatio import alarm_state, alarms, system
+    from tests.collector.test_collect import collect, smart
+
+    snapshot: dict[str, Any] = {}
+    tick = 0
+
+    def poll(standby: bool, passed: bool = False) -> list[dict[str, Any]]:
+        nonlocal snapshot, tick
+        stage = tmp_path / f"capture-{tick}"
+        report = {"serial_number": "S1", "smart_status": {"passed": passed}}
+        snapshot, rc, stderr = collect(
+            stage,
+            {
+                "out/state.json": json.dumps(snapshot),
+                "tmp/smart_sda.diskseq-before": "42",
+                "tmp/smart_sda.diskseq-after": "42",
+                "tmp/smart_sda.read-at": str(1000 + tick * 900),
+                **smart(stage, "sda", 3 if standby else 0, {} if standby else report),
+            },
+        )
+        assert rc == 0, stderr
+        events = alarm_state.observe_alarms(
+            alarm_state._alarm_memory,
+            "state",
+            snapshot["alarm_items"],
+            snapshot["checked"],
+            1000 + tick * 900,
+            snapshot["boot_id"],
+        )
+        tick += 1
+        return events
+
+    poll(False)
+    key = "smart/S1/health"
+    assert key in alarm_state._alarm_memory["state"]["alarms"]
+    poll(True)
+    entry = alarm_state._alarm_memory["state"]["alarms"][key]
+    assert entry["unchecked_since"] and snapshot["drives"][0]["passed"] is False
+    monkeypatch.setattr(system, "_get_storage_health", lambda *args: snapshot)
+    result = asyncio.run(
+        alarms._retire_held_alarm(
+            "state", key, entry["since"], entry["unchecked_since"]
+        )
+    )
+    assert result.status_code == 200
+    poll(True)
+    assert key not in alarm_state._alarm_memory["state"]["alarms"]
+    poll(False)
+    assert key in alarm_state._alarm_memory["state"]["alarms"]
+    events = poll(False, passed=True)
+    assert any(e["event"] == "cleared" and e["key"] == key for e in events)

@@ -22,7 +22,8 @@
 # and `systemctl --failed` (the catch-all for anything that is not a drive, a
 # DIMM or the backup: a service that died gets one alarm line instead of silence).
 #
-# The previous snapshot preserves backup trigger/grace and SMART long-test evidence.
+# The previous snapshot preserves backup trigger/grace, SMART long-test evidence
+# and last awake drive readings while the same disk instance remains asleep.
 # Other checks report current evidence. Each alarm
 # carries a stable key (`alarm_items`) and the snapshot says what it really
 # checked (`checked`), so that the dashboard server, which does the remembering,
@@ -188,8 +189,13 @@ if command -v smartctl > /dev/null; then
             : > "$tmp/removable_$name"
             continue
         fi
+        # Cached kernel identity only: no extra drive command. Capture both sides
+        # so a hot replacement cannot attach the old disk's SMART to the new one.
+        cat "${HEALTH_SYSBLOCK:-/sys/block}/$name/diskseq" > "$tmp/smart_$name.diskseq-before" 2>/dev/null || true
+        date +%s > "$tmp/smart_$name.read-at"
         bounded_timeout "$SMART_TIMEOUT" smartctl --nocheck=standby,3 --all --log=selftest --json "$dev" > "$tmp/smart_$name.json" 2> "$tmp/smart_$name.err"
         echo $? > "$tmp/smart_$name.rc"
+        cat "${HEALTH_SYSBLOCK:-/sys/block}/$name/diskseq" > "$tmp/smart_$name.diskseq-after" 2>/dev/null || true
     done
 else
     : > "$tmp/no-smartctl"
@@ -675,6 +681,8 @@ def self_tests(s, rc, name, did, identity=None):
 
 def smart():
     drives = state["drives"] = []
+    previous_drives = {d.get("device"): d for d in previous_state.get("drives", [])
+                       if isinstance(d, dict)}
     reports = {}
     serial_counts = {}
     for path in sorted(glob.glob(os.path.join(tmp, "smart_*.rc"))):
@@ -694,12 +702,25 @@ def smart():
 
     def drive(name):
         rc = int(read(f"smart_{name}.rc"))
+        s = reports[name]
+        before = counter(read(f"smart_{name}.diskseq-before").strip())
+        after = counter(read(f"smart_{name}.diskseq-after").strip())
+        diskseq = before if before and before == after else None
+        mode = s.get("power_mode")
+        mode = mode.get("name") if isinstance(mode, dict) else None
+        mode = mode if isinstance(mode, str) and mode.strip() else None
         if rc == 3:                              # standby: left asleep, nothing read
-            drives.append({"device": name, "standby": True})
-            info.append(f"{name}: standby")
+            previous = previous_drives.get(name, {})
+            retain = (bool(state["boot_id"]) and state["boot_id"] == previous_state.get("boot_id")
+                      and diskseq is not None and diskseq == previous.get("diskseq")
+                      and isinstance(previous.get("smart_observed_at"), (int, float)))
+            entry = dict(previous) if retain else {}
+            entry.update(device=name, standby=True, smart_retained=retain, diskseq=diskseq,
+                         power_mode=mode or "STANDBY", temperature_c=None)
+            drives.append(entry)
+            # Retained health is display evidence, never a new alarm/check.
             return
 
-        s = reports[name]
         # Bits 0-1 (bad args, open/identify failed) mean nothing was read. No `smart_status`
         # in the JSON means smartctl died before printing it (`timeout`, exit 124) or SMART
         # is disabled/unsupported (bit 2 on a mandatory command). Bit 2 alone, with the
@@ -722,6 +743,10 @@ def smart():
             info.append(f"{name}: duplicate SMART serial; retained test age unavailable")
         entry = {
             "device": name,
+            "diskseq": diskseq,
+            "smart_observed_at": counter(read(f"smart_{name}.read-at").strip()) or state["ts"],
+            "smart_retained": False,
+            "power_mode": mode,
             "model": s.get("model_name"),
             "serial": serial,
             "protocol": (s.get("device") or {}).get("protocol"),
@@ -733,6 +758,16 @@ def smart():
             "kind": "SSD" if s.get("rotation_rate") == 0 else "HDD" if s.get("rotation_rate") else None,
             "size_bytes": (s.get("user_capacity") or {}).get("bytes"),
         }
+        # Informational counters only. Attribute IDs are vendor-dependent (193
+        # can mean SSD remaps), so also require smartctl's decoded counter name.
+        spin_counters = {4: ("Start_Stop_Count", "start_stop_count"),
+                         12: ("Power_Cycle_Count", "power_cycle_count"),
+                         193: ("Load_Cycle_Count", "load_cycle_count")}
+        for attribute in (s.get("ata_smart_attributes") or {}).get("table") or []:
+            expected = spin_counters.get(attribute.get("id"))
+            value = (attribute.get("raw") or {}).get("value")
+            if expected and attribute.get("name") == expected[0] and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                entry[expected[1]] = value
         # Each rule is `checked` only when what it reads was really in the report:
         # a drive that answered with its health but not its attribute table has
         # not been cleared of anything the table would show.
