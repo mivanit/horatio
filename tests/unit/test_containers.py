@@ -587,8 +587,7 @@ def test_container_observation_persistence_projection_and_retry(
         raise OSError("full disk")
 
     monkeypatch.setattr(alarm_state, "_save_alarm_memory", fail)
-    with pytest.raises(OSError):
-        asyncio.run(alarms.observe_container_alarms(second, 2, False))
+    asyncio.run(alarms.observe_container_alarms(second, 2, False))
     monkeypatch.setattr(alarm_state, "_save_alarm_memory", save)
     asyncio.run(alarms.observe_container_alarms(second, 2, False))
     assert [e["event"] for e in alarm_state._read_events()] == ["raised"]

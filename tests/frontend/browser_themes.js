@@ -105,10 +105,12 @@ async function main() {
     await settle();
   };
   const checkPickerBounds = async label => {
-    assert(await evaluate(`(() => {
+    const bounds = await evaluate(`(() => {
       const r = document.querySelector('.dropdown-picker').getBoundingClientRect();
-      return r.left >= 7 && r.top >= 7 && r.right <= innerWidth - 7 && r.bottom <= innerHeight - 7;
-    })()`), label + ': picker fits screen');
+      return {left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight};
+    })()`);
+    assert(bounds.left >= 7 && bounds.top >= 7 && bounds.right <= bounds.width - 7 && bounds.bottom <= bounds.height - 7,
+      label + ': picker fits screen ' + JSON.stringify(bounds));
   };
   capture = async name => {
     const { data } = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
