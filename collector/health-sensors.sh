@@ -273,17 +273,27 @@ def label_sensors(rows):
 
 def sensor_alarms(rows, what):
     label_sensors(rows)
-    for r in rows:
+    if what == "voltage":
+        labels = [r["label"] for r in rows]
+        for r in rows:
+            if labels.count(r["label"]) > 1 and r.get("channel"):
+                r["label"] += f" [{r['channel']}]"
+    # Voltage channels already have the same stable IDs used by history. Names
+    # can change, and multiple channels can share both a name and an entity.
+    keys = [f"bmc/{what}/{r['id']}" if what == "voltage" and r.get("id")
+            else f"bmc/{what}/{r['name']}@{r['entity']}" for r in rows]
+    for r, key in zip(rows, keys):
         # `ns` = no reading (unpopulated slot / disabled sensor), normal on Dell;
         # nc / cr / nr are threshold crossings. Discrete sensors (Fan Redundancy,
         # PS Redundancy) are only ever ok/ns: "Redundancy Lost" shows in their
         # reading column and reaches alarms through the SEL patterns, not here.
         if r["status"] not in ("ok", "ns"):
-            # The key always carries the entity: the label gains it only while
-            # two sensors share a name in this very capture.
-            alarm(f"bmc/{what}/{r['name']}@{r['entity']}", f"{r['label']}: status {r['status']}")
-        if has_bmc and capture_ok(what) and r["status"] in ("ok", "nc", "cr", "nr"):
-            check(f"bmc/{what}/{r['name']}@{r['entity']}")
+            alarm(key, f"{r['label']}: status {r['status']}")
+        # An unidentified or repeated voltage ID cannot establish which prior
+        # channel was checked. Keep its findings, but never infer recovery.
+        identified = what != "voltage" or (r.get("id") and keys.count(key) == 1)
+        if identified and has_bmc and capture_ok(what) and r["status"] in ("ok", "nc", "cr", "nr"):
+            check(key)
 
 has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
 state["fans"] = sensors(read("fan.txt"), "fan")
@@ -295,10 +305,7 @@ state["voltage_status"] = "unavailable" if not has_bmc else (
 )
 # The BMC's own nc/cr/nr thresholds; Horatio adds no voltage limits of its own.
 sensor_alarms(state["voltage"], "voltage")
-voltage_labels = [r["label"] for r in state["voltage"]]
 for r in state["voltage"]:
-    if voltage_labels.count(r["label"]) > 1 and r.get("channel"):
-        r["label"] += f" [{r['channel']}]"
     r["unit"] = "V"
     if state["voltage_status"] != "ok" or (r["value"] is not None and not r["reading"].endswith(" Volts")):
         r["value"] = None

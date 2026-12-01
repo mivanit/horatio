@@ -154,8 +154,14 @@ table), `unavailable` when there is no BMC, or `error` for a failed or malformed
 capture. Partial voltage values become null on error, retaining channel
 descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
 labels or reordered rows cannot join different channels in history. A BMC voltage
-sensor whose status is `nc`, `cr` or `nr` raises a `bmc/voltage/<name>@<entity>`
-alarm, as fans, temperatures and power do. Voltage is captured after the existing GPU health reads, within the remaining capture budget.
+sensor whose status is `nc`, `cr` or `nr` raises a
+`bmc/voltage/ipmi:<entity>:<sensor-number>` alarm. Recovery checks use the same
+channel identity, so renaming a label preserves the occurrence and a healthy
+channel cannot clear a different channel's alarm. Unidentified or duplicate-ID
+voltage rows can report faults but cannot establish recovery. Older name-based
+alarms cannot be safely reassigned; they follow the existing held-alarm expiry
+or manual closure rules. Voltage is captured after the existing GPU health
+reads, within the remaining capture budget.
 
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,

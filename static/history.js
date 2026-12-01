@@ -1162,8 +1162,9 @@ function applyHistoryRangeVisibility(entry) {
 function drivePowerState(d) {
   if (d.health_status !== 'ok' || d.collector_only || d.error) return 'Unknown';
   const mode = String(d.power_mode || '').trim().toUpperCase();
-  if (d.standby === true || ['STANDBY', 'SLEEP'].includes(mode)) return 'Asleep';
-  if (['ACTIVE', 'IDLE', 'ACTIVE OR IDLE'].includes(mode)) return 'Awake';
+  if (d.standby === true || /^(STANDBY|SLEEP)/.test(mode)) return 'Asleep';
+  // EPC drives report IDLE_A/B/C, IDLE_C BY TIMER, ACTIVE_NV_* and so on.
+  if (/^(ACTIVE|IDLE)/.test(mode)) return 'Awake';
   if (!mode && !d.smart_retained && Number.isFinite(d.smart_observed_at) && d.smart_observed_at > 0) return 'Awake';
   return 'Unknown';
 }
@@ -1172,7 +1173,9 @@ function drivePowerGridData(data, hours) {
   const now = Number.isFinite(data.now) ? data.now : Date.now() / 1000;
   const cutoff = Number.isFinite(data.cutoff) ? data.cutoff : now - hours * 3600;
   const span = Math.max(1, now - cutoff);
-  const count = Math.min(240, Math.max(1, Math.ceil(span / 900)));
+  // The collector runs every 15 min plus drift and run time; 15-min cells would
+  // leave regular empty cells on a healthy drive.
+  const count = Math.min(240, Math.max(1, Math.ceil(span / 1800)));
   const bucket = span / count;
   const targets = Object.create(null), seen = new Map();
   const records = [...data.records].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));

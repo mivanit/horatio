@@ -126,7 +126,8 @@ def read_inventory(
         if _read(path / "device/type") == "5" or name.startswith("sr"):
             continue
         wwid = _read(path / "wwid") or _read(path / "device/wwid")
-        serial = _read(path / "device/serial")
+        # virtio_blk keeps its serial on the disk itself, not under device/.
+        serial = _read(path / "device/serial") or _read(path / "serial")
         model = _read(path / "device/model")
         persistent = (
             f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")

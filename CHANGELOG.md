@@ -193,7 +193,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
   udev's model_serial, so its history no longer starts a new series after each
   reboot. Disks in USB enclosures that pass their own identity through count
   too; not when udev has only the USB bridge's serial (it stays with the
-  enclosure) or only the model (a blank serial).
+  enclosure) or only the model (a blank serial). A VM's virtio disk with a serial
+  set keeps one ID across reboots.
 - Lua history records `filesystems` rows (bytes, keyed by mount point; a
   subset of the Python fields) instead of `drives`, so router Filesystems charts
   no longer label every line "(legacy)".
@@ -210,6 +211,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
   threshold (status `nc`, `cr` or `nr`) is an alarm, like fans, temperatures and
   power.
 - BMC voltage history uses sensor numbers to distinguish same-name channels;
+  alarms and recovery checks now use those channel IDs too, preserving faults
+  across label changes and preventing a healthy sibling from clearing them.
+  Alarm labels distinguish same-name channels by sensor number;
   unidentified inputs remain live-only. Failed sources retain their channel names
   and ambiguous channel counts with unavailable values instead of silently
   disappearing. Voltage collection uses the budget left after existing GPU health

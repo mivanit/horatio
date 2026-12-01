@@ -45,8 +45,8 @@ independent dataset counters when available. SMART tests are report-only and nev
 started by Horatio. See [storage configuration](docs/configuration.md#filesystems-pools-and-self-test-evidence).
 
 In **Physical Drives History**, choose **Awake / asleep** for a Services-style
-timeline. Hover over a cell for observation times. These are sampled collector
-readings (every 15 minutes by default), not exact transition times; gaps and
+timeline of 30-minute cells. Hover over a cell for observation times. These are
+sampled collector readings (every 15 minutes by default), not exact transition times; gaps and
 unverified readings are unknown. Split cells contain more than one observed state.
 
 ## Install

@@ -444,35 +444,38 @@ async def filesystem_rows(
     the worker returns. A daemon worker cannot prevent process shutdown.
     """
 
-    async def collect() -> list[dict[str, Any]]:
-        global _filesystem_work
-        async with _filesystem_read_lock:
-            if _filesystem_work is not None and not _filesystem_work.done():
-                raise TimeoutError
-            work: Future[list[dict[str, Any]]] = Future()
+    global _filesystem_work
+    stuck = TimeoutError(
+        f"Filesystem collection exceeded {FILESYSTEM_READ_TIMEOUT:g}s; "
+        "a filesystem may be stuck. Capacity and inode checks are unavailable."
+    )
+    # Only the read itself is timed: waiting behind another caller's read is not
+    # a stuck filesystem. Each holder gives up after the deadline, so the wait is
+    # bounded too.
+    async with _filesystem_read_lock:
+        if _filesystem_work is not None and not _filesystem_work.done():
+            raise stuck
+        work: Future[list[dict[str, Any]]] = Future()
 
-            def read() -> None:
-                try:
-                    work.set_result(_shape_fs(entries, rates))
-                except BaseException as error:
-                    work.set_exception(error)
+        def read() -> None:
+            try:
+                work.set_result(_shape_fs(entries, rates))
+            except BaseException as error:
+                work.set_exception(error)
 
-            threading.Thread(target=read, name="filesystem-read", daemon=True).start()
-            _filesystem_work = work
-            pending = asyncio.wrap_future(work)
-            # Retrieve a late exception even if this request has timed out.
-            pending.add_done_callback(
-                lambda done: None if done.cancelled() else done.exception()
+        threading.Thread(target=read, name="filesystem-read", daemon=True).start()
+        _filesystem_work = work
+        pending = asyncio.wrap_future(work)
+        # Retrieve a late exception even if this request has timed out.
+        pending.add_done_callback(
+            lambda done: None if done.cancelled() else done.exception()
+        )
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(pending), FILESYSTEM_READ_TIMEOUT
             )
-            return await asyncio.shield(pending)
-
-    try:
-        return await asyncio.wait_for(collect(), FILESYSTEM_READ_TIMEOUT)
-    except (TimeoutError, asyncio.TimeoutError):
-        raise TimeoutError(
-            f"Filesystem collection exceeded {FILESYSTEM_READ_TIMEOUT:g}s; "
-            "a filesystem may be stuck. Capacity and inode checks are unavailable."
-        ) from None
+        except (TimeoutError, asyncio.TimeoutError):  # distinct before 3.11
+            raise stuck from None
 
 
 def _gpu_mem_fields(st: dict[str, Any]) -> dict[str, float | None]:

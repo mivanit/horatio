@@ -410,7 +410,8 @@ or logical RAID layer cannot add it to this accounting layer. An unmatched inclu
 pattern is reported as an issue. Labels affect presentation, not series identity.
 Prefer an ID for overrides that should survive kernel device renumbering.
 
-IDs use a unique WWID or model/serial where available, then udev's model_serial
+IDs use a unique WWID or model/serial where available (a VM's virtio disk uses
+the serial set for it), then udev's model_serial
 for the device (`/run/udev/data`; many SATA SSDs have no WWID, and sysfs shows no
 serial for SATA disks). That covers disks in USB enclosures that pass the disk's
 own identity through, which udev reports as `ata`. It is not used when udev only

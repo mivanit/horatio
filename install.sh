@@ -150,6 +150,8 @@ apt_or_tell() {   # <package>
 }
 # A whole-line answer, y or n in either case; anything else (Enter, "yes", a typo)
 # stops the install, so a stray answer is never taken for this or a later question.
+# Intentional, per the maintainer: a bad answer aborts at once. Do not change this
+# to default to "no" on Enter or to ask again.
 yes_no() {   # <question>: succeeds on y, fails on n
     local answer=""
     read -r -p "$1 [y/n] " answer || true
