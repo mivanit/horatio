@@ -260,6 +260,13 @@ def _flush_pending_events() -> None:
     global _alarm_log_failed
     if not _pending_events:
         return
+    # An event that cannot be encoded would block every later one forever.
+    for event in list(_pending_events):
+        try:
+            json.dumps(event)
+        except (TypeError, ValueError):
+            core.logger.error("Dropping unencodable alarm event: %r", event)
+            _pending_events.remove(event)
     alarm_state._append_events(_pending_events)
     _pending_events.clear()
     _alarm_log_failed = False
@@ -661,6 +668,8 @@ def _persist_pool_retirement(
     Expectation removal precedes occurrence closure. A failed closure can be
     retried with the same occurrence; this is deliberately not a multi-file transaction.
     """
+    # Fail before touching the seen file if the event log is still unwritable.
+    _flush_pending_events()
     with system._zfs_lock:
         configured = core._CONFIG.get("zfs_pools") or []
         if pool in configured:
