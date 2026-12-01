@@ -133,7 +133,7 @@ function pluginCardShell(card) {
   const every = Number(card.interval) > 0 ? `every ${Number(card.interval)} s` : 'on a schedule';
   el.dataset.help = `A plugin card: the server runs plugins/${card.plugin} ${every} and draws what it prints. ` +
     (card.history === true ? 'Its values are kept in history (H). ' : '') +
-    `If a run fails, the card shows why; /api/plugin-cards has the full report under entries.${card.entry}.`;
+    `If a run fails, the card shows why; /api/plugin-cards has the full report under entries.${card.entry}.failure.`;
   const history = card.history === true && card.id.includes('.')
     ? `<button class="history-btn" data-history-metric="${escapeHtml(domId)}" aria-label="History">H</button>` : '';
   el.innerHTML = '<div class="drag-handle"></div><div class="card-header"><h2></h2>' + history +
@@ -197,8 +197,7 @@ function renderPluginCard(card) {
   valueEl.textContent = 'error';
   valueEl.title = card.detail || '';
   valueEl.className = 'value plugin-card-value text-error';
-  body.innerHTML = `<div class="info-item text-error plugin-card-error">${escapeHtml(card.detail || 'failed')}</div>` +
-    `<div class="info-item hw-note">Details: /api/plugin-cards, entries.${escapeHtml(card.entry)}.failure</div>`;
+  body.innerHTML = `<div class="info-item text-error plugin-card-error">${escapeHtml(card.detail || 'failed')}</div>`;
   updateCardNoData(domId, false);
 }
 

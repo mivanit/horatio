@@ -306,7 +306,7 @@ function renderDiskActivity(sample) {
       : io.status === 'empty' ? 'No selected devices. '
       : io.status === 'partial' ? 'Partial readings; incomplete totals are unavailable. ' : '';
     const status = document.getElementById('disk-status');
-    if (status) status.textContent = state.trim();
+    if (status) status.textContent = state.trim() + (io?.rate_capped?.length ? ' Rate cap applied.' : '');
     note.textContent = state + 'Whole-device activity; mirror writes count each member.'
       + (io?.rate_capped?.length ? ' Rate cap applied.' : '');
     note.title = (io?.issues || []).join('\n');
@@ -395,6 +395,13 @@ function renderNetworkActivity(sample) {
   showRate('net-out-value', rateOut);
   updateCardNoData('network', rateIn !== null || rateOut !== null);
   updateCardWarning('network', Math.max(rateIn ?? 0, rateOut ?? 0), thresholds.network_mbps);
+  const status = document.getElementById('net-status');
+  if (status) {
+    status.textContent = (!net ? 'Readings unavailable.'
+      : !interfaces.some(row => row.counted) ? 'No selected interfaces.'
+      : !net.in_complete || !net.out_complete ? 'Partial readings.' : '')
+      + (net?.rate_capped?.length ? ' Rate cap applied.' : '');
+  }
   const note = document.getElementById('net-accounting-note');
   if (note) {
     note.textContent = (net ? networkAccountingText(net) : 'Readings unavailable') + '.'

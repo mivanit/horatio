@@ -707,7 +707,7 @@ function alarmHistoryHTML(entry, width) {
   }).join('');
   const ticks = validRange ? historyTicks(from * 1000, to * 1000, Math.max(1, width)).map(tick =>
     `<span style="left:${position(tick.value / 1000).toFixed(4)}%">${escapeHtml(tick.label)}</span>`).join('') : '';
-  let details = '<p class="hw-note">Select an alarm for details.</p>';
+  let details = '';
   if (selected) {
     const row = selected.current;
     const action = alarmAction(row, current, entry.alarmCurrentStale);
@@ -741,7 +741,7 @@ function alarmHistoryHTML(entry, width) {
   return `<div class="alarm-history">
     <div class="alarm-history-notice" role="status">${notice.map(text => `<p>${escapeHtml(text)}</p>`).join('')}</div>
     <div class="alarm-current"><h3>Concerns</h3>
-      <p class="hw-note">${Number.isFinite(current?.now) ? `As of ${escapeHtml(alarmTime(current.now))}` : 'Snapshot time unavailable'}. Refresh to update.</p>
+      <p class="hw-note">${Number.isFinite(current?.now) ? `As of ${escapeHtml(alarmTime(current.now))}` : 'Snapshot time unavailable'}</p>
       ${currentRows || `<p class="hw-note">${entry.alarmCurrentStale ? 'Current concerns unavailable.' : 'No concerns reported in this snapshot.'}</p>`}</div>
     ${reviewed ? `<details class="alarm-reviewed" data-alarm-reviewed ${entry.alarmReviewedOpen ? 'open' : ''}><summary>Reviewed (${groups.filter(group => group.current?.kind === 'reviewed').length})</summary>${reviewed}</details>` : ''}
     <div class="alarm-timeline-heading"><h3>Timeline</h3><details data-alarm-legend><summary>Symbols</summary>

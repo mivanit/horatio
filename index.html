@@ -157,11 +157,12 @@
       <div class="drag-handle"></div>
       <div class="card-header">
         <h2>Network</h2>
+        <span id="net-status" class="snapshot-time"></span>
         <button class="history-btn" data-history-metric="network">H</button>
         <span class="value"><span class="color-download">↓</span><span id="net-in-value">--</span> <span class="color-upload">↑</span><span id="net-out-value">--</span> MB/s</span>
       </div>
       <div class="chart-container"><canvas id="net-chart"></canvas></div>
-      <div id="net-accounting-note" class="hw-note"></div>
+      <div id="net-accounting-note" class="card-note"></div>
       <div class="legend">
         <span class="legend-item"><span class="legend-dot bg-download"></span><span class="color-download">↓</span> In</span>
         <span class="legend-item"><span class="legend-dot bg-upload"></span><span class="color-upload">↑</span> Out</span>
@@ -326,7 +327,7 @@
         <span class="value"><span class="color-read">↑</span><span id="disk-read-value">--</span> <span class="color-write">↓</span><span id="disk-write-value">--</span> MB/s</span>
       </div>
       <div class="chart-container"><canvas id="disk-chart"></canvas></div>
-      <div id="disk-accounting-note" class="hw-note">Whole-device activity; mirror writes count each member.</div>
+      <div id="disk-accounting-note" class="card-note">Whole-device activity; mirror writes count each member.</div>
       <div class="legend">
         <span class="legend-item"><span class="legend-dot bg-read"></span><span class="color-read">↑</span> Read</span>
         <span class="legend-item"><span class="legend-dot bg-write"></span><span class="color-write">↓</span> Write</span>

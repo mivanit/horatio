@@ -589,7 +589,7 @@ const HISTORY_METRICS = {
   },
   'physical-drives': {
     name: 'Physical Drives', color: getCssColor('--color-read'), unit: ' GiB', perDevice: true,
-    help: 'Hardware fields belong to each physical device. Associated capacity fields describe each filesystem or pool it holds. Last known associations remain visible when unverified; dashed history segments mark uncertain readings, with details on hover. The same resource can appear under several mirror members: these are repeated measurements, not physical allocations to sum. Without any known association or capacity reading, no value is invented.',
+    help: 'Hardware fields belong to each physical device. Associated capacity fields describe each filesystem or pool it holds. Last known associations remain visible when unverified; dashed history segments mark uncertain readings, with details on hover. The same resource can appear under several mirror members: these are repeated measurements, not physical allocations to sum. Without any known association or capacity reading, no value is invented. Awake / asleep shows sampled collector observations, not exact transition times. Split cells contain multiple states; empty intervals and unverified readings are unknown. Hover over a cell for observation times.',
     fieldSelect: [
       { key: 'resource_used_gb', label: 'Associated filesystem / pool used (GiB)', unit: ' GiB' },
       { key: 'resource_size_gb', label: 'Associated filesystem / pool size (GiB)', unit: ' GiB' },
@@ -622,8 +622,10 @@ const HISTORY_METRICS = {
   ping: { name: 'Ping', color: getCssColor('--color-ping-0'), unit: ' ms', multiLine: true, hasMinMax: true },
   // grid: not a chart. The card draws passed / failed checks per time bucket from this
   // endpoint (alarms.js servicesGridHTML); the data is not in the history records.
-  services: { name: 'Services', color: getCssColor('--color-success'), unit: '', grid: '/api/services/history' },
-  alarms: { name: 'Alarm', color: getCssColor('--color-warning'), unit: '', grid: '/api/alarms/history' },
+  services: { name: 'Services', color: getCssColor('--color-success'), unit: '', grid: '/api/services/history',
+    help: 'Each row shows recorded checks for one service. Green cells contain only passed checks; red cells include failures. Empty cells have no checks. Hover over a cell for its time range and results; the percentage counts recorded checks, not continuous uptime.' },
+  alarms: { name: 'Alarm', color: getCssColor('--color-warning'), unit: '', grid: '/api/alarms/history',
+    help: 'Recorded alarm events and current concerns as of the displayed snapshot time. Refresh to update. Select an alarm for its events, details and available actions. Missing observations do not imply that an alarm cleared.' },
   // Needs per-process logging on (History Settings); one line per process name.
   // fieldSelect: a dropdown picks which stat is drawn (the card's unitType holds its key);
   // an entry's optional decimals sets the tooltip precision (default 1).

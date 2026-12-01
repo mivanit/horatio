@@ -958,7 +958,8 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   card.className = 'card card-full-width history-card loading';
   card.dataset.historyMetric = metric;
   card.dataset.historyId = cardId;
-  if (metricInfo.help) card.dataset.help = metricInfo.help;
+  card.dataset.help = (metricInfo.help || 'Missing readings remain gaps. Use the legend to select traces.')
+    + (metricInfo.grid ? '' : ' Data is recorded periodically. Use POST /api/history/record to trigger a manual recording.');
 
   // Build datalist options for presets
   const datalistId = `history-presets-${cardId}`;
@@ -1224,7 +1225,7 @@ function drivePowerGridHTML(d, hours, width) {
       label: `<span class="svc-label" title="${escapeHtml(id)}">${escapeHtml(row.name)}</span>` };
   }, 'No drive observations in this time range');
   const legend = Object.entries(colors).map(([state, color]) => `<span class="drive-state-key"><i style="background:${color}"></i>${state}</span>`).join(' ');
-  return grid + `<div class="hw-note">${legend} · Split cells contain multiple states. Sampled observations, not exact transition times; empty intervals are unknown.</div>`;
+  return grid + `<div class="hw-note">${legend}</div>`;
 }
 
 function renderHistoryGrid(entry, box, render) {
@@ -1333,7 +1334,6 @@ async function loadHistoryData(metric, hours, data) {
     entry.card.querySelector('.chart-container').innerHTML = `
       <div class="no-history-data">
         <p>No history data for this time range</p>
-        <p class="hint">Data is recorded periodically. Use POST /api/history/record to trigger a manual recording.</p>
       </div>
     `;
     if (entry.chart) {
