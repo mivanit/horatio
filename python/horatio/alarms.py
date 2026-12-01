@@ -110,7 +110,8 @@ def _apply_container_observation(
     for key, (outcome, text, reason) in outcomes.items():
         if outcome == "violated":
             failures[key] = failures.get(key, 0) + 1
-            if key in previous or (failures[key] >= 2 and not grace):
+            unresolved = key in previous and "cleared_at" not in previous[key]
+            if unresolved or (failures[key] >= 2 and not grace):
                 items.append(
                     {
                         "key": key,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import configparser
 import copy
+import json
 import math
 import os
 import re
@@ -39,6 +40,7 @@ METRICS = (
     "tx_bytes_s",
 )
 MAX_CONTAINERS = 512
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ def read_settings(config: dict[str, Any]) -> Settings:
     # background observer before it can publish an unavailable observation.
     if parsed.scheme in {"http", "https"}:
         _ = parsed.port
+        if parsed.port == 0 or any(ord(c) <= 32 or ord(c) == 127 for c in host):
+            raise ValueError("containers.docker_host requires a valid HTTP(S) origin")
     if (
         parsed.scheme not in {"unix", "http", "https"}
         or parsed.query
@@ -105,6 +109,14 @@ def read_settings(config: dict[str, Any]) -> Settings:
         raise ValueError(
             "containers.docker_host must be unix:///absolute/socket or a credential-free HTTP(S) origin"
         )
+    if parsed.scheme in {"http", "https"}:
+        # Docker SDK requires an explicit port, whereas HTTPX accepts the
+        # scheme default. Give both clients the same canonical endpoint.
+        hostname = parsed.hostname
+        if hostname and ":" in hostname:
+            hostname = f"[{hostname}]"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        host = f"{parsed.scheme}://{hostname}:{port}"
     cfg = value.get("glances_config")
     if cfg is not None and (not isinstance(cfg, str) or not Path(cfg).is_absolute()):
         raise ValueError("containers.glances_config must be an absolute path")
@@ -202,6 +214,10 @@ def glances_options() -> tuple[list[str], dict[str, str] | None]:
     env = dict(os.environ, DOCKER_HOST=SETTINGS.docker_host)
     # This first version supports sockets and credential-free HTTP(S) origins;
     # client-certificate Docker endpoints are not supported by the observer.
+    # The SDK otherwise reads these independently of DOCKER_HOST and can fail
+    # even a Unix-socket connection while trying to load unrelated certificates.
+    for key in ("DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"):
+        env.pop(key, None)
     return ["-C", str(path)], env
 
 
@@ -306,11 +322,14 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
 
 
 async def _json(client: httpx.AsyncClient, path: str) -> Any:
-    response = await client.get(path)
-    response.raise_for_status()
-    if len(response.content) > 8 * 1024 * 1024:
-        raise ValueError("container response too large")
-    return response.json()
+    async with client.stream("GET", path) as response:
+        response.raise_for_status()
+        body = bytearray()
+        async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+            if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                raise ValueError("container response too large")
+            body.extend(chunk)
+        return json.loads(body)
 
 
 async def docker_rows(client: httpx.AsyncClient) -> list[dict[str, Any]]:
@@ -483,7 +502,9 @@ async def runner(
     started = time.monotonic()
     host = urlsplit(SETTINGS.docker_host)
     transport = (
-        httpx.AsyncHTTPTransport(uds=host.path) if host.scheme == "unix" else None
+        httpx.AsyncHTTPTransport(uds=host.path, trust_env=False)
+        if host.scheme == "unix"
+        else None
     )
     async with httpx.AsyncClient(
         base_url="http://docker" if transport else SETTINGS.docker_host,
