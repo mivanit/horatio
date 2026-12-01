@@ -41,7 +41,7 @@ not protect the other endpoints; see the [security model](operations.md#access-a
 ### `GET /api/4/sensors`
 
 Linux hwmon readings served by the dashboard in Glances' sensor shape: `type`
-(`temperature_core`, `fan_speed`, or `power`), `label`, `value`, `unit`, `warning`,
+(`temperature_core`, `fan_speed`, `power`, or `voltage`), `label`, `value`, `unit`, `warning`,
 and `critical`. Power rows also carry `total`, true only for a whole-machine reading.
 
 Temperature labels preserve Glances' names. Fan labels are
@@ -52,6 +52,12 @@ Python rows also include a normalized `measurement` descriptor: `id`, `source`,
 `metric`, `label`, `value`, `unit`, `identity_scope`, and applicable thresholds,
 `kind`, and power `role`. Treat the ID as opaque; a display label is not an ID.
 Temperature and power channels expose raw hwmon `id` selectors too.
+
+Voltage channels also carry physical device/channel IDs, use volts (`V`), and
+include battery and USB-C hwmon inputs. Faulty, disabled or unreadable inputs are
+null. Labels are the driver's own or `chip inN`; an unlabeled motherboard input
+may be a divider-pin reading, not a calibrated supply rail. No rail names,
+scaling factors or voltage alarm limits are inferred.
 
 ### `GET /api/gpu-info`
 
@@ -134,7 +140,7 @@ where the ZFS `status` is `ok`, `error`, or `absent`.
 
 ### `GET /api/sensors`
 
-The root collector's 60-second snapshot: `fans`, `temps`, `power`, `gpus`, and
+The root collector's 60-second snapshot: `fans`, `temps`, `power`, `voltage`, `gpus`, and
 `alarms`, with the same status/age fields as storage health. It is stale after
 300 seconds. GPU rows include nvidia-smi temperatures, driver limits, thermal
 slowdown, and ECC. Power rows carry `unit` and `total` (true for the BMC's
@@ -394,7 +400,7 @@ History records for `hours` (default 24), without the heavy fields `temps` and
 `processes`, or `ip`. Where cpufreq sysfs exists, records also carry `cpu_freq`:
 min/median/avg/max MHz over every core and burst sample, plus the hardware range.
 
-New Python records carry `sensor_schema: 1`. Their `temps`, `fans`, and `power`
+New Python records carry `sensor_schema: 1`. Their `temps`, `fans`, `power`, and `voltage`
 maps use source-qualified IDs as keys; values are numeric or `null` when unknown.
 `sensor_meta` maps each metric and ID to its recorded descriptor, excluding the
 redundant ID, metric and value. It retains labels, source, unit, identity scope,

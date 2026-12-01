@@ -843,7 +843,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       },
       y: {
         // A plugin's series may be negative: its axis follows the data.
-        min: metricInfo.seriesDict ? undefined : 0, stacked: false,
+        min: metricInfo.seriesDict || metric === 'voltage' ? undefined : 0, stacked: false,
         ticks: { ...CHART_TICK, callback: axisNumber },
         title: { display: !!displayUnit.trim(), text: displayUnit.trim(), color: CHART_TICK.color, font: { size: Math.max(10, CHART_FONT_SIZE - 4) }, padding: 0 },
         afterDataLimits: scale => {

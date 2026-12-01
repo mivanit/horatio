@@ -302,6 +302,14 @@
     return health;
   }
 
+  function voltageReadings(t) {
+    const s = state(t);
+    return { 'CPU Vcore': Math.round((0.92 + s.cpu / 100 * 0.35) * 1000) / 1000,
+      '+12 V': Math.round((12.08 + 0.04 * noise('v12', t, 30)) * 1000) / 1000,
+      '+5 V': Math.round((5.02 + 0.02 * noise('v5', t, 30)) * 1000) / 1000,
+      '+3.3 V': Math.round((3.31 + 0.01 * noise('v33', t, 30)) * 1000) / 1000 };
+  }
+
   function sensorsSnapshot(t) {
     const s = state(t);
     return {
@@ -396,9 +404,9 @@
   }
   function demoHistorySensors(record) {
     const meta = {}, output = { ...record, sensor_schema: 1 };
-    for (const metric of ['temps', 'fans', 'power']) {
+    for (const metric of ['temps', 'fans', 'power', 'voltage']) {
       output[metric] = {}; meta[metric] = {};
-      const entries = [...Object.entries(record[metric] || {}).map(([label, value]) => [label, value, metric === 'temps' ? 'C' : metric === 'power' ? 'W' : 'RPM']),
+      const entries = [...Object.entries(record[metric] || {}).map(([label, value]) => [label, value, metric === 'temps' ? 'C' : metric === 'power' ? 'W' : metric === 'voltage' ? 'V' : 'RPM']),
         ...(metric === 'fans' ? Object.entries(record.gpu_fans || {}).map(([label, value]) => [label, value, '%']) : [])];
       for (const [label, value, unit] of entries) {
         const row = demoReading(demoSource(metric, label), metric, label, value, unit,
@@ -415,7 +423,7 @@
     return output;
   }
   function demoDescriptors(path, data) {
-    if (path === '/4/sensors') return data.map(r => ({ ...r, measurement: demoReading('hwmon', 'temps', r.label, r.value, 'C',
+    if (path === '/4/sensors') return data.map(r => ({ ...r, measurement: demoReading('hwmon', r.type === 'voltage' ? 'voltage' : 'temps', r.label, r.value, r.unit || 'C',
       { warning: r.warning, critical: r.critical, kind: /^Core \d+$/.test(r.label) ? 'cpu_core' : 'sensor' }) }));
     if (path === '/gpu-info') return data.map(g => ({ ...g, measurements: [
       demoReading('nvidia', 'temps', `GPU ${g.index}`, g.temperature, 'C', { kind: 'gpu_core', gpu_index: g.index, warning: 80, critical: 90 }),
@@ -487,6 +495,7 @@
       drives: fs.map(f => ({ mount: f.mnt_point, used_gb: r2(f.used / GiB), total_gb: f.size == null ? null : r2(f.size / GiB), percent: f.percent, inodes_percent: f.inodes_percent, inodes_used: f.inodes_used })),
       gpus: s.gpus.map((g, i) => ({ id: `gpu:demo:${i}`, index: i, name: GPUS[i].name, util_percent: g.util, mem_used_gb: r2(g.memMiB / 1024), mem_total_gb: r2(GPUS[i].memMiB / 1024), mem_percent: g.memPct, throttle_sw_thermal_s: 0, throttle_hw_thermal_s: 0 })),
       fans: s.fans,
+      voltage: voltageReadings(t),
       gpu_fans: Object.fromEntries(s.gpus.map((g, i) => [`GPU ${i} fan`, g.fanPercent])),
       temps,
       power: { 'Pwr Consumption': Math.round(s.totalW), 'CPU 0': r1(s.cpuW), 'DRAM 0': r1(s.dramW), ...Object.fromEntries(s.gpus.map((g, i) => ['GPU ' + i, g.power])) },
@@ -816,6 +825,7 @@
     '/4/sensors': (q, t) => {
       const s = state(t);
       return [
+        ...Object.entries(voltageReadings(t)).map(([label, value]) => ({ label, value, type: 'voltage', unit: 'V' })),
         ...s.coreTemps.map((value, i) => ({ label: 'Core ' + i, type: 'temperature_core', value, warning: 80, critical: 100, unit: 'C' })),
         { label: 'Package id 0', type: 'temperature_core', value: Math.round(s.pkg), warning: 80, critical: 100, unit: 'C' },
         { label: 'Composite', type: 'temperature_core', value: storageHealth(t).drives[0].temperature_c, warning: 82, critical: 85, unit: 'C' },
