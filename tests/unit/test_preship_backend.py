@@ -134,7 +134,9 @@ def test_cached_host_findings_and_summary_share_one_read(
         "get_hw_sensors",
         lambda: {"alarm_items": [], "checked": [], "notes": []},
     )
-    monkeypatch.setattr(system, "_get_storage_health", lambda: {"status": "missing"})
+    monkeypatch.setattr(
+        system, "_get_storage_health", lambda *args: {"status": "missing"}
+    )
     monkeypatch.setattr(alarm_state, "_collector_expected", lambda *args: False)
     result = json.loads(bytes(asyncio.run(alarm_state.storage_health()).body))
     assert calls == 1

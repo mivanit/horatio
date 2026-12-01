@@ -1174,7 +1174,11 @@ def test_full_disk_still_pages_once_and_keeps_the_lines(
     for events in ([disk], [disk], [disk, fan]):
         with pytest.raises(OSError):
             asyncio.run(alarms._send_and_record(events))
-    assert sent == [["filesystem/x"], [], ["fan/cpu"]]
+    # A pass with nothing to write (a quiet container poll) is not a success.
+    asyncio.run(alarms._send_and_record([]))
+    with pytest.raises(OSError):
+        asyncio.run(alarms._send_and_record([disk, fan]))
+    assert sent == [["filesystem/x"], [], ["fan/cpu"], []]
     assert len(warned) == 1 and "No space left" in warned[0]
     full[0] = False
     asyncio.run(alarms._send_and_record([disk, fan]))

@@ -308,6 +308,18 @@ def _cached_host_checks() -> tuple[hostcheck.Findings, dict[str, Any], str]:
     return found, summary, status
 
 
+def _unit_age(unit: str) -> float:
+    """Seconds since the collector's unit files were installed; infinite when
+    they cannot be found (expected only from memory: treat as long overdue)."""
+    for directory in COLLECTOR_UNIT_DIRS:
+        for suffix in (".timer", ".service"):
+            try:
+                return time.time() - (directory / (unit + suffix)).stat().st_mtime
+            except OSError:
+                continue
+    return math.inf
+
+
 def server_findings(refresh: bool = True) -> dict[str, Any]:
     """Everything the server decides itself, as one alarm source ("dashboard"):
     the hwmon fan rules and setup hints (get_hw_sensors) plus the host checks
@@ -333,15 +345,23 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
         ("sensors", system.SENSORS_PATH, system.SENSORS_STALE_SEC, "horatio-sensors"),
     ):
         snapshot = system._get_storage_health(path, stale_sec)
-        status = snapshot.get("status")
+        collected = snapshot.get("status")
         key = f"collector/{source}"
-        if status == "ok":
+        if collected == "missing" and not _collector_expected(source, snapshot):
+            # Never installed, or removed on purpose: nothing to watch, and an
+            # alarm from before the removal clears.
             checked.append(key)
-        elif status != "missing" or _collector_expected(source, snapshot):
+        elif collected == "missing" and _unit_age(unit) < stale_sec:
+            # Just installed: its first run (SMART can take minutes) has not
+            # written a snapshot yet. Neither good nor bad until it is stale.
+            pass
+        elif collected == "ok":
+            checked.append(key)
+        else:
             items.append(
                 {
                     "key": key,
-                    "text": f"Root collector {unit} is not reporting ({status});"
+                    "text": f"Root collector {unit} is not reporting ({collected});"
                     f" is {unit}.timer running?",
                     "severity": "critical",
                 }

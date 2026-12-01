@@ -240,22 +240,23 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Containers
 
-- Container CPU/RAM readings share the Processes color scales. States are
-  colored for running, transitional/unknown, stopped and failed containers,
-  with configured expectation failures taking precedence.
 - Docker container monitoring (`containers` in `config.json`, off by default): a
   Containers card with state, health and Glances CPU, memory, disk and network
   readings, container history keyed by container ID, and alarms for each
-  `expected` container that is missing, stopped or unhealthy (health "starting"
-  is shown as starting up and does not alarm)
-  (two bad observations without an intervening good one, after startup grace),
-  plus a warning when Docker itself cannot be read. Horatio only reads
+  `expected` container that is missing, stopped or unhealthy, raised after two
+  bad observations without an intervening good one (after startup grace).
+  Health "starting" is shown as starting up and does not alarm. A warning is
+  raised when Docker itself cannot be read. Horatio only reads
   Docker (list and inspect); a filtering read-only proxy can stand in for the
   socket.
 - Unknown observations preserve failure counts but reset consecutive-good
-  recovery counts. A crash loop (2+ automatic restarts in 10 minutes) is a fault,
+  recovery counts. A crash loop (2+ automatic restarts in 10 minutes) is a fault
+  until 10 minutes pass with no restart,
   and a `docker run --rm` job that disappears
   mid-round is skipped. Collection failures are logged with their reason.
+- Container CPU/RAM readings share the Processes color scales. States are
+  colored for running, transitional/unknown, stopped and failed containers,
+  with configured expectation failures taking precedence.
 - Glances bypasses ambient proxies for the configured Docker host, matching
   Horatio's direct connection while preserving other hosts' proxy settings.
 - Container history uses a scrollable, keyboard-accessible legend so every

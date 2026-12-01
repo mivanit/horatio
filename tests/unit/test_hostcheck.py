@@ -254,19 +254,40 @@ def test_unreadable_reboot_flag_holds_an_alarm_but_absence_clears_it(
 
 
 @pytest.mark.parametrize(
-    ("status", "expected", "alarmed"),
+    ("status", "expected", "installed_ago", "alarmed", "checked"),
     [
-        ("ok", True, False),
-        ("stale", True, True),
-        ("error", True, True),
-        ("missing", True, True),  # installed (or seen before) but no snapshot
-        ("missing", False, False),  # never installed, or uninstalled on purpose
+        ("ok", True, None, False, True),
+        ("stale", True, None, True, False),
+        ("error", True, None, True, False),
+        # Installed (or seen before) but no snapshot.
+        ("missing", True, None, True, False),
+        ("missing", True, 7200, True, False),
+        # Just installed: its first run has not finished. Neither good nor bad.
+        ("missing", True, 60, False, False),
+        # Never installed, or uninstalled on purpose: an old alarm clears.
+        ("missing", False, None, False, True),
     ],
 )
 def test_a_root_collector_that_stops_reporting_is_an_alarm(
-    monkeypatch: pytest.MonkeyPatch, status: str, expected: bool, alarmed: bool
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    status: str,
+    expected: bool,
+    installed_ago: int | None,
+    alarmed: bool,
+    checked: bool,
 ) -> None:
+    import os
+    import time
+
     from horatio import alarm_state, notify, system
+
+    if installed_ago is not None:
+        unit = tmp_path / "horatio-collect.timer"
+        unit.write_text("")
+        when = time.time() - installed_ago
+        os.utime(unit, (when, when))
+        monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (tmp_path,))
 
     monkeypatch.setattr(
         alarm_state, "get_hw_sensors", lambda: {"alarm_items": [], "checked": []}
@@ -281,7 +302,8 @@ def test_a_root_collector_that_stops_reporting_is_an_alarm(
     keys = [item["key"] for item in found["alarm_items"]]
     assert keys == (["collector/state"] if alarmed else [])
     assert "collector/sensors" in found["checked"]
-    assert ("collector/state" in found["checked"]) == (status == "ok")
+    assert ("collector/state" in found["checked"]) == checked
+    assert found["status"] == "ok", "the host-check status, not a collector's"
     if alarmed:
         assert found["alarm_items"][0]["severity"] == "critical"
         # Sent even when already broken at startup, like filesystem/checks.

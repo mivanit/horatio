@@ -178,6 +178,11 @@ A filesystem without a `/dev/disk/by-uuid` alias has an ID that changes on every
 boot; its keys use `mount:<mount point>` in place of the ID, so its alarm
 survives a reboot.
 
+A root collector that is installed but not reporting (no snapshot, stale or
+unreadable) raises a critical `collector/state` or `collector/sensors` alarm, sent
+to the phone even when already broken at startup. A freshly installed collector
+is given until its stale limit for its first snapshot; an uninstalled one clears.
+
 If the checks themselves fail, a critical alarm `filesystem/checks` ("Filesystem
 capacity checks failing") is raised: at once for data nothing expected, such as a
 disk or mount in an odd state, and after three failed passes (about 90 seconds)
@@ -201,7 +206,7 @@ the filesystem.
 Python backend only; Lua has no alarms and ignores `alarm_latch`.
 `alarm_latch` defaults to `[]`. Each entry is `source:keyglob`, using
 shell-style globs against alarm keys. Supported sources are `state`, `sensors`,
-`dashboard`, and `plugin_cards`. For example:
+`dashboard`, `plugin_cards` and `containers`. For example:
 
 ```json
 "alarm_latch": ["plugin_cards:card/nas.*", "state:smart/*"]
@@ -807,8 +812,9 @@ Health "starting" is shown as starting up, neither good nor bad: Docker ends it
 itself, healthy once a check passes or unhealthy once they keep failing after the
 health check's start period, and unhealthy alarms.
 A crash loop is a violation too: Docker's restart count (restart policy only)
-rising by 2 or more within 10 minutes, since
-such a container reads "running" most of the time; one automatic restart is not.
+rising by 2 or more within 10 minutes, since such a container reads "running"
+most of the time; one automatic restart is not. It stays a crash loop until 10
+minutes pass with no restart, so a slow loop does not clear between crashes.
 A complete successful inventory without the configured name means “expected
 container not observed.” A failed or partial inventory means unknown;
 it cannot establish absence or clear an existing alarm. HTTP application checks

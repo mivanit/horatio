@@ -255,6 +255,9 @@ async def _send_and_record(events: list[dict[str, Any]]) -> None:
     """Send first, then log: a log that cannot be written (a full disk) must not
     stop the alarm about it reaching the phone. A write failure still raises, so
     the caller keeps its memory and the lines are written later, not lost."""
+    if not events:
+        # Nothing is written, so this says nothing about whether the log works.
+        return
     ids = [(e.get("source"), e.get("key"), e.get("event")) for e in events]
     notify.alarm_events([e for e, i in zip(events, ids) if i not in _sent_unwritten])
     try:

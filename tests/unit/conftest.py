@@ -91,6 +91,16 @@ def isolated_app(
     # Nor its network interfaces: a test names the hardware ones it wants counted.
     monkeypatch.setattr(system, "_network_hardware", set)
 
+    # Nor its root collectors: snapshots, installed units, the uninstall marker.
+    from horatio import alarm_state
+
+    monkeypatch.setattr(system, "STATE_PATH", str(app_dir / "state.json"))
+    monkeypatch.setattr(system, "SENSORS_PATH", str(app_dir / "sensors.json"))
+    monkeypatch.setattr(alarm_state, "COLLECTOR_UNIT_DIRS", (app_dir / "units",))
+    monkeypatch.setattr(
+        alarm_state, "COLLECTORS_DISABLED_FILE", app_dir / "collectors-disabled"
+    )
+
     monkeypatch.setattr(storage, "UUID_ROOT", app_dir / "uuid")
     monkeypatch.setattr(storage, "BOOT_PATH", app_dir / "boot-id")
     monkeypatch.setattr(storage, "MOUNTINFO_PATH", app_dir / "mountinfo")

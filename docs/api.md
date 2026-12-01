@@ -200,7 +200,9 @@ tokens. Both capability objects contain `supported` and `password_configured`
 booleans. Availability does not guarantee an individual row is actionable.
 
 The sources are `state` (the 15-minute snapshot), `sensors` (the 60-second
-snapshot), `dashboard` (fan rules and host checks), `services` (a down target
+snapshot), `dashboard` (fan rules, host checks, filesystem capacity, and
+`collector/state` / `collector/sensors` when a root collector stops reporting),
+`services` (a down target
 unless it has `"alarm": false`, counted while the checks are fresh),
 `containers` (confirmed expected-container faults and Docker collection failures), and
 `plugin_cards` (a [plugin card](#get-apiplugin-cards) at warning or critical).
@@ -644,7 +646,7 @@ returns `enabled: false`, `status: "disabled"`, empty rows and expectations.
     "container_id": "<full-64-character-id>",
     "engine": "docker", "name": "photos",
     "state": "running", "health": "none",
-    "restart_count": 0, "recent_restarts": 0,
+    "restart_count": 0, "recent_restarts": 0, "crash_loop": false,
     "cpu_percent": 120.5, "memory_bytes": 268435456,
     "memory_limit_bytes": 2147483648,
     "rx_bytes_s": 12000, "tx_bytes_s": 500,
@@ -664,8 +666,8 @@ Age advances independently of API reads. `fetched_at` marks the completed fetch,
 not the generation time of Glances stats. `health` is `none`, `starting`,
 `healthy`, `unhealthy`, or `unknown`. Docker lifecycle is separate from health.
 `restart_count` is Docker's RestartCount (restart policy restarts);
-`recent_restarts` is its growth over the last 10 minutes seen by this server, and
-2 or more is a crash loop.
+`recent_restarts` is its growth over the last 10 minutes seen by this server.
+`crash_loop` becomes true at 2 or more and false only after 10 minutes with none.
 Missing numbers are null, including rates for stopped containers. CPU is per-core
 percentage, RAM excludes reported inactive file cache, rates are bytes/second.
 
