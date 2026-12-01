@@ -20,6 +20,7 @@ IMPORT_ORDER: tuple[str, ...] = (
     "system",
     "services",
     "plugincards",
+    "containers",
     "alarm_state",
     "alarms",
     "history",

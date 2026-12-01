@@ -155,6 +155,22 @@ async function main() {
   await settle();
   checkLayout(await layout(), 'mobile voltage history');
   await capture('voltage-history-mobile');
+  await waitFor("document.querySelectorAll('#containers-content tbody tr').length === 3", 'live Docker containers');
+  await evaluate("document.getElementById('containers-card').scrollIntoView({block: 'start'})");
+  await settle();
+  checkLayout(await layout(), 'mobile container card');
+  assert(await evaluate(`(() => {
+    const card = document.getElementById('containers-card'), table = card.querySelector('table');
+    return table.getBoundingClientRect().width <= card.clientWidth && card.querySelector('.card-info-panel').hidden;
+  })()`), 'container table fits a narrow card with guidance hidden in Info');
+  await capture('containers-live-mobile');
+  await evaluate("createHistoryCard('containers', 24)");
+  await waitFor("historyCards.get('containers')?.chart?.data.datasets.length >= 3", 'container resource history');
+  assert(await evaluate("historyCards.get('containers').chart.data.datasets.every(ds => ds.sensorKey.startsWith('docker:') && ds.data.some(Number.isFinite))"), 'container history keys use Docker IDs');
+  await evaluate("historyCards.get('containers').card.scrollIntoView({block: 'start'})");
+  await settle();
+  checkLayout(await layout(), 'mobile container history');
+  await capture('containers-history-mobile');
   await evaluate("createHistoryCard('physical-drives', 24)");
   await waitFor("!!historyCards.get('physical-drives')?.chart", 'physical drive numeric history');
   await evaluate("(() => { const s = historyCards.get('physical-drives').card.querySelector('.field-select'); s.value = 'power_state'; s.dispatchEvent(new Event('change')); })()");

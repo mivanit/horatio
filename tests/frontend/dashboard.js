@@ -876,7 +876,7 @@ async function testIpInfoTimeout() {
       },
       clearTimeout(timer) { timers.delete(timer); clearTimeout(timer); },
       updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCacheDisplay() {}, escapeHtml: String,
-      renderGpuInfo() {}, renderDrives() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; },
+      renderGpuInfo() {}, renderDrives() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, containersConfigured() { return false; },
       renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
       diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
@@ -2021,7 +2021,7 @@ async function testStaticInfoRecovery() {
     renderCpuInfo(data) { rendered.cpu.push(data); dom.elements.get('cpu-info-content').innerHTML = data.model; statuses['cpu-info'] = true; },
     renderSystemInfo(data, uptime) { rendered.system.push({ data, uptime }); statuses['system-info'] = true; },
     updateCardNoData(id, ok) { statuses[id] = ok; },
-    renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {},
+    renderGpuInfo() {}, renderDrives() {}, renderIpInfo() {}, renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, containersConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {},
     diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     diskCapture: { handleResponse() {} }, networkCapture: { handleResponse() {} },
   });
@@ -2101,7 +2101,7 @@ async function testSlowPollRenderIsolation() {
     },
     updateCardNoData(id, ok) { statuses[id] = ok; },
     renderGpuInfo() { throw new TypeError('bad GPU info'); },
-    renderHardware(data) { return data.status; }, servicesConfigured() { return false; },
+    renderHardware(data) { return data.status; }, servicesConfigured() { return false; }, containersConfigured() { return false; },
     renderCpuInfo: record('cpu'), renderSystemInfo: record('system'), renderDrives: record('drives'),
     renderIpInfo: record('ip'), renderMail: record('mail'), renderDriveHealth: record('drive-health'), renderZfs() {},
     diskDuration: 1, nethogsDuration: 3, getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
@@ -2131,7 +2131,7 @@ async function testCapturePendingAndHiddenTab() {
     nethogsDuration: 3, diskDuration: 1, API_BASE: '/api/4', cardStatus: { processes: { ok: true } },
     getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     renderUnifiedProcesses() {}, renderGpuInfo() {}, renderCpuInfo() {}, renderDrives() {}, renderIpInfo() {},
-    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
+    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, containersConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
     safeFetch(url) {
       calls[url] = (calls[url] || 0) + 1;
       if (url.includes('-processes')) return new Promise(resolve => { release[url] = resolve; });
@@ -2194,7 +2194,7 @@ async function testCaptureCacheAge() {
     nethogsDuration: 3, diskDuration: 1, API_BASE: '/api/4', cardStatus: { processes: { ok: true } },
     getDiskTimeout: () => 6500, getNethogsTimeout: () => 9500,
     renderUnifiedProcesses() {}, renderGpuInfo() {}, renderCpuInfo() {}, renderDrives() {}, renderIpInfo() {},
-    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
+    renderMail() {}, renderHardware() {}, servicesConfigured() { return false; }, containersConfigured() { return false; }, renderDriveHealth() {}, renderZfs() {}, renderSystemInfo() {},
     async safeFetch(url) {
       calls[url] = (calls[url] || 0) + 1;
       if (url.includes('network-processes')) now += captureDelay;  // the tick's captures take time
@@ -3065,6 +3065,85 @@ function testHardwareIndependentSources() {
   }
 }
 
+function testContainerCard() {
+  const context = liveContext(['containers-value', 'containers-content']);
+  context.updateCardCritical = () => {};
+  evaluate(context, between(config, 'function escapeHtml', '// Connection state'));
+  const now = Date.now();
+  context.dashboardConfig = {containers: {enabled: true, check_interval: 15, expected: [{id: 'app', name: 'app'}]}};
+  context.dataCache.containers = {data: null, lastUpdate: null};
+  evaluate(context, between(app, 'function renderContainers()', 'let cpuCoreRows'));
+  context.renderContainers();
+  const html = () => context.elements.get('containers-content').innerHTML;
+  assert(html().includes('app') && html().includes('unknown'), 'expected row survives a pending first observation');
+  const row = {id: 'docker:' + 'a'.repeat(64), container_id: 'a'.repeat(64), engine: 'docker', name: 'app',
+    state: 'running', health: 'none', cpu_percent: 250, memory_bytes: 0};
+  const data = {status: 'ok', metrics_status: 'ok', age_sec: 0, rows: [row], expected: [
+    {id: 'app', engine: 'docker', name: 'app', outcome: 'satisfied'},
+    {id: 'missing', engine: 'docker', name: '<missing>', outcome: 'violated'},
+  ]};
+  Object.assign(context.dataCache.containers, {data, lastUpdate: now});
+  context.renderContainers();
+  assert(html().includes('250.0%') && html().includes('0 MiB'));
+  assert(html().includes('&lt;missing&gt;') && html().includes('missing'));
+  assert(!html().includes('<missing>') && !html().includes('healthy'), 'names escaped; no HEALTHCHECK does not imply healthy');
+  assert.equal(context.elements.get('containers-value').textContent, '1 failing');
+  context.dataCache.containers.lastUpdate = now - 46000;
+  context.renderContainers();
+  assert(!html().includes('250.0%') && html().includes('unknown'), 'cached state ages out without an API read');
+  assert.equal(context.elements.get('containers-value').textContent, 'stale');
+  Object.assign(context.dataCache.containers, {lastUpdate: now, failed: true});
+  context.renderContainers();
+  assert(!html().includes('250.0%'), 'failed HTTP refresh does not keep resource values live');
+  assert.equal(row.cpu_percent, 250, 'rendering does not rewrite cached observations');
+}
+
+async function testContainerFastPolling() {
+  const context = liveContext(['containers-value', 'containers-content']);
+  let clock = 100000, requests = 0;
+  Object.assign(context, {
+    Date: {now: () => clock}, availableEndpoints: null, API_BASE: '/api/4',
+    dashboardConfig: {containers: {enabled: true, check_interval: 10}},
+    containersConfigured: () => true, updateCardCritical() {},
+    safeFetch: async url => {
+      if (url !== '/api/containers') return {ok: true, data: {}};
+      requests++;
+      return {ok: true, data: {status: 'ok', metrics_status: 'ok', age_sec: 8, expected: [], rows: [
+        {id: 'docker:a', container_id: 'a', engine: 'docker', name: 'app', state: 'running', health: 'none', cpu_percent: 0, memory_bytes: 0}
+      ]}};
+    },
+  });
+  context.dataCache.containers = plain(evaluate(vm.createContext({}),
+    between(config, 'const dataCache =', 'function isCacheValid') + 'dataCache.containers;'));
+  evaluate(context, between(config, 'function isCacheValid', '// The CPU core temperatures') +
+    between(app, 'function renderContainers()', 'let cpuCoreRows') +
+    between(app, 'function applyContainers', 'async function fetchSlowDataOnce') +
+    between(app, 'async function fetchDataOnce()', "  guard('cpu',") + '}');
+  // A healthy 10s collector can return an 8s-old observation. It must not
+  // repeatedly go stale between the dashboard's 30s slow polls.
+  for (let elapsed = 0; elapsed <= 60; elapsed += 2) {
+    clock = 100000 + elapsed * 1000;
+    await context.fetchDataOnce();
+    context.renderContainers();
+    assert.equal(context.elements.get('containers-value').textContent, '1 observed');
+    assert(context.elements.get('containers-content').innerHTML.includes('0.0%'));
+  }
+  assert.equal(requests, 7, 'fast polling respects the container cache TTL');
+  const lastUpdate = context.dataCache.containers.lastUpdate;
+  clock += 2000;
+  await context.fetchContainers();
+  assert.equal(context.dataCache.containers.lastUpdate, lastUpdate, 'cache hits never refresh observation age');
+
+  let release;
+  context.safeFetch = () => new Promise(resolve => { release = resolve; });
+  const manual = context.fetchContainers(true);
+  const scheduled = context.fetchContainers();
+  assert.equal(manual, scheduled, 'manual and scheduled reads share one in-flight snapshot');
+  release({ok: false, errorType: 'network'});
+  await manual;
+  assert.equal(context.elements.get('containers-value').textContent, 'stale');
+}
+
 async function testPowerHistoryPerRecord() {
   const context = liveContext([]);
   Object.assign(context, {
@@ -3081,6 +3160,28 @@ async function testPowerHistoryPerRecord() {
   });
   evaluate(context, between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
     between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+
+  context.HISTORY_METRICS.containers = {perDevice: true, fieldSelect: [{key: 'cpu_percent', unit: '%'}, {key: 'memory_gib', unit: ' GiB'}]};
+  evaluate(context, between(app, 'function containerHistoryTooLarge', 'async function loadHistoryData'));
+  const container = (id, cpu) => ({id: 'docker:' + id.repeat(64), container_id: id.repeat(64), name: 'app', state: 'running', cpu_percent: cpu, memory_bytes: 1073741824});
+  const cr = (rows, status = 'ok') => ({timestamp: '2026-11-24T12:00:00Z', containers: {status, metrics_status: 'ok', rows}});
+  const containerRecords = [cr([container('a', 0)]), cr([container('a', 99)], 'stale'), cr([container('b', 250)])];
+  const cc = context.createHistoryChart('canvas', 'containers', containerRecords, 'cpu_percent');
+  assert.deepEqual(plain(cc.data.datasets.map(ds => ds.data)), [[0, null, null], [null, null, 250]], 'recreations and stale observations leave gaps');
+  assert(cc.data.datasets[0].label.includes('aaaaaaaaaaaa') && cc.data.datasets[1].label.includes('bbbbbbbbbbbb'));
+  assert.equal(context.extractHistoryValue(containerRecords[0], 'containers')[0].memory_gib, 1);
+  const many = [cr(Array.from({length: 101}, (_, i) => ({...container('a', 0), id: 'id' + i})))];
+  assert(context.containerHistoryTooLarge(many, 'cpu_percent'), 'trace limit checked before allocating datasets');
+  const dense = Array(10001).fill(cr(many[0].containers.rows.slice(0, 100)));
+  assert(context.containerHistoryTooLarge(dense, 'cpu_percent'), 'record-by-trace allocation bounded');
+  assert(!context.containerHistoryTooLarge(dense, 'rx_mbps'), 'missing measurements allocate no traces');
+  const missing = {...container('c', null), get name() { throw new Error('empty trace metadata should not be copied'); }};
+  const sparse = [cr([missing, container('a', 0)]), cr([missing, {...container('a', null), name: 'renamed'}])];
+  assert.equal(context.extractHistoryValue(sparse[0], 'containers', 'cpu_percent').length, 1, 'filter unavailable selected readings before copying rows');
+  const sparseChart = context.createHistoryChart('canvas', 'containers', sparse, 'cpu_percent');
+  assert.deepEqual(plain(sparseChart.data.datasets.map(ds => ds.data)), [[0, null]]);
+  assert(sparseChart.data.datasets[0].label.startsWith('renamed '), 'missing readings do not lose later metadata changes');
+
 
   const gpuRecords = [
     {timestamp: '2026-11-24T12:00:00Z', gpus: [{id: 'GPU-a', index: 0, util_percent: 10, mem_percent: 20}]},
@@ -4052,7 +4153,7 @@ function testCpuCoreOrder() {
   for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
-    testVersionFooter, testDrivePowerHistory]) {
+    testVersionFooter, testDrivePowerHistory, testContainerCard, testContainerFastPolling]) {
     await test();
     console.log(`PASS ${test.name}`);
   }

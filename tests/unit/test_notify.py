@@ -607,11 +607,10 @@ def test_setup_refuses_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert not (tmp_path / "notify.json").exists()
 
 
-
 def test_setup_refuses_a_topic_ntfy_would_not_deliver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """"team/alerts" would post to topic "team"; a space is refused by ntfy."""
+    """ "team/alerts" would post to topic "team"; a space is refused by ntfy."""
     from horatio import notify
 
     monkeypatch.setattr(notify.os, "geteuid", lambda: 1000)
@@ -621,6 +620,7 @@ def test_setup_refuses_a_topic_ntfy_would_not_deliver(
         with pytest.raises(SystemExit, match="Not saved"):
             notify.setup(tmp_path / "notify.json", lambda prompt: next(replies))
         assert not (tmp_path / "notify.json").exists()
+
 
 def test_send_test_reports_any_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed test message is reported, never a traceback that would stop

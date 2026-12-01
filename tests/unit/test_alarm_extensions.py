@@ -118,7 +118,6 @@ def test_plugin_observations_are_persisted_without_waiting_for_tracker(
     assert all(e["since"] == since for e in events)
 
 
-
 def test_slow_filesystem_refresh_does_not_hold_plugin_observations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -173,6 +172,7 @@ def test_failed_memory_save_does_not_repeat_plugin_events(
     monkeypatch.setattr(a, "_save_alarm_memory", save)
     asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
     assert [e["event"] for e in a._read_events()] == ["raised"]
+
 
 def test_plugin_api_projects_held_and_latched_occurrences(
     monkeypatch: pytest.MonkeyPatch,
