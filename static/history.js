@@ -172,6 +172,16 @@ function historyErrorHTML(errorType) {
 // rangeType: 'avg' | 'min' | 'max' - for metrics with hasMinMax
 function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = null) {
   switch (metric) {
+    case 'containers':
+      if (record.containers?.status !== 'ok' || record.containers?.metrics_status !== 'ok') return [];
+      return (record.containers.rows || []).map(row => {
+        const value = key => row.state === 'running' && Number.isFinite(row[key]) && row[key] >= 0 ? row[key] : null;
+        const divided = (key, divisor) => value(key) === null ? null : value(key) / divisor;
+        return { id: row.id, name: row.name, container_id: row.container_id,
+          cpu_percent: value('cpu_percent'), memory_gib: divided('memory_bytes', 1073741824),
+          rx_mbps: divided('rx_bytes_s', 1000000), tx_mbps: divided('tx_bytes_s', 1000000),
+          read_mbps: divided('read_bytes_s', 1000000), write_mbps: divided('write_bytes_s', 1000000) };
+      });
     case 'cpu':
       return record.cpu?.[rangeType] ?? null;
     case 'cpu_cores': {
@@ -430,19 +440,20 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // Per-device charts (disk-drives, drive-usage)
     // Collect all device names across all records
     const deviceNames = new Set(), diskLabels = new Map();
-    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem'].includes(metric) ? values.map((rows, i) => {
+    const indexed = ['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'gpu-mem', 'containers'].includes(metric) ? values.map((rows, i) => {
       const byId = new Map();
       if (Array.isArray(rows)) for (const row of rows) {
         if (metric === 'network-interfaces' && networkInterfaceHidden(row.interface)) continue;
         const id = metric === 'disk-drives' ? diskSeriesKey(records[i].disk_io, row)
           : metric === 'network-interfaces' ? networkSeriesKey(records[i].network, row) : row.id || row.mount;
         if (!byId.has(id)) byId.set(id, row); // Preserve array.find's first match.
-        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+        if (['disk-drives', 'network-interfaces', 'drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'containers'].includes(metric)) {
           diskLabels.set(id, metric === 'disk-drives' ? diskDisplayName(row) + (records[i].disk_io?.accounting_basis ? '' : ' (legacy)')
             : metric === 'network-interfaces' ? networkDisplayName(row)
             : metric === 'drive-usage' && ['used_gb', 'snapshots_gb'].includes(selectedField?.key) && row.dataset_name ? row.dataset_name
+            : metric === 'containers' ? `${row.name} [${row.container_id.slice(0, 12)}]`
             : row.name || row.mount || id);
-          if (id) deviceNames.add(id);
+          if (id && (metric !== 'containers' || Number.isFinite(row[selectedField.key]))) deviceNames.add(id);
         }
       }
       return byId;
@@ -469,7 +480,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           ...(j ? { borderDash: [5, 5] } : {}),
         }));
       });
-    } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots'].includes(metric)) {
+    } else if (['drive-usage', 'physical-drives', 'zfs', 'zfs-snapshots', 'containers'].includes(metric)) {
       // One line per drive, field from the dropdown (space %/GB, inodes %/count).
       // Drives with no value in range (btrfs/vfat have no inodes; older records
       // predate the field) are dropped so they don't leave empty legend entries.
@@ -1249,6 +1260,17 @@ function renderHistoryGrid(entry, box, render) {
 // Load/refresh history data for an existing card. This is the ONLY place a
 // history chart is created or destroyed, so the staleness gate below covers
 // every path (initial load, hours input, unit toggle, refresh).
+function containerHistoryTooLarge(records, field) {
+  const ids = new Set();
+  for (const record of records) {
+    for (const row of extractHistoryValue(record, 'containers')) {
+      if (row.id && Number.isFinite(row[field])) ids.add(row.id);
+    }
+    if (ids.size > 100 || ids.size * records.length > 1000000) return true;
+  }
+  return false;
+}
+
 async function loadHistoryData(metric, hours, data) {
   const entry = historyCards.get(metric);
   if (!entry) return;
@@ -1343,6 +1365,13 @@ async function loadHistoryData(metric, hours, data) {
       entry.chart.destroy();
       entry.chart = null;
     }
+    return;
+  }
+
+  if (metric === 'containers' && containerHistoryTooLarge(data.records, entry.unitType || 'cpu_percent')) {
+    if (entry.chart) entry.chart.destroy();
+    entry.chart = null;
+    box.innerHTML = '<div class="no-history-data"><p>Too many container instances for this range. Choose fewer hours.</p></div>';
     return;
   }
 

@@ -51,7 +51,7 @@ function legacyHardwareAlarms(data) {
 const HARDWARE_ALARM_SOURCES = new Set(['state', 'sensors', 'dashboard']);
 // Rows from elsewhere say where they came from.
 function alarmOriginTag(source) {
-  return source === 'services' ? ' (service check)' : source === 'plugin_cards' ? ' (plugin)' : '';
+  return source === 'services' ? ' (service check)' : source === 'plugin_cards' ? ' (plugin)' : source === 'containers' ? ' (container)' : '';
 }
 
 function hardwareAlarms(data) {
@@ -405,7 +405,7 @@ function hwEventText(e, when = sinceText(Date.parse(e?.timestamp) / 1000)) {
     case 'raised': return `${when} ${e.initial ? 'first seen' : 'raised'}: ${e.text}`;
     case 'changed': return e.reason === 'new_evidence' ? `${when} new evidence: ${e.text}` : `${when} ${e.was ?? '?'} -> ${e.value ?? '?'}: ${e.text}`;
     case 'cleared': return `${when} cleared${span(e.active_for_s)}${e.after_boot ? ' (reboot)' : ''}: ${e.text}`;
-    case 'retired': return `${when} retired by operator: ${e.text}`;
+    case 'retired': return `${when} ${['expectation_removed', 'monitoring_disabled'].includes(e.reason) ? alarmEventLabel(e).toLowerCase() : 'retired by operator'}: ${e.text}`;
     case 'reviewed': return `${when} reviewed by operator: ${e.text}`;
     case 'reopened': return `${when} ${alarmEventLabel(e).toLowerCase()}: ${e.text}`;
     case 'expired': return `${when} expired without re-check: ${e.text}`;
@@ -606,6 +606,8 @@ const ALARM_EVENT_LABELS = {
 };
 const alarmIdentity = row => JSON.stringify([row.source, row.key]);
 function alarmEventLabel(event) {
+  if (event.reason === 'expectation_removed') return 'Expectation removed';
+  if (event.reason === 'monitoring_disabled') return 'Monitoring disabled';
   if (event.reason === 'fault_returned') return 'Fault returned';
   if (event.reason === 'severity') return 'Severity changed';
   if (event.event === 'reopened' && event.reason === 'evidence_unavailable') return 'Evidence unavailable; review no longer applies';

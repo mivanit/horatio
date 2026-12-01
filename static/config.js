@@ -191,6 +191,7 @@ const cardStatus = {
   'drive-health': { ok: true, lastSuccess: Date.now() },
   'zfs': { ok: true, lastSuccess: Date.now() },
   'services': { ok: true, lastSuccess: Date.now() },
+  'containers': { ok: true, lastSuccess: Date.now() },
 };
 
 // Set Chart.js defaults from the theme, so charts that set no style of their own
@@ -532,6 +533,15 @@ let defaultHistoryHours = parseFloat(lsGet('defaultHistoryHours')) || _DEFAULT_H
 
 // History metric display names and colors
 const HISTORY_METRICS = {
+  containers: { name: 'Containers', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'containers',
+    fieldSelect: [
+      { key: 'cpu_percent', label: 'CPU (%)', unit: '%' },
+      { key: 'memory_gib', label: 'RAM (GiB)', unit: ' GiB' },
+      { key: 'rx_mbps', label: 'Network receive (MB/s)', unit: ' MB/s' },
+      { key: 'tx_mbps', label: 'Network send (MB/s)', unit: ' MB/s' },
+      { key: 'read_mbps', label: 'Disk read (MB/s)', unit: ' MB/s' },
+      { key: 'write_mbps', label: 'Disk write (MB/s)', unit: ' MB/s' },
+    ] },
   cpu: { name: 'CPU', color: getCssColor('--color-accent'), unit: '%', hasMinMax: true },
   cpu_cores: { name: 'CPU Cores', color: getCssColor('--color-cpu-cores'), unit: '%', hasMinMax: true, centerLabel: 'Median', showMinMaxByDefault: true },
   cpu_freq: { name: 'CPU Clock', color: getCssColor('--color-cpu-freq'), unit: ' MHz', hasMinMax: true, centerLabel: 'Median', showMinMaxByDefault: true },
@@ -666,6 +676,7 @@ const CARD_ENDPOINT_DEPS = {
   'power':        ['/sensors'],
   'voltage':      ['/4/sensors'],
   'services':     ['/services'],
+  'containers':   ['/containers'],
 };
 
 async function fetchEndpointList() {
@@ -689,6 +700,9 @@ function hideUnavailableCards() {
   const services = document.querySelector('[data-card-id="services"]');
   if (services) services.style.display = servicesConfigured() ? '' : 'none';
   if (!servicesConfigured()) delete cardStatus.services;
+  const containers = document.getElementById('containers-card');
+  if (containers) containers.style.display = containersConfigured() ? '' : 'none';
+  if (!containersConfigured()) delete cardStatus.containers;
   if (availableEndpoints === null) return;
 
   for (const [cardId, deps] of Object.entries(CARD_ENDPOINT_DEPS)) {
@@ -752,6 +766,10 @@ function resetCardVisibility() {
 
 // The Services card and its history exist only with http_targets in config.json
 // and a backend that checks them (the Lua one does not).
+function containersConfigured() {
+  return dashboardConfig.containers?.enabled === true &&
+    (availableEndpoints === null || availableEndpoints.has('/containers'));
+}
 function servicesConfigured() {
   return Array.isArray(dashboardConfig.http_targets) && dashboardConfig.http_targets.length > 0 &&
     (availableEndpoints === null || availableEndpoints.has('/services'));
@@ -824,6 +842,7 @@ const dataCache = {
   storageHealth: { ttl: 10000, data: null, lastUpdate: null },
   sensors: { ttl: 10000, data: null, lastUpdate: null },
   alarms: { ttl: 10000, data: null, lastUpdate: null },
+  containers: { ttl: 10000, data: null, lastUpdate: null },
   services: { ttl: 10000, data: null, lastUpdate: null },
   // Below the fast poll: every poll asks, and the server answers from memory.
   pluginCards: { ttl: 1000, data: null, lastUpdate: null }

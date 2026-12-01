@@ -2239,3 +2239,10 @@ a.svc-label:hover { text-decoration: underline; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+
+/* Four compact columns fit a single card, including narrow mobile layouts. */
+.data-table.containers-table { min-width: 0; width: 100%; table-layout: fixed; }
+.containers-table th, .containers-table td { padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; }
+.containers-table th:nth-child(1) { width: 35%; }
+.containers-table th:nth-child(2) { width: 29%; }
+.containers-table th:nth-child(n+3), .containers-table td:nth-child(n+3) { text-align: right; }

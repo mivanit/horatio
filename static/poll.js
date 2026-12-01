@@ -152,6 +152,15 @@ function applyServices(services) {
   }
 }
 
+function applyContainers(response) {
+  if (response.ok) {
+    if (!response.cached) updateCache('containers', response.data);
+  } else if (response.errorType !== 'unavailable') {
+    updateCache('containers', getCache('containers'), dataCache.containers.lastUpdate, true);
+  }
+  if (response.errorType !== 'unavailable') guard('containers', renderContainers);
+}
+
 async function fetchSlowDataOnce() {
   // Taken before any await: the capture stamps below must not drift with how
   // long this tick's other fetches (the public-IP lookup) took.
@@ -195,6 +204,9 @@ async function fetchSlowDataOnce() {
     ? Promise.resolve({ data: getCache('alarms'), ok: true, cached: true })
     : safeFetch('/api/alarms', {});
   // No http_targets: the card is hidden and nothing is fetched.
+  const containersPromise = !containersConfigured()
+    ? Promise.resolve({ ok: false, errorType: 'unavailable' })
+    : safeFetch('/api/containers', {});
   const servicesPromise = !servicesConfigured()
     ? Promise.resolve({ data: null, ok: false, errorType: 'unavailable' })
     : isCacheValid('services')
@@ -217,8 +229,8 @@ async function fetchSlowDataOnce() {
   // when the WAN is down, and nothing below depends on it.
   const ipRender = ipPromise.then(applyIpInfo);
 
-  const [fs, mail, storageHealth, sensorsSnap, services, alarmsLog] = await Promise.all([
-    drivesPromise, mailPromise, storageHealthPromise, sensorsPromise, servicesPromise, alarmsPromise, infoPromise
+  const [fs, mail, storageHealth, sensorsSnap, services, alarmsLog, containers] = await Promise.all([
+    drivesPromise, mailPromise, storageHealthPromise, sensorsPromise, servicesPromise, alarmsPromise, containersPromise, infoPromise
   ]);
   if (sensorsSnap.ok && !sensorsSnap.cached) updateCache('sensors', sensorsSnap.data);
   applyAlarms(alarmsLog);
@@ -229,6 +241,7 @@ async function fetchSlowDataOnce() {
   applyMail(mail);
   applyStorageHealth(storageHealth);
   applyServices(services);
+  applyContainers(containers);
 
   pollCapture(diskCapture, 'diskProcesses', `/api/disk-processes?duration=${diskDuration}`, getDiskTimeout(), tickAt);
   pollCapture(networkCapture, 'networkProcesses', `/api/network-processes?duration=${nethogsDuration}`, getNethogsTimeout(), tickAt);
@@ -905,6 +918,7 @@ async function fetchDataOnce() {
     }
   });
 
+  if (containersConfigured()) guard('containers', renderContainers);
   if (pluginCards && typeof applyPluginCards === 'function') applyPluginCards(pluginCards);
 
   // Update connection status based on all card states

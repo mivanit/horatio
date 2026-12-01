@@ -21,6 +21,7 @@ const CARD_HELP = {
   zfs: 'Each ZFS pool: health, capacity, scrub age and snapshot freshness. Capacity limits come from zfs_storage in config.json; a pool named in zfs_pools that is missing is an alarm.',
   'ip-info': 'This machine\u2019s LAN and Tailscale addresses, and its public address as api.ipify.org sees it.',
   hardware: 'Everything /api/alarms lists: the root collector\u2019s hardware findings, the server\u2019s own fan and host checks, down service checks (unless the target has "alarm": false) and plugin cards at warning or critical. Red is critical; orange is a warning, or a source that could not be checked, which is never read as clear. H opens the alarm event log.',
+  containers: 'Docker supplies lifecycle and health; Glances supplies resource readings. Expected names match exactly. Missing means a successful complete inventory did not contain that name; collection failures are unknown. A running container without a health check satisfies its runtime expectation but is not health-tested. Paused, restarting, stopped, starting-health and unhealthy expected containers fail strict checks. Alarms require two bad observations after a 60-second startup grace; two good observations clear them. Unknown breaks both streaks. CPU uses one core as 100% and can exceed 100%. RAM excludes inactive file cache when reported. Network and disk rates are bytes per second. Blank readings are unavailable, not zero. Glances may retain stats without a reliable sample timestamp. H shows resource history by Docker ID, so recreations are separate traces. Services independently checks application URLs.',
   services: 'Each http_targets URL in config.json: up or down at the last check, its response time, and uptime over 1 hour, 24 hours and 7 days. A down target is also an alarm unless it has "alarm": false. H opens the outage grid.',
   mail: 'Newest local system-mail subjects. Read full messages with mail(1) on the server. Mail is separate from hardware alarms.',
   disk: 'Total physical disk activity across the selected whole devices. Mirrors count each member’s I/O. This is not filesystem throughput; incomplete totals stay unavailable.',
@@ -133,7 +134,7 @@ function setupCardControls(card, closeAction) {
     cache.appendChild(refresh);
   }
   const sourceAge = cache.querySelector('.cache-time');
-  if (sourceAge && ['drive-health', 'hardware', 'temps', 'fans', 'power', 'voltage'].includes(card.dataset.cardId)) {
+  if (sourceAge && ['drive-health', 'hardware', 'temps', 'fans', 'power', 'voltage', 'containers'].includes(card.dataset.cardId)) {
     sourceAge.className = 'snapshot-time';
     header.appendChild(sourceAge);
     const refreshAge = document.createElement('span'); refreshAge.className = 'cache-time';
@@ -149,6 +150,48 @@ function setupCardControls(card, closeAction) {
   card.insertBefore(toolbar, header);
   header.after(panel);
   applyCardWidth(card);
+}
+
+// The observer's age keeps advancing between HTTP reads and on failed fetches.
+function renderContainers() {
+  const cache = dataCache.containers, data = cache.data;
+  const age = Number.isFinite(data?.age_sec) && Number.isFinite(cache.lastUpdate)
+    ? data.age_sec + Math.max(0, Date.now() - cache.lastUpdate) / 1000 : null;
+  const stale = cache.failed || (age !== null && age > 3 * (dashboardConfig.containers?.check_interval || 15));
+  const known = data?.status === 'ok' && !stale;
+  const expected = Array.isArray(data?.expected) ? data.expected : [];
+  const rows = (Array.isArray(data?.rows) ? data.rows : []).map(row => ({ ...row }));
+  for (const item of expected) {
+    if (!rows.some(row => row.engine === item.engine && row.name === item.name)) rows.push({ ...item, missing: true });
+  }
+  // Pending and failed first observations still show the configured expectations.
+  if (!data) for (const item of dashboardConfig.containers?.expected || []) rows.push({ ...item, missing: true });
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  const bad = known ? expected.filter(item => item.outcome === 'violated').length : 0;
+  const unknown = !known || expected.some(item => item.outcome === 'unknown');
+  const header = document.getElementById('containers-value');
+  header.textContent = !known ? (stale ? 'stale' : data?.status === 'pending' ? 'pending' : 'unavailable')
+    : bad ? `${bad} failing` : unknown ? 'unknown' : `${rows.length} observed`;
+  header.className = 'value ' + (bad ? 'text-error' : unknown ? 'text-warning' : '');
+  const ageEl = document.querySelector('#containers-card .snapshot-time');
+  if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
+  const content = rows.map(row => {
+    const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
+    const state = !known ? 'unknown' : row.missing ? 'missing' : row.state +
+      (row.health !== 'none' ? ` · ${row.health}` : '');
+    const cls = known && expectation?.outcome === 'violated' ? 'text-error' : !known || expectation?.outcome === 'unknown' ? 'text-warning' : '';
+    const measured = known && !row.missing && row.state === 'running' && data.metrics_status === 'ok';
+    const cpu = measured && Number.isFinite(row.cpu_percent) ? `${row.cpu_percent.toFixed(1)}%` : '--';
+    const ram = measured && Number.isFinite(row.memory_bytes) ? `${(row.memory_bytes / 1048576).toFixed(0)} MiB` : '--';
+    return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}</td>` +
+      `<td class="${cls}">${escapeHtml(state)}</td><td>${cpu}</td><td>${ram}</td></tr>`;
+  }).join('');
+  setHtml(document.getElementById('containers-content'), rows.length
+    ? `<table class="data-table containers-table"><thead><tr><th>Name</th><th>State</th><th>CPU</th><th>RAM</th></tr></thead><tbody>${content}</tbody></table>`
+    : `<div class="info-item">${known ? 'No containers' : 'No observation'}</div>`);
+  updateCardNoData('containers', !!data && !cache.failed);
+  updateCardCritical('containers', bad > 0);
+  updateCardWarning('containers', unknown || data?.metrics_status !== 'ok' ? 1 : 0, 0);
 }
 
 let cpuCoreRows = [];
