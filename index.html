@@ -277,6 +277,20 @@
       <div class="chart-container"><canvas id="fans-chart"></canvas></div>
     </div>
 
+    <div class="card" id="voltage-card" data-card-id="voltage" style="display: none;">
+      <div class="drag-handle"></div>
+      <div class="card-header">
+        <h2>Voltage</h2>
+        <button class="history-btn" data-history-metric="voltage">H</button>
+        <span class="value" id="voltage-value">--</span>
+        <div class="cache-info">
+          <span class="cache-time"></span>
+          <button class="refresh-btn" data-refresh="sensors">↻</button>
+        </div>
+      </div>
+      <dl id="voltage-readings" class="voltage-readings"></dl>
+    </div>
+
     <div class="card" id="power-card" data-card-id="power" style="display: none;">
       <div class="drag-handle"></div>
       <div class="card-header">

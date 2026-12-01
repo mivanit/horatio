@@ -175,6 +175,7 @@ const cardStatus = {
   'disk': { ok: true, lastSuccess: Date.now() },
   'temps': { ok: true, lastSuccess: Date.now() },
   'fans': { ok: true, lastSuccess: Date.now() },
+  'voltage': { ok: true, lastSuccess: Date.now() },
   'power': { ok: true, lastSuccess: Date.now() },
   'load': { ok: true, lastSuccess: Date.now() },
   'processes': { ok: true, lastSuccess: Date.now() },
@@ -545,6 +546,7 @@ const HISTORY_METRICS = {
   fans: { name: 'Fan Speeds', color: getCssColor('--color-download'), unit: ' RPM', perDevice: true,
           modeToggle: { mode: 'range', title: 'One band: min / median / mean / max of all fans' } },
   power: { name: 'Power', color: getCssColor('--color-upload'), unit: ' W', perDevice: true },
+  voltage: { name: 'Voltage', color: getCssColor('--color-download'), unit: ' V', perDevice: true, decimals: 3 },
   load: {
     name: 'System Load',
     color: getCssColor('--color-warning'),
@@ -659,6 +661,7 @@ const CARD_ENDPOINT_DEPS = {
   'hardware':     ['/storage-health'],
   'drive-health': ['/storage-health'],
   'power':        ['/sensors'],
+  'voltage':      ['/4/sensors'],
   'services':     ['/services'],
 };
 

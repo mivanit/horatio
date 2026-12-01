@@ -834,19 +834,19 @@ function liveSensorReadings(hw, glances, snapshot, health, gpuInfo) {
     rows.push(row);
   };
   for (const raw of hw || []) {
-    const metric = { temperature_core: 'temps', fan_speed: 'fans', power: 'power' }[raw.type];
+    const metric = { temperature_core: 'temps', fan_speed: 'fans', power: 'power', voltage: 'voltage' }[raw.type];
     if (!metric) continue;
-    add(raw.measurement || { ...raw, role: raw.total === true ? 'total' : 'reading' }, metric, 'hwmon', metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
+    add(raw.measurement || { ...raw, role: raw.total === true ? 'total' : 'reading' }, metric, 'hwmon', metric === 'voltage' ? 'V' : metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
   }
   if (snapshot) {
     if (Array.isArray(snapshot.measurements)) snapshot.measurements.forEach(row => add(row, row.metric, row.source, row.unit));
     else {
-      for (const metric of ['temps', 'fans', 'power']) {
+      for (const metric of ['temps', 'fans', 'power', 'voltage']) {
         for (const raw of snapshot[metric] || (metric === 'power' ? snapshot.power_rows : []) || []) {
           if (metric === 'power' && raw.unit !== 'W' && !(raw.unit === undefined && (String(raw.reading).endsWith('Watts') || !snapshot.power))) continue;
           const psu = raw.psu_input || /^(ps|psu|pws)[ _]?\d+.*\binput\b/i.test(raw.label || raw.name || '') || raw.label === 'PSU input';
           add({ ...raw, role: !psu && raw.total === true ? 'total' : psu ? 'psu_input' : 'reading' },
-            metric, raw.entity === 'rapl' ? 'rapl' : 'bmc', metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
+            metric, raw.entity === 'rapl' ? 'rapl' : 'bmc', metric === 'voltage' ? 'V' : metric === 'power' ? 'W' : metric === 'fans' ? 'RPM' : 'C');
         }
       }
     }
@@ -924,6 +924,22 @@ function powerComponents(rows) {
 
 function powerWarningWatts(rows, total) {
   return total ? total.value : powerComponents(rows).reduce((sum, row) => sum + row.value, 0);
+}
+
+function renderVoltageReadings(rows, sourceOk = true) {
+  const card = document.getElementById('voltage-card');
+  const content = document.getElementById('voltage-readings');
+  const wasVisible = card.style.display !== 'none';
+  card.style.display = rows.length || (!sourceOk && wasVisible) ? '' : 'none';
+  const valid = rows.filter(row => Number.isFinite(row.value));
+  document.getElementById('voltage-value').textContent = rows.length
+    ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : '--';
+  setHtml(content, rows.map(row => {
+    const detail = [row.source, row.selector || row.id].filter(Boolean).join(' · ');
+    return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
+      + `<dd>${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
+  }).join(''));
+  updateCardNoData('voltage', rows.length ? valid.length > 0 : sourceOk);
 }
 
 function renderPowerReadings(rows) {

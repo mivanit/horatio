@@ -743,8 +743,9 @@ async function fetchDataOnce() {
     const temps = readings.filter(row => row.metric === 'temps' && Number.isFinite(row.value)).map(temperatureReading);
     const fans = readings.filter(row => row.metric === 'fans' && Number.isFinite(row.value));
     const power = readings.filter(row => row.metric === 'power');
+    const voltage = readings.filter(row => row.metric === 'voltage');
     const sensorsAge = sensorsAgeText();
-    ['fans-card', 'temps-card', 'power-card'].forEach(id => {
+    ['fans-card', 'temps-card', 'power-card', 'voltage-card'].forEach(id => {
       const el = document.querySelector(`#${id} .snapshot-time`);
       if (el) el.textContent = sensorsAge;
     });
@@ -813,6 +814,7 @@ async function fetchDataOnce() {
     }
 
     renderPowerReadings(power);
+    renderVoltageReadings(voltage, sensors.ok);
   });
 
   guard('load', () => {

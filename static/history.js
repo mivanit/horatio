@@ -236,6 +236,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
       return out;
     }
     case 'fans':
+    case 'voltage':
     case 'power':
       return record[metric] || (metric === 'fans' && record.gpu_fans)
         ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).map(row => [row.key, row.value])) : null;
@@ -374,7 +375,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   const descriptors = new Map(), pctSensors = new Set();
   let hasIdentified = false;
   const values = records.map(record => {
-    const entries = ['temps', 'fans', 'power'].includes(metric) ? sensorRecordEntries(record, metric) : null;
+    const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric) : null;
     for (const row of entries || []) {
       descriptors.set(row.key, row);
       hasIdentified ||= !row.legacy;
@@ -557,7 +558,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           backgroundColor: withAlpha(colors[i % colors.length], '20'),
         };
       });
-    } else if (metric === 'temps' || metric === 'fans' || metric === 'power') {
+    } else if (metric === 'temps' || metric === 'fans' || metric === 'power' || metric === 'voltage') {
       // One line per sensor. Temps: extractHistoryValue has already collapsed
       // the CPU cores into Cores min/max/median/mean, drawn as a band (min and
       // max dashed with a fill between, median solid, mean dotted). Fans in
@@ -591,7 +592,8 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         [`${band} max`]: { borderDash: [4, 4], borderWidth: 1, pointRadius: 0, fill: '-1' },
         [`${band} mean`]: { borderDash: [2, 3], borderWidth: 1, pointRadius: 0 },
       } : {};
-      const metadata = metric === 'fans' ? Object.fromEntries(records.flatMap(r => Object.entries(r.fan_labels || {}))) : {};
+      const metadata = ['fans', 'voltage'].includes(metric)
+        ? Object.fromEntries(records.flatMap(r => Object.entries(r[metric === 'fans' ? 'fan_labels' : 'voltage_labels'] || {}))) : {};
       const legacyLabels = historySensorLabels(sensors, metadata);
       const displayLabels = sensors.map((key, i) => {
         const row = descriptors.get(key);
@@ -605,6 +607,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           label: displayLabels[i],
           sensorKey: sensor,
           sensorDetail: descriptors.get(sensor),
+          ...(metric === 'voltage' ? { decimals: 3 } : {}),
           data: data,
           borderColor: color,
           backgroundColor: sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',

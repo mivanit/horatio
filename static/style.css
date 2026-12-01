@@ -879,6 +879,11 @@ a.svc-label:hover { text-decoration: underline; }
 .drive-tile-footer > span:first-child { min-width: 0; }
 .drive-powered-on { margin-left: auto; flex-shrink: 0; text-align: right; white-space: nowrap; }
 
+.voltage-readings { margin: 0; font-size: 12px; }
+.voltage-readings > div { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; }
+.voltage-readings dt { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); }
+.voltage-readings dd { margin: 0 0 0 auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
 
 .text-bad { color: var(--text-bad); }
 

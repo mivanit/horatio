@@ -515,7 +515,7 @@ function sensorRecordEntries(record, metric) {
   }));
   const entries = Object.entries(record[metric] || {}).map(([id, value]) => ({
     id, key: sensorReadingKey(id), label: id, value, source: 'legacy',
-    unit: metric === 'temps' ? 'C' : metric === 'power' ? 'W' : 'RPM', legacy: true,
+    unit: metric === 'temps' ? 'C' : metric === 'power' ? 'W' : metric === 'voltage' ? 'V' : 'RPM', legacy: true,
   }));
   if (metric === 'fans') entries.push(...Object.entries(record.gpu_fans || {}).map(([id, value]) => ({
     id, key: sensorReadingKey(id, '%'), label: id, value, unit: '%', source: 'legacy', legacy: true,
