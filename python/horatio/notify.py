@@ -367,7 +367,7 @@ _repeats: Repeats | None = None
 
 
 def alarm_events(events: Sequence[dict[str, Any]]) -> None:
-    """Hand one tracker pass's written events to the sender. Never blocks."""
+    """Hand newly observed alarm transitions to the sender. Never blocks."""
     if _queue is None:
         return
     batch = tuple(dict(event) for event in events if _event_line(event) is not None)

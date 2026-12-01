@@ -1606,6 +1606,8 @@ function updateHistoryViewTitle(entry) {
   const title = `${info.name} History${views.length > 1 && view ? ' · ' + view.label : ''}`;
   entry.card.querySelector('h2').textContent = title;
   entry.card.querySelector('.history-close-btn').setAttribute('aria-label', `Close ${title}`);
+  entry.card.querySelector('.history-add-view-btn')?.setAttribute('aria-label', `Add view of ${title}`);
+  entry.card.querySelector('.history-refresh-btn')?.setAttribute('aria-label', `Refresh ${title}`);
   const infoButton = entry.card.querySelector('.card-info-btn');
   infoButton.title = `About ${title}`;
   infoButton.setAttribute('aria-label', infoButton.title);
@@ -1668,10 +1670,18 @@ async function refreshHistoryCard(id) {
   const entry = historyCards.get(id);
   if (!entry) return;
   const button = entry.card.querySelector('.history-refresh-btn');
+  // Like refreshAllHistory: clear an earlier failure mark, and show a new one.
+  button.classList.remove('refresh-error');
+  if (button.dataset.originalTitle) { button.title = button.dataset.originalTitle; delete button.dataset.originalTitle; }
   button.classList.add('refreshing');
   try {
     if (entry.metric !== 'alarms') fetch('/api/history/record', { method: 'POST' }).catch(e => console.warn('history record failed:', e));
     await loadHistoryData(id, historyViewSettings(entry).hours, undefined, true);
+  } catch (err) {
+    console.error('History refresh failed:', err);
+    button.classList.add('refresh-error');
+    button.dataset.originalTitle = button.title;
+    button.title = `Refresh failed: ${err.message || err}`;
   } finally {
     button.classList.remove('refreshing');
   }

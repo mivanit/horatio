@@ -8,6 +8,7 @@ May import: core, system, services, plugincards, alarm_state, notify.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
 import os
@@ -178,8 +179,9 @@ async def _observe_containers_locked(
     async with _alarm_update_lock:
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         events = _apply_container_observation(memory, snapshot, sequence, grace)
-        await _send_and_record(events)
         alarm_state._alarm_memory = memory
+        if not await _send_and_record(events):
+            return
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = snapshot["fetched_at"]
 
@@ -245,29 +247,45 @@ async def _finish_alarm_update(operation: asyncio.Task[_T]) -> _T:
     return operation.result()
 
 
-# (source, key, event) already sent while the log could not be written. The
-# memory does not move on then, so later passes rebuild the same events (and
-# write them once the disk recovers); each goes to the phone only once.
-_sent_unwritten: set[tuple[Any, Any, Any]] = set()
+# Observation state advances in memory even if the log is unwritable. Keep the
+# actual events until a write succeeds, so recovery/escalation remain distinct
+# and a retry does not notify twice. All accesses own _alarm_update_lock.
+# This queue is process-local; restart durability still requires a writable disk.
+_pending_events: list[dict[str, Any]] = []
+_alarm_log_failed = False
 
 
-async def _send_and_record(events: list[dict[str, Any]]) -> None:
-    """Send first, then log: a log that cannot be written (a full disk) must not
-    stop the alarm about it reaching the phone. A write failure still raises, so
-    the caller keeps its memory and the lines are written later, not lost."""
-    if not events:
-        # Nothing is written, so this says nothing about whether the log works.
+def _flush_pending_events() -> None:
+    """Flush before saving state or an operator action; caller owns the lock."""
+    global _alarm_log_failed
+    if not _pending_events:
         return
-    ids = [(e.get("source"), e.get("key"), e.get("event")) for e in events]
-    notify.alarm_events([e for e, i in zip(events, ids) if i not in _sent_unwritten])
+    alarm_state._append_events(_pending_events)
+    _pending_events.clear()
+    _alarm_log_failed = False
+
+
+async def _send_and_record(events: list[dict[str, Any]]) -> bool:
+    """Notify new transitions and retry pending writes, even on a quiet pass.
+
+    Callers already applied these transitions in memory. False prevents saving
+    that memory ahead of its event log, without stopping further observations.
+    """
+    global _alarm_log_failed
+    if events:
+        _pending_events.extend(copy.deepcopy(events))
+        notify.alarm_events(events)
     try:
-        await asyncio.to_thread(alarm_state._append_events, events)
-    except OSError as error:
-        if not _sent_unwritten:
+        await asyncio.to_thread(_flush_pending_events)
+    except Exception as error:
+        if not _alarm_log_failed:
+            core.logger.exception(
+                "Alarm history cannot be written; retaining pending events"
+            )
             notify.warn(f"Alarm history cannot be written: {error}")
-        _sent_unwritten.update(ids)
-        raise
-    _sent_unwritten.clear()
+        _alarm_log_failed = True
+        return False
+    return True
 
 
 async def track_alarms_once() -> None:
@@ -378,10 +396,9 @@ async def _observe_plugins_locked(
         memory = json.loads(json.dumps(alarm_state._alarm_memory))
         now = time.time()
         events = _apply_plugin_observation(memory, observation)
-        await _send_and_record(events)
-        # Before the save, like the tracker: a failed save must not make the next
-        # pass apply this run again and repeat its lines and notifications.
         alarm_state._alarm_memory = memory
+        if not await _send_and_record(events):
+            return
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = now
 
@@ -389,8 +406,9 @@ async def _observe_plugins_locked(
 async def _track_alarms_once() -> None:
     """One pass: every source that has something new since the last pass.
 
-    The memory moves on only once the pass's lines are written (in one write),
-    so a log that cannot be written repeats them later instead of losing them.
+    Observation memory moves on while unwritten events remain queued, so a full
+    disk cannot hide a later escalation or recovery. Persisted memory waits for
+    the queued events to be written.
     The one way to get a line twice is the server dying between that write and
     saving the memory. A source that cannot be read or makes no sense is skipped
     for this pass; the others are still followed."""
@@ -466,15 +484,17 @@ async def _track_alarms_once() -> None:
                 "alarm history: cannot follow the server's own findings"
             )
     events += _observe_plugins(memory, now)
-    await _send_and_record(events)
+    pending = bool(_pending_events)
     collectors_moved: bool = any(
         memory.get(s, {}).get("ts") != alarm_state._alarm_memory.get(s, {}).get("ts")
         for s in ("state", "sensors")
     )
     alarm_state._alarm_memory = memory
+    if not await _send_and_record(events):
+        return
     # The file also says when the tracker last ran, which is how a restart knows
     # how long it was away: so it is refreshed about once a minute regardless.
-    if events or collectors_moved or now - _alarm_memory_saved >= 60:
+    if events or pending or collectors_moved or now - _alarm_memory_saved >= 60:
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = now
 
@@ -621,6 +641,7 @@ async def alarms() -> Response:
 
 def _persist_alarm_action(memory: dict[str, Any], event: dict[str, Any]) -> None:
     """Append evidence before replacing state; the caller owns the action lock."""
+    _flush_pending_events()
     alarm_state._append_events([event])
     with alarm_state.EVENTS_FILE.open("rb") as log:
         os.fsync(log.fileno())

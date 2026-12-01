@@ -206,16 +206,12 @@ def test_retirement_supersedes_pending_observation_for_only_its_key(
         await alarms.observe_container_alarms(both_bad(1075), 5, False)
         remembered = dict(alarm_state._alarm_memory["containers"]["alarms"][key])
         pending = both_bad(1090)
-        # The scheduled observer has captured sequence 6, but its first append
-        # failed. Memory still holds sequence 5 and both one-bad streaks.
+        # The scheduled observer captured sequence 6 before the action but has
+        # not applied it. Memory still holds sequence 5 and one-bad streaks.
         monkeypatch.setattr(containers, "_sequence", 6)
-        with monkeypatch.context() as patch:
-            patch.setattr(alarm_state, "_append_events", fail)
-            with pytest.raises(OSError):
-                await alarms.observe_container_alarms(pending, 6, False)
         assert alarm_state._alarm_memory["containers"]["sequence"] == 5
 
-        # The observer retries this result while the last published snapshot
+        # The observer delivers this result while the last published snapshot
         # becomes stale, so closing the cleared latch is permitted.
         monkeypatch.setattr(
             containers,
@@ -276,7 +272,7 @@ def test_retirement_supersedes_pending_observation_for_only_its_key(
             "other keys in the same round still apply"
         )
         assert [(e["event"], e["key"]) for e in notifications] == [
-            ("raised", "expected/other")
+            ("raised", "expected/other"),
         ]
 
         # Two genuinely newer samples can raise the retired expectation again;

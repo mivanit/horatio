@@ -815,6 +815,8 @@ A crash loop is a violation too: Docker's restart count (restart policy only)
 rising by 2 or more within 10 minutes, since such a container reads "running"
 most of the time; one automatic restart is not. It stays a crash loop until 10
 minutes pass with no restart, so a slow loop does not clear between crashes.
+An increased, reset or unreadable restart count after a collection gap does not
+clear an established loop; recovery needs an unchanged count for the full window.
 A complete successful inventory without the configured name means “expected
 container not observed.” A failed or partial inventory means unknown;
 it cannot establish absence or clear an existing alarm. HTTP application checks

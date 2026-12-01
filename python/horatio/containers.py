@@ -52,6 +52,8 @@ _restarts: dict[str, list[tuple[float, int]]] = {}
 # IDs in a crash loop: entered at RESTART_LOOP restarts in the window, left only
 # after a whole window with none, so a loop slower than the window cannot flap.
 _looping: set[str] = set()
+# Start of the observed unchanged-count interval, independent of window pruning.
+_restart_quiet_since: dict[str, float] = {}
 
 
 @dataclass(frozen=True)
@@ -366,25 +368,29 @@ def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
     for row in rows:
         identity, count = row["container_id"], row.get("restart_count")
         seen.add(identity)
+        previous = _restarts.get(identity, [])
         if count is None:
             _restarts.pop(identity, None)
-            _looping.discard(identity)
+            _restart_quiet_since.pop(identity, None)
+            row["crash_loop"] = identity in _looping
             continue
+        if not previous or previous[-1][1] != count or now < previous[-1][0]:
+            _restart_quiet_since[identity] = now
         samples = [
-            s
-            for s in _restarts.get(identity, [])
-            if now - s[0] <= RESTART_WINDOW_SEC and s[1] <= count
+            s for s in previous if now - s[0] <= RESTART_WINDOW_SEC and s[1] <= count
         ]
         samples.append((now, count))
         _restarts[identity] = samples
         recent = row["recent_restarts"] = count - samples[0][1]
         if recent >= RESTART_LOOP:
             _looping.add(identity)
-        elif recent == 0:
+        elif now - _restart_quiet_since[identity] >= RESTART_WINDOW_SEC:
             _looping.discard(identity)
         row["crash_loop"] = identity in _looping
     for identity in set(_restarts) - seen:
         del _restarts[identity]
+    for identity in set(_restart_quiet_since) - seen:
+        del _restart_quiet_since[identity]
     _looping.intersection_update(seen)
 
 
@@ -614,8 +620,9 @@ async def runner(
             try:
                 result = await collect(client)
                 _sequence += 1
-                # Apply and persist the observation before making it current.
-                # Callback failure retries this observation without counting it twice.
+                # Apply the observation before making it current. The alarm
+                # callback queues unwritten events without blocking collection;
+                # other callback failures retry without counting this round twice.
                 while True:
                     try:
                         await on_observation(result, _sequence, began - started < 60)

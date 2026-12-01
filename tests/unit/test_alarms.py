@@ -525,9 +525,9 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
         raise OSError("No space left on device")
 
     monkeypatch.setattr(alarm_state, "_append_events", full_disk)
-    with pytest.raises(OSError):
-        run()
-    assert alarm_state._alarm_memory is before and len(log()) == 3
+    run()
+    assert alarm_state._alarm_memory is not before and len(log()) == 3
+    assert alarms._pending_events, "observations advance while their events wait"
     monkeypatch.setattr(alarm_state, "_append_events", real_append)
     run()
     assert log()[3] == ("state", "cleared", "smart/S1/reallocated")
@@ -1146,41 +1146,76 @@ def test_sleeping_retained_failure_holds_but_does_not_undo_retirement(
     assert any(e["event"] == "cleared" and e["key"] == key for e in events)
 
 
-def test_full_disk_still_pages_once_and_keeps_the_lines(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "error", [OSError("No space left on device"), RuntimeError("write failed")]
+)
+def test_failed_log_preserves_transitions_and_quiet_retry(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    """Alarms go to the phone before the log write; while the log cannot be
-    written, rebuilt events are not sent again, and the failure is paged once."""
-    from horatio import alarm_state, alarms, notify
+    from horatio import alarm_state, alarms, core, notify, system
 
-    sent: list[list[str]] = []
-    warned: list[str] = []
-    monkeypatch.setattr(
-        notify, "alarm_events", lambda events: sent.append([e["key"] for e in events])
-    )
-    monkeypatch.setattr(notify, "warn", warned.append)
-    monkeypatch.setattr(alarms, "_sent_unwritten", set())
-    written: list[list[dict[str, Any]]] = []
+    clock = [1000.0]
+    severity: list[str | None] = ["warning"]
     full = [True]
+    sent: list[dict[str, Any]] = []
+    warned: list[str] = []
+    saved: list[dict[str, Any]] = []
+    key = "fan/cpu"
+    memory = {"dashboard": {"ts": 999, "boot_id": core._BOOT_ID, "alarms": {}}}
+    monkeypatch.setattr(alarm_state, "_alarm_memory", memory)
+    monkeypatch.setattr(alarms.time, "time", lambda: clock[0])
+    monkeypatch.setattr(system, "_get_storage_health", lambda *a: {"status": "missing"})
+    monkeypatch.setattr(alarms, "_observe_plugins", lambda *a: [])
+    monkeypatch.setattr(notify, "alarm_events", sent.extend)
+    monkeypatch.setattr(notify, "warn", warned.append)
+    monkeypatch.setattr(alarm_state, "_save_alarm_memory", saved.append)
+    real_append = alarm_state._append_events
 
     def append(events: list[dict[str, Any]]) -> None:
         if full[0]:
-            raise OSError("No space left on device")
-        written.append(events)
+            raise error
+        real_append(events)
+
+    def findings() -> dict[str, Any]:
+        return {
+            "alarm_items": [{"key": key, "text": "Fan fault", "severity": severity[0]}]
+            if severity[0]
+            else [],
+            "checked": [key],
+            "zfs": {},
+        }
 
     monkeypatch.setattr(alarm_state, "_append_events", append)
-    disk = {"source": "dashboard", "key": "filesystem/x", "event": "raised"}
-    fan = {"source": "dashboard", "key": "fan/cpu", "event": "raised"}
-    for events in ([disk], [disk], [disk, fan]):
-        with pytest.raises(OSError):
-            asyncio.run(alarms._send_and_record(events))
-    # A pass with nothing to write (a quiet container poll) is not a success.
-    asyncio.run(alarms._send_and_record([]))
-    with pytest.raises(OSError):
-        asyncio.run(alarms._send_and_record([disk, fan]))
-    assert sent == [["filesystem/x"], [], ["fan/cpu"], []]
-    assert len(warned) == 1 and "No space left" in warned[0]
-    full[0] = False
-    asyncio.run(alarms._send_and_record([disk, fan]))
-    assert sent[-1] == [] and written == [[disk, fan]], "written later, not resent"
-    assert not alarms._sent_unwritten
+    monkeypatch.setattr(alarms, "_server_findings_or_none", findings)
+
+    async def run() -> None:
+        # Include an unchanged observation, escalation, full recovery, and a
+        # separate recurrence while every append is failing.
+        for level in ["warning", "warning", "critical", None, None, None, "warning"]:
+            severity[0] = level
+            await alarms.track_alarms_once()
+            clock[0] += 1
+        expected = [
+            ("raised", "warning"),
+            ("changed", "critical"),
+            ("cleared", "critical"),
+            ("raised", "warning"),
+        ]
+        assert [(e["event"], e.get("severity")) for e in sent] == expected
+        assert len(warned) == 1 and not saved
+        assert alarm_state._read_events() == []
+        pending = json.loads(json.dumps(alarms._pending_events))
+        assert pending == sent
+        assert pending[0]["since"] != pending[-1]["since"]
+        full[0] = False
+        # No new transition: a quiet tracker pass must still flush the queue.
+        await alarms.track_alarms_once()
+        assert alarm_state._read_events() == pending
+        assert sent == pending, "flushing does not send transitions again"
+        assert not alarms._pending_events and not alarms._alarm_log_failed
+        assert len(saved) == 1
+        await alarms.track_alarms_once()
+        assert alarm_state._read_events() == pending
+        assert sent == pending
+
+    asyncio.run(run())

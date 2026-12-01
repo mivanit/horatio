@@ -149,6 +149,31 @@ def test_crash_loop_is_a_fault_but_one_restart_is_not(
     assert results[38] == "satisfied"  # 10 minutes after the last restart
 
 
+@pytest.mark.parametrize("after_gap", [20, None, 0])
+def test_crash_loop_needs_unchanged_count_evidence_after_a_gap(
+    after_gap: int | None,
+) -> None:
+    from horatio import containers
+
+    def sample(at: float, count: int | None) -> dict[str, Any]:
+        row = containers.inspect_row(inspected(), A)
+        row["restart_count"] = count
+        containers.count_recent_restarts([row], at)
+        return row
+
+    sample(0, 0)
+    sample(15, 1)
+    assert sample(30, 2)["crash_loop"]
+    # Old samples expire during an outage. More restarts, an unreadable count,
+    # or a reset counter cannot establish a quiet recovery window.
+    assert sample(700, after_gap)["crash_loop"]
+    assert sample(715, 20)["crash_loop"]
+    assert sample(1299, 20)["crash_loop"]
+    assert not sample(1315, 20)["crash_loop"]
+    containers.count_recent_restarts([], 1400)
+    assert not containers._restart_quiet_since
+
+
 @pytest.mark.parametrize("state", ["paused", "exited", "dead", "restarting", "created"])
 def test_retained_healthy_does_not_mask_lifecycle(
     state: str, monkeypatch: pytest.MonkeyPatch

@@ -188,7 +188,13 @@ def test_host_findings_join_the_servers_own_alarm_source(
     found: dict[str, Any] = alarm_state.server_findings()
     assert found["alarm_items"] == [mismatch]
     assert found["alarms"] == ["NVIDIA driver ..."]
-    assert found["checked"] == ["fan/x", "reboot"]
+    # No collector installed here (tests/unit/conftest.py): nothing to watch.
+    assert found["checked"] == [
+        "fan/x",
+        "reboot",
+        "collector/state",
+        "collector/sensors",
+    ]
     assert found["notes"] == ["hint", "reboot required (pending 1 d)"]
 
 

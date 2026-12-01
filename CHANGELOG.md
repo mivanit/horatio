@@ -79,6 +79,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 ### Changes
 
+#### History views
+
 - History cards support multiple simultaneous views via **+ view**, with separate
   measurements, time ranges, trace selections and refresh controls. Views retain
   their layout and settings across reloads, including existing saved layouts.
@@ -153,6 +155,12 @@ Changes since 0.4.0, in short; the full list is under Changes.
   being read as "no" or spilling into the next question.
 
 #### Alarms
+
+- Failed event-log writes retain the actual events in memory while observations
+  continue, preserving escalation, recovery and recurrence notifications. Quiet
+  passes retry pending events; state saves and operator actions wait for the log.
+- A container crash loop survives collection gaps, missing restart counts and
+  counter resets until an unchanged count establishes a full quiet window.
 
 - A root collector (`horatio-collect`, `horatio-sensors`) that is installed but
   not reporting, stale or unreadable raises a critical `collector/state` or

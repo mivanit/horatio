@@ -117,8 +117,12 @@ without the notifications you asked for.
   `logs/events.jsonl`.
 - **A full disk does not stop alarms.** Alarms are sent before they are written
   to `logs/events.jsonl`. If that file cannot be written, one "Alarm history
-  cannot be written" message is sent, each alarm is sent once, and the lines are
-  written once the disk has room again.
+  cannot be written" message is sent. Observation state continues advancing in
+  memory, so escalation, recovery and a later recurrence still notify. Unwritten
+  events are kept in memory and retried even on quiet passes, without notifying
+  again. They are flushed before state or operator actions are saved. Restarting
+  while the disk is unwritable loses this process-local queue; notifications
+  still have the separate delivery limits above.
 - **A box cannot report its own death.** Have each box watch the other. If every
   box that could send is down, or the house loses power or internet, you get
   silence, not a message.
