@@ -75,6 +75,14 @@ def _apply_container_observation(
             del previous[key]
     gap = not seen or ts - seen.get("ts", ts) > 3 * containers.SETTINGS.check_interval
     failures = dict(seen.get("failures", {})) if not gap else {}
+    # A successful retirement supersedes already captured evidence for that
+    # key, including a callback retry whose earlier append failed. Newer rounds
+    # discard the boundary and establish their own confirmation streak.
+    retired_through = {
+        key: cutoff
+        for key, cutoff in seen.get("retired_through", {}).items()
+        if sequence <= cutoff
+    }
     old_matchers = seen.get("matchers", {})
     for identity, matcher in matchers.items():
         if old_matchers.get(identity) != matcher:
@@ -108,6 +116,9 @@ def _apply_container_observation(
         )
     items, checked = [], []
     for key, (outcome, text, reason) in outcomes.items():
+        if key in retired_through:
+            failures.pop(key, None)
+            continue
         if outcome == "violated":
             failures[key] = failures.get(key, 0) + 1
             unresolved = key in previous and "cleared_at" not in previous[key]
@@ -141,6 +152,8 @@ def _apply_container_observation(
         "sequence": sequence,
         "failures": failures,
         "matchers": matchers,
+        # Runtime only: the loader discards this with sequence/failure counters.
+        "retired_through": retired_through,
     }
     return [
         {"timestamp": alarm_state._iso(ts), "source": "containers", **event}
@@ -750,6 +763,12 @@ async def _retire_held_alarm(
             )
         memory: dict[str, Any] = json.loads(json.dumps(alarm_state._alarm_memory))
         del memory[source]["alarms"][key]
+        if source == "containers":
+            seen = memory[source]
+            seen.get("failures", {}).pop(key, None)
+            seen.setdefault("retired_through", {})[key] = max(
+                seen.get("sequence", 0), containers._sequence
+            )
         now: float = time.time()
         event: dict[str, Any] = {
             "timestamp": alarm_state._iso(now),
