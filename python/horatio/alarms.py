@@ -132,10 +132,11 @@ def _apply_container_observation(
                     }
                 )
             checked.append(key)
-        else:
+        elif outcome == "satisfied":
             failures.pop(key, None)
-            if outcome == "satisfied":
-                checked.append(key)
+            checked.append(key)
+        # Unknown (Docker unreadable, health starting) neither confirms nor
+        # resets a streak: a flaky Docker must not hide a container that is down.
     updated, changes = alarm_state.track_alarms(
         previous, items, checked, ts, 2, latch=alarm_state.latch_patterns("containers")
     )

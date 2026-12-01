@@ -157,7 +157,8 @@ function renderContainers() {
   const cache = dataCache.containers, data = cache.data;
   const age = Number.isFinite(data?.age_sec) && Number.isFinite(cache.lastUpdate)
     ? data.age_sec + Math.max(0, Date.now() - cache.lastUpdate) / 1000 : null;
-  const stale = cache.failed || (age !== null && age > 3 * (dashboardConfig.containers?.check_interval || 15));
+  // Nothing observed yet is "unavailable", not "stale".
+  const stale = (data && cache.failed) || (age !== null && age > 3 * (dashboardConfig.containers?.check_interval || 15));
   const known = data?.status === 'ok' && !stale;
   const expected = Array.isArray(data?.expected) ? data.expected : [];
   const rows = (Array.isArray(data?.rows) ? data.rows : []).map(row => ({ ...row }));
@@ -173,6 +174,7 @@ function renderContainers() {
   header.textContent = !known ? (stale ? 'stale' : data?.status === 'pending' ? 'pending' : 'unavailable')
     : bad ? `${bad} failing` : unknown ? 'unknown' : `${rows.length} observed`;
   header.className = 'value ' + (bad ? 'text-error' : unknown ? 'text-warning' : '');
+  header.title = data?.error ? 'Docker: ' + data.error : '';
   const ageEl = document.querySelector('#containers-card .snapshot-time');
   if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
   const content = rows.map(row => {

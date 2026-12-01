@@ -88,7 +88,10 @@ def read_settings(config: dict[str, Any]) -> Settings:
     # Accessing port validates it; otherwise an invalid port would kill the
     # background observer before it can publish an unavailable observation.
     if parsed.scheme in {"http", "https"}:
-        _ = parsed.port
+        try:
+            _ = parsed.port
+        except ValueError as error:
+            raise ValueError(f"containers.docker_host: {error}") from None
         if parsed.port == 0 or any(ord(c) <= 32 or ord(c) == 127 for c in host):
             raise ValueError("containers.docker_host requires a valid HTTP(S) origin")
     if (
@@ -151,6 +154,13 @@ def read_settings(config: dict[str, Any]) -> Settings:
         if any(e.id == identity or e.name == name for e in expected):
             raise ValueError("duplicate container expectation id or Docker name")
         expected.append(Expected(identity, name))
+    if expected and not enabled:
+        # Allowed (switching monitoring off for a while), but never silent.
+        core.logger.warning(
+            "containers.expected lists %d container(s) but containers.enabled is"
+            " false: none of them is watched",
+            len(expected),
+        )
     return Settings(
         enabled,
         interval,
@@ -160,7 +170,11 @@ def read_settings(config: dict[str, Any]) -> Settings:
     )
 
 
-SETTINGS = read_settings(core._CONFIG)
+try:
+    SETTINGS = read_settings(core._CONFIG)
+except ValueError as error:
+    # One clear line, like every other setting (core.py), not a traceback.
+    sys.exit(f"{core.CONFIG_FILE}: {error}")
 _latest: dict[str, Any] | None = None
 _completed_mono: float | None = None
 _sequence = 0
@@ -337,6 +351,9 @@ async def docker_rows(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     if not isinstance(inventory, list) or len(inventory) > MAX_CONTAINERS:
         raise ValueError("invalid or oversized Docker inventory")
     identities: set[str] = set()
+    # Listed names per ID: a gone container that was not expected is skipped.
+    expected_ids: set[str] = set()
+    expected_names = {"/" + e.name for e in SETTINGS.expected}
     for item in inventory:
         identity = item.get("Id") if isinstance(item, dict) else None
         if (
@@ -346,19 +363,28 @@ async def docker_rows(client: httpx.AsyncClient) -> list[dict[str, Any]]:
         ):
             raise ValueError("invalid or duplicate Docker identity")
         identities.add(identity)
+        names = item.get("Names")
+        if not isinstance(names, list) or expected_names & set(map(str, names)):
+            expected_ids.add(identity)
     semaphore = asyncio.Semaphore(8)
 
-    async def inspect(identity: str) -> dict[str, Any]:
+    async def inspect(identity: str) -> dict[str, Any] | None:
         async with semaphore:
-            return inspect_row(
-                await _json(client, f"/containers/{identity}/json"), identity
-            )
+            try:
+                payload = await _json(client, f"/containers/{identity}/json")
+            except httpx.HTTPStatusError as error:
+                # Removed since the list (a `docker run --rm` job): skip it,
+                # unless it may be an expected one, which makes the round unknown.
+                if error.response.status_code == 404 and identity not in expected_ids:
+                    return None
+                raise
+            return inspect_row(payload, identity)
 
-    # A disappearing container or failed inspect makes the round unknown. Do
-    # not drop its row and then manufacture an expected-container absence.
+    # A failed inspect of a possibly expected container makes the round unknown.
+    # Do not drop its row and then manufacture an expected-container absence.
     tasks = [asyncio.create_task(inspect(identity)) for identity in sorted(identities)]
     try:
-        rows = await asyncio.gather(*tasks)
+        found = await asyncio.gather(*tasks)
     finally:
         # gather does not cancel siblings on failure. Drain them before the next
         # round so a partial inventory cannot leave background inspection jobs.
@@ -366,6 +392,7 @@ async def docker_rows(client: httpx.AsyncClient) -> list[dict[str, Any]]:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    rows = [row for row in found if row is not None]
     if len({r["name"] for r in rows}) != len(rows):
         raise ValueError("ambiguous Docker names")
     return rows
@@ -384,8 +411,13 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
                 outcome, reason = "violated", row["state"]
             elif row["health"] in {"none", "healthy"}:
                 outcome, reason = "satisfied", "running"
-            elif row["health"] in {"starting", "unhealthy"}:
-                outcome, reason = "violated", "health " + row["health"]
+            elif row["health"] == "unhealthy":
+                outcome, reason = "violated", "health unhealthy"
+            elif row["health"] == "starting":
+                # Every restart passes through this for at least one health
+                # interval (30 s by default). Docker turns it into unhealthy if
+                # the checks keep failing, so it is not a fault yet.
+                reason = "health starting"
             else:
                 reason = "health unavailable"
         results.append(
@@ -402,10 +434,15 @@ def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]
 
 
 async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
-    status, metrics_status = "ok", "ok"
+    status, metrics_status, error = "ok", "ok", None
     try:
         rows = await asyncio.wait_for(docker_rows(client), timeout=10)
-    except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
+    except Exception as failure:
+        # Any failure is a failed round (and, twice, the collection alarm), never
+        # a skipped one. Logged when the reason changes, not every round.
+        error = f"{type(failure).__name__}: {failure}".rstrip(": ")
+        if error != (_latest or {}).get("error"):
+            core.logger.warning("Docker container collection failed: %s", error)
         rows = copy.deepcopy((_latest or {}).get("rows", []))
         status = "error"
     metrics: dict[str, dict[str, float | None]] = {}
@@ -428,6 +465,7 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
     return {
         "enabled": True,
         "status": status,
+        "error": error,
         "metrics_status": metrics_status,
         "fetched_at": time.time(),
         "rows": rows,

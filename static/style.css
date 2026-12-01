@@ -2242,6 +2242,8 @@ a.svc-label:hover { text-decoration: underline; }
 
 /* Four compact columns fit a single card, including narrow mobile layouts. */
 .data-table.containers-table { min-width: 0; width: 100%; table-layout: fixed; }
+/* A host with many containers scrolls inside the card, not the whole grid row. */
+#containers-content { max-height: 28em; overflow-y: auto; }
 .containers-table th, .containers-table td { padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; }
 .containers-table th:nth-child(1) { width: 35%; }
 .containers-table th:nth-child(2) { width: 29%; }
