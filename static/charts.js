@@ -186,6 +186,12 @@ function historyTicks(min, max, width) {
     const dated = !minutes || (!at.getHours() && !at.getMinutes());
     ticks.push({ value, label: dated ? `${HISTORY_TICK_MONTHS[at.getMonth()]} ${at.getDate()}` : `${two(at.getHours())}:${two(at.getMinutes())}` });
   }
+  // On a phone the only round tick may land too close to an edge. Keep one
+  // centered label so both charts and state grids retain a readable time axis.
+  if (!ticks.length && width >= labelPx) {
+    const value = min + span / 2, at = new Date(value);
+    ticks.push({ value, label: span > 86400000 ? `${HISTORY_TICK_MONTHS[at.getMonth()]} ${at.getDate()}` : `${two(at.getHours())}:${two(at.getMinutes())}` });
+  }
   return ticks;
 }
 const CHART_X_AXIS = {

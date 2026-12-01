@@ -785,6 +785,9 @@ a.svc-label:hover { text-decoration: underline; }
 }
 
 .svc-cell-up { background: var(--color-success); }
+.svc-cell-asleep { background: var(--color-download); }
+.drive-state-key { white-space: nowrap; }
+.drive-state-key i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border: 1px solid var(--border-strong); }
 
 /* Each cell sets its own opacity from the failed share of its checks */
 .svc-cell-down { background: var(--color-error); }

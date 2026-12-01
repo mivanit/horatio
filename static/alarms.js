@@ -537,16 +537,6 @@ function uptimeText(u) {
 // The buckets end on a round boundary just after the server's clock, so they
 // begin up to one bucket into that window: the oldest sliver of a row is empty.
 function servicesGridHTML(d, hours, width) {
-  const names = Object.keys(d?.targets || {});
-  if (!names.length) return '<div class="no-history-data"><p>No services configured</p></div>';
-  // Buckets shorter than a minute need the seconds to tell their ends apart.
-  const when = t => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    ...(d.bucket_sec < 60 ? { second: '2-digit' } : {}) });
-  const end = d.start + d.count * d.bucket_sec;
-  const windowed = hours > 0 && typeof d.now === 'number';
-  const to = windowed ? d.now : end, from = Number.isFinite(d.cutoff) ? d.cutoff : windowed ? to - hours * 3600 : d.start;
-  const percent = seconds => (seconds / (to - from) * 100).toFixed(3) + '%';
-  const track = `margin-left:${percent(d.start - from)};width:${percent(end - d.start)}`;
   // The history has names only; the addresses are in the config.
   const targets = Array.isArray(dashboardConfig.http_targets) ? dashboardConfig.http_targets : [];
   const urls = new Map(targets.map(t => [t.name, t.url]));
@@ -554,7 +544,8 @@ function servicesGridHTML(d, hours, width) {
   const label = name => urls.get(name)
     ? `<a class="svc-label" href="${escapeHtml(urls.get(name))}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(urls.get(name))}">${escapeHtml(name)}</a>`
     : `<span class="svc-label">${escapeHtml(name)}</span>`;
-  const rows = names.map(name => {
+  return stateHistoryGridHTML(d, hours, width, name => {
+    const when = t => historyObservationTime(t, d.bucket_sec);
     let up = 0, checks = 0;
     const cells = d.targets[name].map(([passed, failed], i) => {
       const total = passed + failed;
@@ -570,13 +561,33 @@ function servicesGridHTML(d, hours, width) {
       return `<span class="svc-cell ${cls}"${style} title="${escapeHtml(`${name}, ${when(from)} to ${when(from + d.bucket_sec)}: ${what}`)}"></span>`;
     }).join('');
     const u = uptimeText({ up, checks });
+    return { cells, summary: u, label: label(name) };
+  }, 'No services configured');
+}
+
+function historyObservationTime(t, bucket) {
+  return new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    ...(bucket < 60 ? { second: '2-digit' } : {}) });
+}
+
+// Shared Services / drive-state timeline layout, clipping and chart-aligned axis.
+function stateHistoryGridHTML(d, hours, width, renderRow, empty) {
+  const names = Object.keys(d?.targets || {});
+  if (!names.length) return `<div class="no-history-data"><p>${escapeHtml(empty)}</p></div>`;
+  const end = d.start + d.count * d.bucket_sec;
+  const windowed = hours > 0 && typeof d.now === 'number';
+  const to = windowed ? d.now : end, from = Number.isFinite(d.cutoff) ? d.cutoff : windowed ? to - hours * 3600 : d.start;
+  const percent = seconds => (seconds / (to - from) * 100).toFixed(3) + '%';
+  const track = `margin-left:${percent(d.start - from)};width:${percent(end - d.start)}`;
+  const rows = names.map(name => {
+    const row = renderRow(name), { cells, summary: u } = row;
     // The name sits ON the bar, on purpose. The left column is exactly
     // HISTORY_AXIS_WIDTH wide so that the cells line up with the time axes of
     // the other history cards, and that is too narrow for a name. Do not move
     // the name into that column or widen it: the bar would stop lining up.
     return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${u.text}</span>` +
       `<span class="svc-cells"><span class="svc-track" style="${track}">${cells}</span>` +
-      label(name) + '</span>';
+      row.label + '</span>';
   }).join('');
   const ticks = historyTicks(from * 1000, to * 1000, width).map(tick =>
     `<span style="left:${((tick.value / 1000 - from) / (to - from) * 100).toFixed(3)}%">${tick.label}</span>`).join('');

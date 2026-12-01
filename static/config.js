@@ -595,6 +595,7 @@ const HISTORY_METRICS = {
       { key: 'resource_size_gb', label: 'Associated filesystem / pool size (GiB)', unit: ' GiB' },
       { key: 'resource_percent', label: 'Associated filesystem / pool fill %', unit: '%' },
       { key: 'size_gb', label: 'Hardware size (GiB)', unit: ' GiB' },
+      { key: 'power_state', label: 'Awake / asleep', unit: '' },
       { key: 'temperature_c', label: 'Temperature', unit: '°C' },
       { key: 'read_mbps', label: 'Read (MB/s)', unit: ' MB/s' },
       { key: 'write_mbps', label: 'Write (MB/s)', unit: ' MB/s' },

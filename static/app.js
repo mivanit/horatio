@@ -274,7 +274,9 @@ themeSelectBtn.addEventListener('click', async () => {
   document.addEventListener('keydown', cancelKey, true);
   let names;
   try {
-    names = await fetchThemeNames(request.signal) || [];
+    // Unreadable list: offer the bundled themes and the current one, not just Default.
+    names = await fetchThemeNames(request.signal)
+      || [...Object.keys(THEME_CATALOG), ...[lsGet(THEME_KEY)].filter(Boolean)];
   } finally {
     document.removeEventListener('pointerdown', cancelOutside, true);
     document.removeEventListener('focusin', cancelOutside, true);

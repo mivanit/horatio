@@ -1156,6 +1156,92 @@ function applyHistoryRangeVisibility(entry) {
   entry.chart.update();
 }
 
+// A successful SMART read is evidence of an awake drive even when smartctl
+// doesn't report a power mode. standby:false alone is only a schema default.
+function drivePowerState(d) {
+  if (d.health_status !== 'ok' || d.collector_only || d.error) return 'Unknown';
+  const mode = String(d.power_mode || '').trim().toUpperCase();
+  if (d.standby === true || ['STANDBY', 'SLEEP'].includes(mode)) return 'Asleep';
+  if (['ACTIVE', 'IDLE', 'ACTIVE OR IDLE'].includes(mode)) return 'Awake';
+  if (!mode && !d.smart_retained && Number.isFinite(d.smart_observed_at) && d.smart_observed_at > 0) return 'Awake';
+  return 'Unknown';
+}
+
+function drivePowerGridData(data, hours) {
+  const now = Number.isFinite(data.now) ? data.now : Date.now() / 1000;
+  const cutoff = Number.isFinite(data.cutoff) ? data.cutoff : now - hours * 3600;
+  const span = Math.max(1, now - cutoff);
+  const count = Math.min(240, Math.max(1, Math.ceil(span / 900)));
+  const bucket = span / count;
+  const targets = Object.create(null), seen = new Map();
+  const records = [...data.records].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const record of records) {
+    const recorded = Date.parse(record.timestamp) / 1000;
+    if (!Number.isFinite(recorded) || recorded < cutoff || recorded > now) continue;
+    for (const d of record.physical_drives || []) {
+      if (!d.id) continue; // Device names alone cannot establish continuity.
+      const row = targets[d.id] ||= { name: '', buckets: Array.from({ length: count }, () => []), latest: null };
+      row.name = d.name || d.device || d.id;
+      const observed = d.observed_at;
+      const validTime = Number.isFinite(observed) && observed > 0 && observed <= recorded;
+      const state = validTime ? drivePowerState(d) : 'Unknown';
+      // Unknown describes this history sample. Known states belong only to the
+      // collector observation, never every later copy of that observation.
+      const at = state === 'Unknown' ? recorded : observed;
+      if (at < cutoff || at > now) continue;
+      const key = JSON.stringify([d.id, at, state]);
+      if (seen.has(key)) continue;
+      seen.set(key, true);
+      const sample = { at, state };
+      row.buckets[Math.min(count - 1, Math.floor((at - cutoff) / bucket))].push(sample);
+      if (!row.latest || at >= row.latest.at) row.latest = sample;
+    }
+  }
+  return { start: cutoff, cutoff, now, count, bucket_sec: bucket, targets };
+}
+
+function drivePowerGridHTML(d, hours, width) {
+  const colors = { Awake: 'var(--color-success)', Asleep: 'var(--color-download)', Unknown: 'var(--bg-bar)' };
+  const grid = stateHistoryGridHTML(d, hours, width, id => {
+    const row = d.targets[id];
+    const cells = row.buckets.map((samples, i) => {
+      const states = [...new Set(samples.map(s => s.state))];
+      const cls = states.length > 1 ? 'svc-cell-mixed' : states[0] === 'Awake' ? 'svc-cell-up' : states[0] === 'Asleep' ? 'svc-cell-asleep' : 'svc-cell-none';
+      const stops = states.flatMap((state, j) => [`${colors[state]} ${j / states.length * 100}%`, `${colors[state]} ${(j + 1) / states.length * 100}%`]);
+      const style = states.length > 1 ? ` style="background:linear-gradient(to bottom,${stops.join(',')})"` : '';
+      // Keep long-range hover text bounded while preserving every state's count
+      // and observation range. The bands indicate presence, not time asleep.
+      const details = states.length ? states.map(state => {
+        const times = samples.filter(s => s.state === state).map(s => s.at);
+        const first = Math.min(...times), last = Math.max(...times);
+        return `${state} observed ${historyObservationTime(first, 1)}` +
+          (times.length > 1 ? ` to ${historyObservationTime(last, 1)} (${times.length} observations)` : '');
+      }).join('; ') : 'Unknown: no observation';
+      const title = `${row.name} (${id}), ${historyObservationTime(d.start + i * d.bucket_sec, d.bucket_sec)}: ${details}`;
+      return `<span class="svc-cell ${cls}"${style} title="${escapeHtml(title)}"></span>`;
+    }).join('');
+    return { cells, summary: { text: row.latest?.state || 'Unknown', title: row.latest ? `Last observation in range: ${historyObservationTime(row.latest.at, 1)}` : 'No observation in range' },
+      label: `<span class="svc-label" title="${escapeHtml(id)}">${escapeHtml(row.name)}</span>` };
+  }, 'No drive observations in this time range');
+  const legend = Object.entries(colors).map(([state, color]) => `<span class="drive-state-key"><i style="background:${color}"></i>${state}</span>`).join(' ');
+  return grid + `<div class="hw-note">${legend} · Split cells contain multiple states. Sampled observations, not exact transition times; empty intervals are unknown.</div>`;
+}
+
+function renderHistoryGrid(entry, box, render) {
+  entry.renderGrid = () => {
+    entry.gridWidth = box.clientWidth;
+    box.innerHTML = render(box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
+  };
+  entry.renderGrid();
+  if (!entry.gridObserver && typeof ResizeObserver !== 'undefined') {
+    entry.gridObserver = new ResizeObserver(() => {
+      if (box.clientWidth !== entry.gridWidth) entry.renderGrid?.();
+    });
+    entry.gridObserver.observe(box);
+  }
+  entry.hasGrid = true;
+}
+
 // Load/refresh history data for an existing card. This is the ONLY place a
 // history chart is created or destroyed, so the staleness gate below covers
 // every path (initial load, hours input, unit toggle, refresh).
@@ -1190,18 +1276,7 @@ async function loadHistoryData(metric, hours, data) {
       return;
     }
     if (grid.ok && grid.data) {
-      entry.renderGrid = () => {
-        entry.gridWidth = box.clientWidth;
-        box.innerHTML = servicesGridHTML(grid.data, hours, box.clientWidth - HISTORY_AXIS_WIDTH - HISTORY_PLOT_INSET);
-      };
-      entry.renderGrid();
-      if (!entry.gridObserver && typeof ResizeObserver !== 'undefined') {
-        entry.gridObserver = new ResizeObserver(() => {
-          if (box.clientWidth !== entry.gridWidth) entry.renderGrid();
-        });
-        entry.gridObserver.observe(box);
-      }
-      entry.hasGrid = true;
+      renderHistoryGrid(entry, box, width => servicesGridHTML(grid.data, hours, width));
     } else if (entry.hasGrid) {
       showError(`History refresh failed (${grid.errorType || 'error'}) — showing last data`);
     } else {
@@ -1223,7 +1298,7 @@ async function loadHistoryData(metric, hours, data) {
   // over good data on a periodic refresh) and just toast; only show the error
   // box when there's no chart to preserve.
   if (!data.ok) {
-    if (entry.chart) {
+    if (entry.chart || entry.hasGrid) {
       showError(`History refresh failed (${data.errorType || 'error'}) — showing last data`);
     } else {
       entry.card.querySelector('.chart-container').innerHTML = historyErrorHTML(data.errorType);
@@ -1232,6 +1307,24 @@ async function loadHistoryData(metric, hours, data) {
   }
 
   entry.card.dataset.refreshedAt = Date.now();
+
+  const driveGrid = metric === 'physical-drives' && entry.unitType === 'power_state';
+  const box = entry.card.querySelector('.chart-container');
+  if (metric === 'physical-drives') {
+    box.classList.toggle('history-grid-container', driveGrid);
+    entry.card.querySelectorAll('.trace-btn').forEach(button => { button.hidden = driveGrid; });
+  }
+  if (driveGrid) {
+    if (entry.chart) entry.chart.destroy();
+    entry.chart = null;
+    const grid = drivePowerGridData(data, hours);
+    renderHistoryGrid(entry, box, width => drivePowerGridHTML(grid, hours, width));
+    return;
+  }
+  entry.gridObserver?.disconnect();
+  entry.gridObserver = null;
+  entry.renderGrid = null;
+  entry.hasGrid = false;
 
   // Trace selections intentionally live only in the current chart. A sensor
   // that leaves the range returns with default visibility; an empty range resets

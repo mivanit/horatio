@@ -533,7 +533,10 @@ function renderDriveHealth(data, fetchOk = true) {
       .filter(([key]) => Number.isFinite(d[key])).map(([key, label]) => `<div><dt>${label}</dt><dd>${d[key]}</dd></div>`).join('');
     healthSummaries.push(`<div class="hw-row"><strong>${escapeHtml(diskDisplayName(d))}</strong>: ${escapeHtml(statusSummary)}${counters ? `<dl class="drive-tests">${counters}</dl>` : ''}</div>`);
     let verdict;
-    if (d.standby) verdict = pill('hw-pill-muted', snapshotOld ? 'last observed asleep' : 'asleep');
+    // A failure seen while awake stays red after spin-down; the hover says it is asleep.
+    const failed = d.self_tests?.failed || d.passed === false;
+    if (d.standby && !failed) verdict = pill('hw-pill-muted', snapshotOld ? 'last observed asleep' : 'asleep');
+    else if (d.standby && !snapshotOld) { verdict = pill('hw-pill-bad', d.self_tests?.failed ? 'test failed' : 'FAILED'); bad++; }
     else if (old && (d.passed != null || d.self_tests)) verdict = pill('hw-pill-muted', 'last observed: ' + (d.self_tests?.failed ? 'test failed' : d.passed === false ? 'FAILED' : d.passed === true ? 'passed' : 'unknown'));
     else if (d.error) { verdict = pill('hw-pill-bad', 'error'); bad++; }
     else if (d.health_status && d.health_status !== 'ok') verdict = pill('hw-pill-muted', 'health ' + d.health_status);
