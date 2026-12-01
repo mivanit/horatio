@@ -248,11 +248,14 @@ function selectTheme(name) {
   else lsSet(THEME_KEY, name);
   location.reload();
 }
-themeSelectBtn.textContent = themeOption(lsGet(THEME_KEY) || 'default').label;
+const initialTheme = lsGet(THEME_KEY);
+themeSelectBtn.textContent = themeOption(initialTheme || 'default').label;
 // A stored theme that was deleted draws the default look; forget it and say so.
-if (lsGet(THEME_KEY)) {
+if (initialTheme) {
   fetchThemeNames().then(names => {
-    if (names && !names.includes(lsGet(THEME_KEY))) {
+    // Validate only the startup choice. Another tab or a newer picker response
+    // can have selected a newly added theme while this request was in flight.
+    if (names && lsGet(THEME_KEY) === initialTheme && !names.includes(initialTheme)) {
       lsRemove(THEME_KEY);
       themeSelectBtn.textContent = themeOption('default').label;
     }

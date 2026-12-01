@@ -2662,6 +2662,16 @@ async function testThemes() {
   await hungBody;
   assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default'], 'body timeout still offers Default');
   assert.equal(s.deadline, null, 'theme request always clears its deadline');
+
+  const startupResponses = [];
+  s = pickerContext('classic', () => new Promise(resolve => startupResponses.push(resolve)));
+  const currentPicker = s.click();
+  startupResponses[1]({ ok: true, json: async () => ['classic', 'new_theme'] });
+  await currentPicker;
+  s.picked.onSelect('new_theme');
+  startupResponses[0]({ ok: true, json: async () => ['classic'] });
+  await tick();
+  assert.equal(s.store.get('horatioTheme'), 'new_theme', 'delayed startup validation cannot erase a newer theme choice');
 }
 
 function testHistoryGapSkip() {
