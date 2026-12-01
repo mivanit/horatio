@@ -57,6 +57,7 @@ function liveContext(ids) {
     ...dom, statuses, errors, historyLength: 3, pollInterval: 2000, dataCache: {},
     thresholds: { gpu_util_percent: 80, gpu_memory_percent: 80, temp_celsius: 60, ping_ms: 100 },
     GPU_COLORS: ['#123456'], getCssColor: () => '#123456', getCssNumber: (_, fallback) => fallback, withAlpha: (c, a) => c + a,
+    getCoreColor: value => `cpu-${value}`, getMemoryColor: bytes => bytes ? `memory-${bytes}` : null,
     updateCardNoData: (id, ok) => { statuses[id] = ok; }, updateCardWarning() {}, panelOpen: () => false,
     console: { error: (...args) => errors.push(args.map(String).join(' ')) },
     performance: { now: () => 0 }, requestAnimationFrame: callback => callback(500),
@@ -3085,12 +3086,16 @@ function testContainerCard() {
   Object.assign(context.dataCache.containers, {data, lastUpdate: now});
   context.renderContainers();
   assert(html().includes('250.0%') && html().includes('0 MiB'));
+  assert(html().includes('style="color:cpu-100">250.0%'), 'per-core CPU color saturates at 100%, preserving the actual value');
+  assert(html().includes('<td>0 MiB</td>'), 'zero RAM is neutral just like Processes');
+  assert(html().includes('class="text-success">running</td>'));
   assert(html().includes('&lt;missing&gt;') && html().includes('missing'));
   assert(!html().includes('<missing>') && !html().includes('healthy'), 'names escaped; no HEALTHCHECK does not imply healthy');
   assert.equal(context.elements.get('containers-value').textContent, '1 failing');
   context.dataCache.containers.lastUpdate = now - 46000;
   context.renderContainers();
   assert(!html().includes('250.0%') && html().includes('unknown'), 'cached state ages out without an API read');
+  assert(!html().includes('style="color:'), 'stale observations never retain metric colors');
   assert.equal(context.elements.get('containers-value').textContent, 'stale');
   Object.assign(context.dataCache.containers, {lastUpdate: now, failed: true});
   context.renderContainers();
@@ -3102,6 +3107,27 @@ function testContainerCard() {
   Object.assign(context.dataCache.containers, {data: null, lastUpdate: null, failed: true});
   context.renderContainers();
   assert.equal(context.elements.get('containers-value').textContent, 'unavailable', 'nothing observed yet is not stale');
+
+  // Discovered states have colors even without configured expectations; they
+  // do not acquire expectation alarms merely because a container is stopped.
+  for (const [state, health, cls] of [
+    ['running', 'healthy', 'text-success'], ['running', 'none', 'text-success'],
+    ['running', 'unhealthy', 'text-error'], ['dead', 'none', 'text-error'],
+    ['running', 'starting', 'text-warning'], ['running', 'unknown', 'text-warning'],
+    ['paused', 'healthy', 'text-warning'], ['restarting', 'healthy', 'text-warning'],
+    ['created', 'none', 'text-warning'], ['removing', 'none', 'text-warning'],
+    ['exited', 'none', 'container-state-inactive'],
+  ]) {
+    Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state, health, memory_bytes: 536870912}], expected: []}, lastUpdate: now, failed: false});
+    context.renderContainers();
+    assert(html().includes(`class="${cls}">${state}`), `${state}/${health} has its state color`);
+    assert.equal(context.elements.get('containers-value').textContent, '1 observed');
+    if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
+    else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
+  }
+  context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
+  context.renderContainers();
+  assert(html().includes('class="text-error">paused'), 'an expectation failure overrides the normal paused color');
 }
 
 async function testContainerFastPolling() {

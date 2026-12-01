@@ -807,7 +807,11 @@ disabling monitoring retires its incidents with that configuration reason. Alarm
 The collection alarm reports Docker observation failures; unavailable resource
 metrics do not establish a runtime failure.
 
-The card shows Name, State, CPU and RAM. H opens CPU, RAM, network and disk-rate
+The card shows Name, State, CPU and RAM. CPU and RAM use the Processes card's
+color scales (per-core CPU and absolute RAM bytes). State colors distinguish
+running, transitional/unknown, stopped and failed containers; configured
+expectation failures take precedence. These colors do not add alarm policies
+for unconfigured containers. H opens CPU, RAM, network and disk-rate
 history. Instances use full Docker IDs, so recreations with the same name remain
 separate traces. A scrollable legend keeps every trace selectable on mobile and
 supports keyboard navigation. Stored resource history remains accessible after

@@ -219,6 +219,9 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 #### Containers
 
+- Container CPU/RAM readings share the Processes color scales. States are
+  colored for running, transitional/unknown, stopped and failed containers,
+  with configured expectation failures taking precedence.
 - Docker container monitoring (`containers` in `config.json`, off by default): a
   Containers card with state, health and Glances CPU, memory, disk and network
   readings, container history keyed by container ID, and alarms for each

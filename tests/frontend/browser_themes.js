@@ -333,6 +333,22 @@ async function main() {
     // CSSOM and colors read at startup by canvas charts against the source file.
     const themePath = theme === 'default' ? 'static/style.css' : `themes/${theme}.css`;
     assert(await evaluate(`[...document.styleSheets].some(sheet => sheet.href?.endsWith(${JSON.stringify('/' + themePath)}) && sheet.cssRules.length > 0)`), theme + ': stylesheet loaded');
+    await waitFor("document.querySelectorAll('#containers-content tbody tr').length === 3", 'themed container readings');
+    assert(await evaluate(`(() => {
+      const cpu = PROCESS_COLUMNS.find(c => c.key === 'cpu_percent');
+      const ram = PROCESS_COLUMNS.find(c => c.key === 'memory_rss');
+      const probe = document.createElement('span');
+      return [...document.querySelectorAll('#containers-content tbody tr')].every(tr => {
+        const row = dataCache.containers.data.rows.find(r => r.container_id === tr.cells[0].title);
+        if (!row || row.state !== 'running') return false;
+        const process = {cpu_percent: row.cpu_percent, memory_info: {rss: row.memory_bytes}};
+        return [cpu.color(process), ram.color(process)].every((color, i) => {
+          if (!color) return !tr.cells[i + 2].style.color;
+          probe.style.color = color;
+          return getComputedStyle(tr.cells[i + 2]).color === probe.style.color;
+        });
+      });
+    })()`), theme + ': container CPU and RAM match Processes colors');
     const source = fs.readFileSync(path.join(root, themePath), 'utf8');
     for (const token of ['--bg-card', '--text-primary', '--text-muted']) {
       const expected = source.match(new RegExp(token + ':\\s*([^;]+);'))[1].trim();
