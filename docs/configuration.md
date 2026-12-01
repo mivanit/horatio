@@ -785,15 +785,21 @@ seconds and accepts 10–300. Configuration changes take effect on restart.
 Docker list-all and inspect responses determine lifecycle and health. An expected
 container must be running and either healthy or have no health check. No health
 check means **not health-tested**, rather than healthy. Paused, restarting,
-created, removing, exited, dead, health-starting and unhealthy states violate the
-expectation. A complete successful inventory without the configured name means
-“expected container not observed.” A failed or partial inventory means unknown;
+created, removing, exited, dead and unhealthy states violate the expectation.
+Health "starting" is unknown: every restart passes through it, and Docker reports
+unhealthy if the checks keep failing. A crash loop is a violation too: Docker's
+restart count (restart policy only) rising by 2 or more within 10 minutes, since
+such a container reads "running" most of the time; one automatic restart is not. A complete successful inventory without the
+configured name means “expected container not observed.” A failed or partial
+inventory means unknown;
 it cannot establish absence or clear an existing alarm. HTTP application checks
 remain in `http_targets` and the Services card.
 
 Two consecutive bad observations raise an alarm, with a 60-second startup grace
-for new incidents. Two good observations clear it. Unknown observations and long
-collection gaps break confirmation streaks. Existing incidents survive restarts;
+for new incidents. Two good observations clear it. Unknown observations neither
+confirm nor reset a streak, so a flaky Docker cannot hide a container that is down;
+a collection gap of over three check intervals resets it. Existing incidents
+survive restarts;
 the startup grace does not erase them. Removing an expectation or disabling
 monitoring retires its incidents with that configuration reason. Alarm keys are
 `containers:expected/<id>` and `containers:collection`, usable with `alarm_latch`.
@@ -828,12 +834,22 @@ endpoints and credentials in URLs are unsupported. The Glances child ignores
 inherited `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` variables so they cannot select
 different connection settings from Horatio's observer; HTTPS still verifies
 server certificates.
-Config is served to visitors: keep secrets out of it. Prefer a local socket or a
-restricted read-only proxy. Horatio only issues GET requests to Docker list and
-inspect endpoints; Glances also needs its read endpoints for version, images and
-container stats. A raw Docker socket still grants daemon-level authority to a
-process that can open it; the installer does not grant docker-group membership.
-Verify existing socket permissions and the systemd sandbox before enabling.
+Config is served to visitors: keep secrets out of it.
+
+**Access to the Docker socket is root on the host.** Anything that can open
+`/var/run/docker.sock` can start a privileged container, so giving the dashboard
+the socket means a compromise of the web process, which every visitor on the
+network can reach, is a root compromise. The installer never
+grants it. Horatio itself only issues GET requests to the list and inspect
+endpoints; Glances also reads version, images and container stats. Two ways to
+give access:
+
+- **Recommended: a filtering read-only proxy** such as docker-socket-proxy,
+  allowing only GET on containers, version and images, and point `docker_host`
+  at it (`http://127.0.0.1:2375`). The dashboard then cannot change anything.
+- **The raw socket:** a systemd drop-in, `sudo systemctl edit horatio`, with
+  `[Service]` and `SupplementaryGroups=docker`, then restart. Only on a box where
+  that risk is acceptable.
 Rootless sockets under `/run/user/<uid>` may need a specific bind mount through
 the service's `ProtectHome` sandbox. Do not broadly disable sandboxing to expose
 one socket. No container start, stop or delete controls are provided.

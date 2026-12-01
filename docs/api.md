@@ -634,14 +634,16 @@ returns `enabled: false`, `status: "disabled"`, empty rows and expectations.
 {
   "enabled": true,
   "status": "ok",
+  "error": null,
   "metrics_status": "ok",
-  "fetched_at": 1796000000,
-  "age_sec": 4,
+  "fetched_at": 1796000000.42,
+  "age_sec": 4.1,
   "rows": [{
     "id": "docker:<full-64-character-id>",
     "container_id": "<full-64-character-id>",
     "engine": "docker", "name": "photos",
     "state": "running", "health": "none",
+    "restart_count": 0, "recent_restarts": 0,
     "cpu_percent": 120.5, "memory_bytes": 268435456,
     "memory_limit_bytes": 2147483648,
     "rx_bytes_s": 12000, "tx_bytes_s": 500,
@@ -660,11 +662,16 @@ own status. More than three check intervals without a fresh observation is stale
 Age advances independently of API reads. `fetched_at` marks the completed fetch,
 not the generation time of Glances stats. `health` is `none`, `starting`,
 `healthy`, `unhealthy`, or `unknown`. Docker lifecycle is separate from health.
+`restart_count` is Docker's RestartCount (restart policy restarts);
+`recent_restarts` is its growth over the last 10 minutes seen by this server, and
+2 or more is a crash loop.
 Missing numbers are null, including rates for stopped containers. CPU is per-core
 percentage, RAM excludes reported inactive file cache, rates are bytes/second.
 
-A failed Docker round can retain the prior rows for identity, but its state is
-unknown, resource values are null, and expectations become `unknown`. Only `ok`
+A failed Docker round keeps the prior rows for identity: their `state` and
+`health` are the last observed values, to be treated as unknown unless `status` is
+`ok`; resource values are null, expectations become `unknown`, and `error` gives
+the reason (null on a successful round). Only `ok`
 observations can yield `satisfied` or `violated`. Missing expected containers have
 an expectation row with a null `container_id`; the card supplies a placeholder.
 Glances-only failures leave Docker state checks valid. No raw inspection data,

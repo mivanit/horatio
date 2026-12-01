@@ -7,13 +7,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ### Summary
 
+Changes since 0.4.0, in short; the full list is under Changes.
+
 - **Docker containers** (Python, opt-in): strict lifecycle and health checks for
   configured expected names, Glances resource readings, a compact live card and
   resource history by container ID. Persistent alarms distinguish unknown
   collection from confirmed missing or unhealthy containers.
-
-Changes since 0.4.0, in short; the full list is under Changes.
-
 - **Phone notifications** (Python backend, opt-in): alarms that are raised,
   come back, change severity or clear, service outages and recoveries, and
   other dashboards that stop answering, sent through your own ntfy server or
@@ -54,9 +53,14 @@ Changes since 0.4.0, in short; the full list is under Changes.
 - **OpenWrt:** run `sh lua/install-openwrt.sh --update` for the new history
   record format.
 - **Configuration:** every new setting is optional with a default. An invalid
-  `filesystem_alarms`, `alarm_latch`, `alarm_held_expire_days` or
-  `power_components` (a misspelt key included) stops the server at startup with
-  the reason in the journal, so check the journal after upgrading.
+  `filesystem_alarms`, `alarm_latch`, `alarm_held_expire_days`,
+  `power_components` or `containers` (a misspelt key included) stops the server
+  at startup with the reason in the journal, so check the journal after upgrading.
+- **Dependencies:** Glances 4.5.9 or newer, plus `docker` and `python-dateutil`
+  for Glances' containers plugin; `./install.sh` installs them from the lockfile.
+- **Docker:** container monitoring is off until `containers.enabled` is true, and
+  needs access to Docker, which is root-equivalent; see
+  [Docker containers](docs/configuration.md#docker-containers-python-backend). The installer never grants it.
 - **Behaviour changes to expect:**
   - Non-ZFS filesystems already over 85% full raise alarms right after the
     upgrade. Change the limits under `filesystem_alarms`.
@@ -212,6 +216,20 @@ Changes since 0.4.0, in short; the full list is under Changes.
   no longer label every line "(legacy)".
 - Existing history IDs and series are unchanged, and no history is deleted or
   rewritten.
+
+#### Containers
+
+- Docker container monitoring (`containers` in `config.json`, off by default): a
+  Containers card with state, health and Glances CPU, memory, disk and network
+  readings, container history keyed by container ID, and alarms for each
+  `expected` container that is missing, stopped or unhealthy (two bad rounds in
+  a row), plus a warning when Docker itself cannot be read. Horatio only reads
+  Docker (list and inspect); a filtering read-only proxy can stand in for the
+  socket.
+- A round that cannot read Docker neither confirms nor resets an alarm streak,
+  health "starting" is not a fault, a crash loop (2+ automatic restarts in 10
+  minutes) is, and a `docker run --rm` job that disappears
+  mid-round is skipped. Collection failures are logged with their reason.
 
 #### Power
 
