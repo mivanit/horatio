@@ -2,8 +2,9 @@
 
 The Python backend can send a notification to your phone when an alarm is raised
 or cleared, and when another Horatio dashboard stops answering. It sends through
-[ntfy](https://ntfy.sh): either the free public server at ntfy.sh or an ntfy server
-you run yourself. Nothing is sent until you set it up.
+[ntfy](https://ntfy.sh): either an ntfy server you run yourself (see
+[below](#running-your-own-ntfy-server)) or the free public server at ntfy.sh.
+Notifications are off until you set them up.
 
 ## Set up
 
@@ -18,9 +19,9 @@ sudo systemctl restart horatio
 offer). The command asks:
 
 1. **Where to send.** Choose one:
+   - **Your own ntfy server**: you give its address, such as `http://nas:2586`.
    - **ntfy.sh**: the free public server. Anyone who knows a topic name can read
      it, so the setup makes a long random name.
-   - **Your own ntfy server**: you give its address, such as `http://nas:2586`.
    - **Nowhere**: deletes `notify.json` and turns notifications off.
 2. **The topic**: 1-64 letters, digits, `-` or `_`. To get every box's
    notifications in one place, give each box the same topic: paste the topic the

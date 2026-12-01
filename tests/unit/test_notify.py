@@ -491,9 +491,9 @@ def test_setup_tokens_stay_with_their_origin(
         ),
     )
     replies = deque(
-        ["1", "new", "", ""]
+        ["2", "new", "", ""]
         if server == "https://ntfy.sh"
-        else ["2", server, "new", "", ""]
+        else ["1", server, "new", "", ""]
     )
     notify.setup(path, lambda prompt: replies.popleft())
     assert requests[0]["headers"] == (
@@ -518,7 +518,7 @@ def test_setup_writes_private_file(
 
     # ntfy.sh: a random topic is offered and kept on an empty answer.
     notify.setup(
-        path, answers("1", "", "", "http://nas:8080, http://router.internal:8080")
+        path, answers("2", "", "", "http://nas:8080, http://router.internal:8080")
     )
     saved = json.loads(path.read_text())
     assert saved["url"].startswith("https://ntfy.sh/horatio-")
@@ -535,9 +535,9 @@ def test_setup_writes_private_file(
 
     # Run again: the topic and the watch list are kept by default, so a second
     # box can be given the same topic by pasting it.
-    notify.setup(path, answers("1", "", "", ""))
+    notify.setup(path, answers("2", "", "", ""))
     assert json.loads(path.read_text()) == saved
-    notify.setup(path, answers("1", "horatio-shared", "", "none"))
+    notify.setup(path, answers("2", "horatio-shared", "", "none"))
     assert json.loads(path.read_text()) == {
         "url": "https://ntfy.sh/horatio-shared",
         "token": None,
@@ -546,7 +546,7 @@ def test_setup_writes_private_file(
     }
 
     # Own server, with a token.
-    notify.setup(path, answers("2", "http://nas:2586/", "horatio", "tk_abc", ""))
+    notify.setup(path, answers("1", "http://nas:2586/", "horatio", "tk_abc", ""))
     assert json.loads(path.read_text()) == {
         "url": "http://nas:2586/horatio",
         "token": "tk_abc",
@@ -558,12 +558,12 @@ def test_setup_writes_private_file(
     )
 
     # A name given by hand survives a rerun that keeps that dashboard.
-    notify.setup(path, answers("2", "", "", "tk_abc", "http://nas:8080"))
+    notify.setup(path, answers("1", "", "", "tk_abc", "http://nas:8080"))
     edited = json.loads(path.read_text())
     edited["watch"][0]["name"] = "storage"
     path.write_text(json.dumps(edited))
     notify.setup(
-        path, answers("2", "", "", "tk_abc", "http://nas:8080, http://pi:8080")
+        path, answers("1", "", "", "tk_abc", "http://nas:8080, http://pi:8080")
     )
     assert json.loads(path.read_text())["watch"] == [
         {"name": "storage", "url": "http://nas:8080"},
@@ -572,17 +572,17 @@ def test_setup_writes_private_file(
 
     # Sending to this box's own server by localhost: the phone is told to use
     # the box's address instead.
-    notify.setup(path, answers("2", "http://localhost:2586", "", "", "none"))
+    notify.setup(path, answers("1", "http://localhost:2586", "", "", "none"))
     assert "enter http://<this box's address>:2586" in capsys.readouterr().out
     assert json.loads(path.read_text())["token"] is None, (
         "a different server cannot inherit the saved token"
     )
-    notify.setup(path, answers("2", "", "", "tk_local", "none"))
-    notify.setup(path, answers("2", "", "", "", "none"))
+    notify.setup(path, answers("1", "", "", "tk_local", "none"))
+    notify.setup(path, answers("1", "", "", "", "none"))
     assert json.loads(path.read_text())["token"] == "tk_local", (
         "the same server keeps its token"
     )
-    notify.setup(path, answers("2", "", "", "none", "none"))
+    notify.setup(path, answers("1", "", "", "none", "none"))
     assert json.loads(path.read_text())["token"] is None, "none clears it"
 
     # Off removes the file.
@@ -591,7 +591,7 @@ def test_setup_writes_private_file(
 
     # Nonsense saves nothing.
     with pytest.raises(SystemExit):
-        notify.setup(path, answers("2", "", "", "", ""))
+        notify.setup(path, answers("1", "", "", "", ""))
     with pytest.raises(SystemExit):
         notify.setup(path, answers("4"))
     assert not path.exists()
@@ -617,7 +617,7 @@ def test_setup_refuses_a_topic_ntfy_would_not_deliver(
     monkeypatch.setattr(notify.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(notify, "send_test", lambda s: None)
     for topic in ("team/alerts", "my alerts"):
-        replies = iter(["1", topic, "", ""])
+        replies = iter(["2", topic, "", ""])
         with pytest.raises(SystemExit, match="Not saved"):
             notify.setup(tmp_path / "notify.json", lambda prompt: next(replies))
         assert not (tmp_path / "notify.json").exists()

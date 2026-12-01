@@ -534,9 +534,9 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
         old = None
     old_server, _, old_topic = old.url.rpartition("/") if old else ("", "", "")
     print("Where should alarm notifications go?")
-    print("  1) ntfy.sh, the free public server. Anyone who knows the topic name")
+    print("  1) your own ntfy server")
+    print("  2) ntfy.sh, the free public server. Anyone who knows the topic name")
     print("     can read it, so it gets a long random name.")
-    print("  2) your own ntfy server")
     print("  3) nowhere: turn notifications off")
     choice: str = ask("Choice [1/2/3]: ").strip()
     if choice == "3":
@@ -546,7 +546,7 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
         else:
             print("Notifications are off.")
         return
-    if choice == "1":
+    if choice == "2":
         server: str = PUBLIC_SERVER
         default: str = (
             old_topic
@@ -554,7 +554,7 @@ def setup(path: Path | None = None, ask: Callable[[str], str] = input) -> None:
             else "horatio-" + secrets.token_urlsafe(12)
         )
         print("To share one topic between boxes, paste the other box's topic here.")
-    elif choice == "2":
+    elif choice == "1":
         server = (
             ask(f"Server address{f' [{old_server}]' if old_server else ''}: ").strip()
             or old_server

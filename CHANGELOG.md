@@ -11,8 +11,8 @@ Changes since 0.4.0, in short; the full list is under Changes.
 
 - **Phone notifications** (Python backend, opt-in): alarms that are raised,
   come back, change severity or clear, service outages and recoveries, and
-  other dashboards that stop answering, sent through ntfy.sh or your own ntfy
-  server. `python/server.py --setup-notify` sets them up. Repeats within a day
+  other dashboards that stop answering, sent through your own ntfy server or
+  ntfy.sh. `python/server.py --setup-notify` sets them up. Repeats within a day
   arrive silently.
 - **Alarm lifecycle**: plugin-card alarms join the persistent alarm history.
   `alarm_latch` keeps chosen resolved alarms on screen until someone closes
@@ -103,7 +103,7 @@ Changes since 0.4.0, in short; the full list is under Changes.
   `notify.json` refuse anything else. Messages still queued at shutdown are logged.
 - Phone notifications through ntfy, Python backend only
   ([notifications](docs/notifications.md)). `python/server.py --setup-notify`
-  sends them to ntfy.sh with a random topic or to your own ntfy server, and
+  sends them to your own ntfy server or to ntfy.sh with a random topic, and
   saves the settings in `notify.json`, a file visitors cannot fetch. Without
   `notify.json` nothing changes.
 - Alarm raises, returns, severity changes and clears, plus service outages and
