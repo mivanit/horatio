@@ -1,7 +1,9 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
-#     "glances[web]",
+#     "glances[web]>=4.5.9",
+#     "docker>=7.1",
+#     "python-dateutil",
 #     "nvidia-ml-py",
 #     "httpx",
 # ]

@@ -86,7 +86,7 @@ HISTORY_INITIAL_TAIL_READ: Final[int] = 1024 * 1024
 # box writes ~70 temps per record; the process rows are several KB): a card
 # that draws one asks for it alone via /api/history/field/<name>.
 HISTORY_SIDE_FIELDS: Final[frozenset[str]] = frozenset(
-    {"processes", "temps", "plugin_cards"}
+    {"processes", "temps", "plugin_cards", "containers"}
 )
 # One line per round of service checks (http_targets). Its own file: the checks
 # run every minute, history records every ten. Never rotated, like history.jsonl;
@@ -237,7 +237,8 @@ try:
     if not isinstance(_CONFIG.get("alarm_latch", []), list) or any(
         not isinstance(p, str)
         or ":" not in p
-        or p.split(":", 1)[0] not in {"state", "sensors", "dashboard", "plugin_cards"}
+        or p.split(":", 1)[0]
+        not in {"state", "sensors", "dashboard", "plugin_cards", "containers"}
         or not p.split(":", 1)[1]
         for p in _CONFIG.get("alarm_latch", [])
     ):

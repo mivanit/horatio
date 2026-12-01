@@ -377,6 +377,7 @@ ALARM_SOURCES: Final[dict[str, tuple[float | None, int]]] = {
     "sensors": (60.0, 3),
     "dashboard": (None, 3),
     "plugin_cards": (None, 1),
+    "containers": (None, 2),
 }
 
 
@@ -775,6 +776,13 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
                     else {}
                 ),
             }
+            if source == "containers":
+                # Require new observations after restart, never replay a partial
+                # recovery streak or a runtime sequence from the previous process.
+                for entry in out[source]["alarms"].values():
+                    entry.pop("absent", None)
+                if isinstance(seen.get("matchers"), dict):
+                    out[source]["matchers"] = seen["matchers"]
     if (
         not isinstance(memory, dict)
         or len(out) != len(memory)

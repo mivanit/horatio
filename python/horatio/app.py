@@ -41,6 +41,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from horatio import (
     alarm_state,
     alarms,
+    containers,
     core,
     history,
     measurements,
@@ -78,6 +79,7 @@ client_last_seen: dict[str, float] = {}  # IP -> timestamp
 
 def start_glances(port: int) -> subprocess.Popen[bytes]:
     """Start the Glances web server subprocess."""
+    extra, environment = containers.glances_options()
     return subprocess.Popen(
         [
             sys.executable,
@@ -94,12 +96,14 @@ def start_glances(port: int) -> subprocess.Popen[bytes]:
             "--disable-check-update",
             # Sensors come from hwmon.py, which the server serves at /api/4/sensors.
             "--disable-plugin",
-            "sensors",
+            "sensors" if containers.SETTINGS.enabled else "sensors,containers",
+            *extra,
         ],
         stdout=subprocess.DEVNULL,
         # Its crash reason, if it ever dies (the watchdog in
         # check_disconnected_clients restarts it and points here).
         stderr=(core.LOGS_DIR / "glances.log").open("ab"),
+        env=environment,
     )
 
 
@@ -247,9 +251,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
 
             # Always on: the server's own fan rules need no collector to be installed.
+            alarms._alarm_ready.clear()
             alarm_task: asyncio.Task[None] = asyncio.create_task(alarms.alarm_tracker())
 
             tasks.append(alarm_task)
+            if containers.SETTINGS.enabled:
+                tasks.append(
+                    asyncio.create_task(
+                        containers.runner(alarms.observe_container_alarms)
+                    )
+                )
 
             services_task: asyncio.Task[None] | None = None
             if services.HTTP_TARGETS:
@@ -472,6 +483,8 @@ async def list_endpoints() -> Response:
         "/history/field/temps",
         "/history/field/processes",
         "/history/field/plugin_cards",
+        "/history/field/containers",
+        "/containers",
         "/mail",
         "/storage-health",
         "/sensors",
@@ -491,6 +504,7 @@ async def list_endpoints() -> Response:
 # Each feature file registers its own routes on a router. They are included
 # here, above the proxy, because the proxy matches every other /api/ path.
 APP.include_router(processes.router)
+APP.include_router(containers.router)
 APP.include_router(system.router)
 APP.include_router(services.router)
 APP.include_router(plugincards.router)

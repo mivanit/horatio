@@ -23,6 +23,7 @@ from starlette.types import Send
 
 from horatio import (
     alarm_state,
+    containers,
     core,
     measurements,
     netio,
@@ -474,6 +475,8 @@ async def collect_history_sample(
         "glances",
     )
     record.update(measurements.record(readings, record["timestamp"]))
+    if containers.SETTINGS.enabled:
+        record["containers"] = containers.snapshot()
 
     record["physical_drives"] = physical_drives
     rates_by_id = {d["id"]: d for d in record["disk_io"]["drives"]}

@@ -4,7 +4,9 @@ version = "0"  # placeholder uv requires; the release number is in VERSION
 description = "Homelab status dashboard"
 requires-python = ">=3.10"
 dependencies = [
-    "glances[web]>=4.5.6",  # Web server mode (FastAPI, Uvicorn, Jinja2); >=4.5.6 for security fixes (2026-11)
+    "glances[web]>=4.5.9",  # Container metric schema verified against 4.5.9
+    "docker>=7.1",           # Glances' Docker metrics adapter (no extra engines)
+    "python-dateutil",      # Glances' container uptime parser
     "nvidia-ml-py",         # NVIDIA GPU monitoring
     "httpx",                # Async HTTP client for API proxy
 ]
@@ -46,6 +48,7 @@ ban-relative-imports = "all"
 # keep its own unpatched copy, and the test would pass without testing anything.
 banned-from = [
     "horatio.core",
+    "horatio.containers",
     "horatio.notify",
     "horatio.processes",
     "horatio.system",

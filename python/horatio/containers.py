@@ -1,0 +1,492 @@
+"""Docker lifecycle observations with Glances resource metrics. May import core.
+
+Only the scheduled observer talks to the engines; HTTP, history and alarms share
+its sanitized snapshot. Docker inspection fields never leave this module.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import math
+import os
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter
+from fastapi.responses import Response
+
+from horatio import core
+
+router = APIRouter()
+FULL_ID = re.compile(r"[a-f0-9]{64}")
+STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
+METRICS = (
+    "cpu_percent",
+    "memory_bytes",
+    "memory_limit_bytes",
+    "read_bytes_s",
+    "write_bytes_s",
+    "rx_bytes_s",
+    "tx_bytes_s",
+)
+MAX_CONTAINERS = 512
+
+
+@dataclass(frozen=True)
+class Expected:
+    id: str
+    name: str
+    engine: str = "docker"
+
+
+@dataclass(frozen=True)
+class Settings:
+    enabled: bool = False
+    check_interval: int = 15
+    docker_host: str = "unix:///var/run/docker.sock"
+    glances_config: str | None = None
+    expected: tuple[Expected, ...] = ()
+
+
+def read_settings(config: dict[str, Any]) -> Settings:
+    value = config.get("containers", {})
+    if not isinstance(value, dict) or set(value) - {
+        "enabled",
+        "check_interval",
+        "docker_host",
+        "glances_config",
+        "expected",
+    }:
+        raise ValueError(
+            "containers must contain only enabled, check_interval, docker_host, glances_config and expected"
+        )
+    enabled = value.get("enabled", False)
+    interval = value.get("check_interval", 15)
+    if (
+        not isinstance(enabled, bool)
+        or type(interval) is not int
+        or not 10 <= interval <= 300
+    ):
+        raise ValueError(
+            "containers.enabled must be boolean; check_interval must be 10–300 seconds"
+        )
+    host = value.get("docker_host", "unix:///var/run/docker.sock")
+    if not isinstance(host, str):
+        raise ValueError("containers.docker_host must be a socket or HTTP(S) URL")
+    parsed = urlsplit(host)
+    if (
+        parsed.scheme not in {"unix", "http", "https"}
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+        or (
+            parsed.scheme == "unix"
+            and (parsed.netloc or not parsed.path.startswith("/"))
+        )
+        or (
+            parsed.scheme != "unix"
+            and (not parsed.hostname or parsed.path not in {"", "/"})
+        )
+    ):
+        raise ValueError(
+            "containers.docker_host must be unix:///absolute/socket or a credential-free HTTP(S) origin"
+        )
+    cfg = value.get("glances_config")
+    if cfg is not None and (not isinstance(cfg, str) or not Path(cfg).is_absolute()):
+        raise ValueError("containers.glances_config must be an absolute path")
+    raw = value.get("expected", [])
+    if not isinstance(raw, list) or len(raw) > MAX_CONTAINERS:
+        raise ValueError(
+            "containers.expected must be a list of at most 512 expectations"
+        )
+    expected: list[Expected] = []
+    for row in raw:
+        if not isinstance(row, dict) or set(row) - {"id", "name", "engine"}:
+            raise ValueError("container expectations accept only id, name and engine")
+        identity, name, engine = (
+            row.get("id"),
+            row.get("name"),
+            row.get("engine", "docker"),
+        )
+        if not isinstance(identity, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,63}", identity
+        ):
+            raise ValueError(
+                "container expectation id must be 1–64 lowercase letters, digits, underscores or hyphens"
+            )
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", name)
+            or engine != "docker"
+        ):
+            raise ValueError(
+                "container expectations require an exact Docker name; only engine docker is supported"
+            )
+        if any(e.id == identity or e.name == name for e in expected):
+            raise ValueError("duplicate container expectation id or Docker name")
+        expected.append(Expected(identity, name))
+    return Settings(
+        enabled,
+        interval,
+        host.rstrip("/") if parsed.scheme != "unix" else host,
+        cfg,
+        tuple(expected),
+    )
+
+
+SETTINGS = read_settings(core._CONFIG)
+_latest: dict[str, Any] | None = None
+_completed_mono: float | None = None
+_sequence = 0
+
+
+def glances_options() -> tuple[list[str], dict[str, str] | None]:
+    """Copy Glances' selected effective config; never mutate the original.
+
+    Config construction reads INI only; no backtick values are evaluated. Use
+    the upstream search order so user/system settings survive the override.
+    """
+    if not SETTINGS.enabled:
+        return [], None
+    from glances.config import Config
+
+    if SETTINGS.glances_config and not Path(SETTINGS.glances_config).is_file():
+        raise ValueError("containers.glances_config does not exist")
+    config = Config(config_dir=SETTINGS.glances_config, disable_config_exec=True)
+    parser = config.parser
+    if not parser.has_section("containers"):
+        parser.add_section("containers")
+    for key, value in {
+        "disable": "false",
+        "all": "false",
+        "show": "",
+        "hide": "",
+        "refresh": str(SETTINGS.check_interval),
+    }.items():
+        parser.set("containers", key, value)
+    core.LOGS_DIR.mkdir(exist_ok=True)
+    path = core.LOGS_DIR / "glances-containers.conf"
+    temporary = path.with_suffix(".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        parser.write(stream)
+    os.replace(temporary, path)
+    env = dict(os.environ, DOCKER_HOST=SETTINGS.docker_host)
+    # This first version supports sockets and credential-free HTTP(S) origins;
+    # client-certificate Docker endpoints are not supported by the observer.
+    return ["-C", str(path)], env
+
+
+def number(value: Any) -> float | None:
+    return (
+        float(value)
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+        else None
+    )
+
+
+def metric_rows(payload: Any) -> dict[str, dict[str, float | None]]:
+    if not isinstance(payload, list):
+        raise ValueError("invalid Glances inventory")
+    result = {}
+    for raw in payload:
+        if not isinstance(raw, dict):
+            raise ValueError("invalid Glances row")
+        if raw.get("engine") != "docker":
+            continue
+        identity = raw.get("id")
+        if (
+            not isinstance(identity, str)
+            or not FULL_ID.fullmatch(identity)
+            or identity in result
+        ):
+            raise ValueError("invalid or duplicate Glances container ID")
+        memory = number(raw.get("memory_usage"))
+        inactive = number(raw.get("memory_inactive_file"))
+        result[identity] = {
+            "cpu_percent": number(raw.get("cpu_percent")),
+            "memory_bytes": max(0, memory - (inactive or 0))
+            if memory is not None
+            else None,
+            "memory_limit_bytes": number(raw.get("memory_limit")),
+            **{
+                dst: number(raw.get(src))
+                for src, dst in (
+                    ("io_rx", "read_bytes_s"),
+                    ("io_wx", "write_bytes_s"),
+                    ("network_rx", "rx_bytes_s"),
+                    ("network_tx", "tx_bytes_s"),
+                )
+            },
+        }
+    return result
+
+
+def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
+    if not isinstance(payload, dict) or payload.get("Id") != identity:
+        raise ValueError("invalid Docker inspection identity")
+    name = payload.get("Name")
+    state = payload.get("State")
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", name)
+        or not isinstance(state, dict)
+    ):
+        raise ValueError("invalid Docker inspection")
+    status = state.get("Status")
+    if status not in STATES or any(
+        type(state.get(k)) is not bool
+        for k in ("Running", "Paused", "Restarting", "Dead")
+    ):
+        raise ValueError("invalid Docker lifecycle")
+    # Never allow retained Health.Status to override the lifecycle flags.
+    if state["Dead"]:
+        status = "dead"
+    elif state["Paused"]:
+        status = "paused"
+    elif state["Restarting"]:
+        status = "restarting"
+    elif status == "running" and not state["Running"]:
+        raise ValueError("contradictory Docker lifecycle")
+    health = "none"
+    if "Health" in state:
+        health = (
+            state["Health"].get("Status")
+            if isinstance(state["Health"], dict)
+            else "unknown"
+        )
+        if health not in {"healthy", "unhealthy", "starting"}:
+            health = "unknown"
+    return {
+        "id": "docker:" + identity,
+        "container_id": identity,
+        "engine": "docker",
+        "name": name[1:],
+        "state": status,
+        "health": health,
+        **dict.fromkeys(METRICS),
+    }
+
+
+async def _json(client: httpx.AsyncClient, path: str) -> Any:
+    response = await client.get(path)
+    response.raise_for_status()
+    if len(response.content) > 8 * 1024 * 1024:
+        raise ValueError("container response too large")
+    return response.json()
+
+
+async def docker_rows(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    inventory = await _json(client, "/containers/json?all=1")
+    if not isinstance(inventory, list) or len(inventory) > MAX_CONTAINERS:
+        raise ValueError("invalid or oversized Docker inventory")
+    identities: set[str] = set()
+    for item in inventory:
+        identity = item.get("Id") if isinstance(item, dict) else None
+        if (
+            not isinstance(identity, str)
+            or not FULL_ID.fullmatch(identity)
+            or identity in identities
+        ):
+            raise ValueError("invalid or duplicate Docker identity")
+        identities.add(identity)
+    semaphore = asyncio.Semaphore(8)
+
+    async def inspect(identity: str) -> dict[str, Any]:
+        async with semaphore:
+            return inspect_row(
+                await _json(client, f"/containers/{identity}/json"), identity
+            )
+
+    # A disappearing container or failed inspect makes the round unknown. Do
+    # not drop its row and then manufacture an expected-container absence.
+    tasks = [asyncio.create_task(inspect(identity)) for identity in sorted(identities)]
+    try:
+        rows = await asyncio.gather(*tasks)
+    finally:
+        # gather does not cancel siblings on failure. Drain them before the next
+        # round so a partial inventory cannot leave background inspection jobs.
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    if len({r["name"] for r in rows}) != len(rows):
+        raise ValueError("ambiguous Docker names")
+    return rows
+
+
+def expectations(rows: list[dict[str, Any]], status: str) -> list[dict[str, Any]]:
+    by_name = {r["name"]: r for r in rows}
+    results = []
+    for expected in SETTINGS.expected:
+        row = by_name.get(expected.name)
+        outcome, reason = "unknown", "collection unavailable"
+        if status == "ok":
+            if row is None:
+                outcome, reason = "violated", "expected container not observed"
+            elif row["state"] != "running":
+                outcome, reason = "violated", row["state"]
+            elif row["health"] in {"none", "healthy"}:
+                outcome, reason = "satisfied", "running"
+            elif row["health"] in {"starting", "unhealthy"}:
+                outcome, reason = "violated", "health " + row["health"]
+            else:
+                reason = "health unavailable"
+        results.append(
+            {
+                "id": expected.id,
+                "name": expected.name,
+                "engine": expected.engine,
+                "container_id": row["container_id"] if row else None,
+                "outcome": outcome,
+                "reason": reason,
+            }
+        )
+    return results
+
+
+async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
+    status, metrics_status = "ok", "ok"
+    try:
+        rows = await asyncio.wait_for(docker_rows(client), timeout=10)
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        rows = copy.deepcopy((_latest or {}).get("rows", []))
+        status = "error"
+    metrics: dict[str, dict[str, float | None]] = {}
+    if status == "ok":
+        try:
+            async with core._glances_client() as glances:
+                payload = await asyncio.wait_for(
+                    _json(glances, f"{core.state.glances_url}/api/4/containers"),
+                    timeout=3,
+                )
+            metrics = metric_rows(payload)
+        except (httpx.HTTPError, ValueError, TimeoutError, AttributeError):
+            metrics_status = "error"
+    else:
+        metrics_status = "error"
+    for row in rows:
+        row.update(dict.fromkeys(METRICS))
+        if status == "ok" and row["state"] == "running":
+            row.update(metrics.get(row["container_id"], {}))
+    return {
+        "enabled": True,
+        "status": status,
+        "metrics_status": metrics_status,
+        "fetched_at": time.time(),
+        "rows": rows,
+        "expected": expectations(rows, status),
+    }
+
+
+def snapshot() -> dict[str, Any]:
+    if not SETTINGS.enabled:
+        return {
+            "enabled": False,
+            "status": "disabled",
+            "metrics_status": "disabled",
+            "fetched_at": None,
+            "age_sec": None,
+            "rows": [],
+            "expected": [],
+        }
+    result: dict[str, Any] = (
+        copy.deepcopy(_latest)
+        if _latest
+        else {
+            "enabled": True,
+            "status": "pending",
+            "metrics_status": "pending",
+            "fetched_at": None,
+            "rows": [],
+        }
+    )
+    age = (
+        max(0, time.monotonic() - _completed_mono)
+        if _completed_mono is not None
+        else None
+    )
+    result["age_sec"] = age
+    if age is not None and age > 3 * SETTINGS.check_interval:
+        result["status"] = result["metrics_status"] = "stale"
+    if result["status"] != "ok":
+        for row in result["rows"]:
+            row.update(dict.fromkeys(METRICS))
+    result["expected"] = expectations(result["rows"], result["status"])
+    return result
+
+
+def findings() -> dict[str, Any]:
+    result = snapshot()
+    items = [
+        {
+            "key": "expected/" + e["id"],
+            "text": f"{e['name']}: {e['reason']}",
+            "value": e["reason"],
+            "severity": "critical",
+        }
+        for e in result["expected"]
+        if e["outcome"] == "violated"
+    ]
+    if result["status"] in {"error", "stale"}:
+        items.append(
+            {
+                "key": "collection",
+                "text": "Container state collection unavailable",
+                "severity": "warning",
+            }
+        )
+    return {**result, "alarm_items": items}
+
+
+async def runner(
+    on_observation: Callable[[dict[str, Any], int, bool], Awaitable[None]],
+) -> None:
+    global _latest, _completed_mono, _sequence
+    started = time.monotonic()
+    host = urlsplit(SETTINGS.docker_host)
+    transport = (
+        httpx.AsyncHTTPTransport(uds=host.path) if host.scheme == "unix" else None
+    )
+    async with httpx.AsyncClient(
+        base_url="http://docker" if transport else SETTINGS.docker_host,
+        transport=transport,
+        timeout=3,
+        trust_env=False,
+    ) as client:
+        while True:
+            began = time.monotonic()
+            try:
+                result = await collect(client)
+                _sequence += 1
+                # Apply and persist the observation before making it current.
+                # Callback failure retries this observation without counting it twice.
+                while True:
+                    try:
+                        await on_observation(result, _sequence, began - started < 60)
+                        break
+                    except Exception:
+                        core.logger.exception("Container alarm observation failed")
+                        await asyncio.sleep(SETTINGS.check_interval)
+                _latest, _completed_mono = result, began
+            except Exception:
+                core.logger.exception("Container observation failed")
+            await asyncio.sleep(
+                max(0, SETTINGS.check_interval - (time.monotonic() - began))
+            )
+
+
+@router.get("/api/containers")
+async def api_containers() -> Response:
+    return core.json_response(snapshot())

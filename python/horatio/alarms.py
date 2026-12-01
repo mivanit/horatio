@@ -20,13 +20,176 @@ from typing import Any, NamedTuple, TypeVar
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from horatio import alarm_state, core, notify, plugincards, services, system, zfs
+from horatio import (
+    alarm_state,
+    containers,
+    core,
+    notify,
+    plugincards,
+    services,
+    system,
+    zfs,
+)
 
 router: APIRouter = APIRouter()
 
 _T = TypeVar("_T")
 _alarm_memory_saved: float = -math.inf
 _alarm_update_lock: asyncio.Lock = asyncio.Lock()
+_alarm_ready: asyncio.Event = asyncio.Event()
+
+
+def _apply_container_observation(
+    memory: dict[str, Any],
+    snapshot: dict[str, Any],
+    sequence: int,
+    grace: bool,
+) -> list[dict[str, Any]]:
+    """One scheduled round, never one browser read. Runtime streaks are not loaded."""
+    seen = memory.get("containers", {})
+    if seen.get("sequence", -1) >= sequence:
+        return []
+    ts = snapshot["fetched_at"]
+    previous = dict(seen.get("alarms", {}))
+    matchers = (
+        {e.id: [e.engine, e.name] for e in containers.SETTINGS.expected}
+        if containers.SETTINGS.enabled
+        else {}
+    )
+    events = []
+    for key, entry in list(previous.items()):
+        if (
+            key.startswith("expected/") and key[9:] not in matchers
+        ) or not containers.SETTINGS.enabled:
+            events.append(
+                {
+                    "event": "retired",
+                    **{
+                        k: v for k, v in entry.items() if k in alarm_state._ALARM_FIELDS
+                    },
+                    "reason": "expectation_removed"
+                    if containers.SETTINGS.enabled
+                    else "monitoring_disabled",
+                }
+            )
+            del previous[key]
+    gap = not seen or ts - seen.get("ts", ts) > 3 * containers.SETTINGS.check_interval
+    failures = dict(seen.get("failures", {})) if not gap else {}
+    old_matchers = seen.get("matchers", {})
+    for identity, matcher in matchers.items():
+        if old_matchers.get(identity) != matcher:
+            failures.pop("expected/" + identity, None)
+    for key, entry in previous.items():
+        changed = key.startswith("expected/") and old_matchers.get(
+            key[9:]
+        ) != matchers.get(key[9:])
+        if gap or changed:
+            entry = dict(entry)
+            entry.pop("absent", None)
+            previous[key] = entry
+            failures.pop(key, None)
+    outcomes = {
+        "expected/" + e["id"]: (
+            e["outcome"],
+            f"{e['name']}: {e['reason']}",
+            e["reason"],
+        )
+        for e in snapshot.get("expected", [])
+    }
+    if containers.SETTINGS.enabled:
+        outcomes["collection"] = (
+            "satisfied"
+            if snapshot["status"] == "ok"
+            else "unknown"
+            if snapshot["status"] == "pending"
+            else "violated",
+            "Container state collection unavailable",
+            "unavailable",
+        )
+    items, checked = [], []
+    for key, (outcome, text, reason) in outcomes.items():
+        if outcome == "violated":
+            failures[key] = failures.get(key, 0) + 1
+            if key in previous or (failures[key] >= 2 and not grace):
+                items.append(
+                    {
+                        "key": key,
+                        "text": text,
+                        "value": reason,
+                        "severity": "warning" if key == "collection" else "critical",
+                    }
+                )
+            checked.append(key)
+        else:
+            failures.pop(key, None)
+            if outcome == "satisfied":
+                checked.append(key)
+    updated, changes = alarm_state.track_alarms(
+        previous, items, checked, ts, 2, latch=alarm_state.latch_patterns("containers")
+    )
+    memory["containers"] = {
+        "ts": ts,
+        "boot_id": None,
+        "alarms": updated,
+        "sequence": sequence,
+        "failures": failures,
+        "matchers": matchers,
+    }
+    return [
+        {"timestamp": alarm_state._iso(ts), "source": "containers", **event}
+        for event in events + changes
+    ]
+
+
+async def observe_container_alarms(
+    snapshot: dict[str, Any], sequence: int, grace: bool
+) -> None:
+    await _alarm_ready.wait()
+    await _finish_alarm_update(
+        asyncio.create_task(_observe_containers_locked(snapshot, sequence, grace))
+    )
+
+
+async def _observe_containers_locked(
+    snapshot: dict[str, Any], sequence: int, grace: bool
+) -> None:
+    global _alarm_memory_saved
+    async with _alarm_update_lock:
+        memory = json.loads(json.dumps(alarm_state._alarm_memory))
+        events = _apply_container_observation(memory, snapshot, sequence, grace)
+        await asyncio.to_thread(alarm_state._append_events, events)
+        notify.alarm_events(events)
+        alarm_state._alarm_memory = memory
+        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+        _alarm_memory_saved = snapshot["fetched_at"]
+
+
+def _append_container_presentation(body: dict[str, Any]) -> None:
+    current = containers.snapshot()
+    known = alarm_state._alarm_memory.get("containers", {}).get("alarms", {})
+    if not current["enabled"] and not known:
+        return
+    body["sources"]["containers"] = {
+        "status": current["status"],
+        "expected": current["enabled"],
+        "ts": current["fetched_at"],
+        "age_sec": current["age_sec"],
+    }
+    for entry in known.values():
+        if "cleared_at" in entry:
+            continue  # alarms_snapshot already supplies latched entries.
+        row = {
+            "source": "containers",
+            **{k: v for k, v in entry.items() if k in alarm_state._ALARM_FIELDS},
+        }
+        if current["status"] != "ok" and entry["key"] != "collection":
+            body["last_known"].append(
+                {**row, "last_observed": alarm_state._alarm_memory["containers"]["ts"]}
+            )
+        elif "unchecked_since" in entry:
+            body["held"].append({**row, "unchecked_since": entry["unchecked_since"]})
+        else:
+            body["active"].append(row)
 
 
 def _server_findings_or_none() -> dict[str, Any] | None:
@@ -281,8 +444,18 @@ async def alarm_tracker() -> None:
         alarm_state._alarm_memory = await asyncio.to_thread(
             alarm_state._load_alarm_memory
         )
+    _alarm_ready.set()
+    # Retry reconciliation on persistence failure, including when disabled.
+    reconcile = containers.SETTINGS.enabled or "containers" in alarm_state._alarm_memory
     while True:
         try:
+            if reconcile:
+                await observe_container_alarms(
+                    {"fetched_at": time.time(), "status": "pending", "expected": []},
+                    0,
+                    True,
+                )
+                reconcile = False
             await track_alarms_once()
             await process_alarm_actions()
         except Exception:
@@ -399,6 +572,7 @@ async def alarms() -> Response:
             if row["source"] != "plugin_cards" or row["key"] not in current_keys
         ]
         body["sources"]["plugin_cards"] = findings["source"]
+    _append_container_presentation(body)
     return core.json_response(body)
 
 
@@ -535,6 +709,8 @@ async def _retire_held_alarm(
                 current = await asyncio.to_thread(alarm_state.server_findings, False)
             elif source == "plugin_cards":
                 current = plugincards.alarm_findings()
+            elif source == "containers":
+                current = containers.findings()
             else:
                 current = await asyncio.to_thread(
                     system._get_storage_health,
