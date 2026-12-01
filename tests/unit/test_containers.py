@@ -197,6 +197,38 @@ def test_docker_inventory_uses_get_and_rejects_partial_round() -> None:
     assert len(paths) == 3
 
 
+@pytest.mark.parametrize(("gone", "skipped"), [("/job", True), ("/app", False)])
+def test_container_removed_mid_round(
+    monkeypatch: pytest.MonkeyPatch, gone: str, skipped: bool
+) -> None:
+    """A `docker run --rm` job gone between list and inspect is skipped; an
+    expected name that disappears makes the round unknown instead."""
+    from horatio import containers
+
+    settings(monkeypatch)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/containers/json":
+            return httpx.Response(
+                200, json=[{"Id": A, "Names": ["/web"]}, {"Id": B, "Names": [gone]}]
+            )
+        if B in request.url.path:
+            return httpx.Response(404)
+        return httpx.Response(200, json=inspected(name="web"))
+
+    async def run() -> list[dict[str, Any]]:
+        async with httpx.AsyncClient(
+            base_url="http://docker", transport=httpx.MockTransport(respond)
+        ) as client:
+            return await containers.docker_rows(client)
+
+    if skipped:
+        assert [row["name"] for row in asyncio.run(run())] == ["web"]
+    else:
+        with pytest.raises(httpx.HTTPStatusError):
+            asyncio.run(run())
+
+
 def test_failed_collection_keeps_identity_but_not_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -531,7 +563,7 @@ def test_health_is_strict_and_malformed_health_is_unknown(
     body["State"]["Health"]["Status"] = health
     row = containers.inspect_row(body, A)
     outcome = containers.expectations([row], "ok")[0]
-    assert outcome["outcome"] == ("violated" if isinstance(health, str) else "unknown")
+    assert outcome["outcome"] == ("violated" if health == "unhealthy" else "unknown")
     body["State"]["Status"] = []
     with pytest.raises(ValueError):
         containers.inspect_row(body, A)
@@ -580,15 +612,25 @@ def test_scheduler_retries_one_observation_before_publishing(
     assert len(collected) == 2
 
 
-def test_docker_timeout_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (asyncio.TimeoutError(), "TimeoutError"),
+        # Anything unexpected is a failed round too, so it reaches the alarm.
+        (RecursionError("too deep"), "RecursionError: too deep"),
+    ],
+)
+def test_docker_failure_is_unknown_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, reason: str
+) -> None:
     from horatio import containers
 
     settings(monkeypatch)
 
-    async def timed_out(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        raise asyncio.TimeoutError
+    async def fail(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        raise failure
 
-    monkeypatch.setattr(containers, "docker_rows", timed_out)
+    monkeypatch.setattr(containers, "docker_rows", fail)
 
     async def run() -> dict[str, Any]:
         async with httpx.AsyncClient() as client:
@@ -596,6 +638,7 @@ def test_docker_timeout_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
 
     result = asyncio.run(run())
     assert result["status"] == "error"
+    assert result["error"] == reason
     assert result["expected"][0]["outcome"] == "unknown"
 
 

@@ -94,7 +94,7 @@ def test_latched_fault_needs_two_new_bad_observations(
 
 
 @pytest.mark.parametrize("key", ["expected/app", "collection"])
-def test_restarted_latch_requires_fresh_streak_and_unknown_resets_it(
+def test_restarted_latch_requires_fresh_streak_and_unknown_does_not_reset_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str
 ) -> None:
     from horatio import alarm_state, alarms
@@ -109,7 +109,7 @@ def test_restarted_latch_requires_fresh_streak_and_unknown_resets_it(
     path = tmp_path / "alarm-memory.json"
     alarm_state._save_alarm_memory(memory, path)
     memory = alarm_state._load_alarm_memory(path)
-    for sequence, outcome in enumerate(["violated", "unknown", "violated"], 1):
+    for sequence, outcome in enumerate(["violated", "unknown"], 1):
         assert (
             alarms._apply_container_observation(
                 memory, observation(key, outcome, 1075 + sequence * 15), sequence, False
@@ -117,8 +117,9 @@ def test_restarted_latch_requires_fresh_streak_and_unknown_resets_it(
             == []
         )
         assert "cleared_at" in memory["containers"]["alarms"][key]
+    # Two violations with only an unknown round between them confirm it.
     events = alarms._apply_container_observation(
-        memory, observation(key, "violated", 1135), 4, False
+        memory, observation(key, "violated", 1120), 3, False
     )
     assert [(event["event"], event["key"]) for event in events] == [("reopened", key)]
 

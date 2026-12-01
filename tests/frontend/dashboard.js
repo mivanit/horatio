@@ -3096,6 +3096,12 @@ function testContainerCard() {
   context.renderContainers();
   assert(!html().includes('250.0%'), 'failed HTTP refresh does not keep resource values live');
   assert.equal(row.cpu_percent, 250, 'rendering does not rewrite cached observations');
+  Object.assign(context.dataCache.containers, {data: {...data, status: 'error', error: 'PermissionError: denied'}, failed: false});
+  context.renderContainers();
+  assert.equal(context.elements.get('containers-value').title, 'Docker: PermissionError: denied', 'the failure reason is on hover');
+  Object.assign(context.dataCache.containers, {data: null, lastUpdate: null, failed: true});
+  context.renderContainers();
+  assert.equal(context.elements.get('containers-value').textContent, 'unavailable', 'nothing observed yet is not stale');
 }
 
 async function testContainerFastPolling() {
