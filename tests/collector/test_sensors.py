@@ -665,6 +665,20 @@ def test_voltage_rows_preserve_missing_readings_and_do_not_invent_alarms() -> No
     )
 
 
+def test_voltage_rail_past_a_bmc_threshold_is_an_alarm() -> None:
+    state, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": (
+                "PS1 Voltage | 6Ch | cr | 10.1 | 182 Volts\n"
+                "Rail | 60h | ok | 7.1 | 12.1 Volts\n"
+            )
+        }
+    )
+    assert [item for item in state["alarm_items"] if item["key"].startswith("bmc/voltage/")] == [
+        {"key": "bmc/voltage/PS1 Voltage@10.1", "text": "PS1 Voltage: status cr"},
+    ]
+    assert "bmc/voltage/Rail@7.1" in state["checked"]
+
 def test_voltage_channels_keep_distinct_history_after_rename_and_reordering() -> None:
     before, _ = TestGPUSensors().collect(
         files={

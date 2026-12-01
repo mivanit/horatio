@@ -75,7 +75,7 @@ function liveContext(ids) {
 }
 
 function testDeviceDiskActivity() {
-  const context = liveContext(['disk-read-value', 'disk-write-value', 'disk-accounting-note']);
+  const context = liveContext(['disk-read-value', 'disk-write-value', 'disk-accounting-note', 'disk-status']);
   context.charts = { disk: makeChart(), diskDrives: makeChart() };
   context.updateDiskDrivesLegend = () => {};
   const drive = (id, device, name, read, write) => ({ id, device, name, read_mbps: read, write_mbps: write });
@@ -98,6 +98,7 @@ function testDeviceDiskActivity() {
   assert.equal(evaluate(context, 'history.diskDriveReads[0].at(-1)'), 1);
   assert.equal(evaluate(context, 'history.diskDriveReads[1].at(-1)'), null);
   assert(context.elements.get('disk-accounting-note').textContent.startsWith('Partial'));
+  assert(context.elements.get('disk-status').textContent.startsWith('Partial'), 'partial data remains visible outside Info');
   context.renderDiskActivity(null);
   assert.equal(context.statuses.disk, false);
   assert.equal(evaluate(context, 'history.diskWrite.at(-1)'), null);
@@ -210,13 +211,20 @@ function testStorageCards() {
     smart_observed_at: 1000, start_stop_count: 12, power_cycle_count: 0,
     self_tests: { ...physical.self_tests, in_progress: true, overdue: true } };
   const sleepHtml = renderTemperature([smart], sleeping);
-  assert(sleepHtml.includes('>asleep</span>') && !sleepHtml.includes('>test running</span>') && !sleepHtml.includes('>test overdue</span>'));
+  const sleepInfo = context.elements.get('drive-health-last-readings').innerHTML;
+  assert(sleepHtml.includes('hw-pill-bad">FAILED</span>') && !sleepHtml.includes('>asleep</span>'), 'a failed drive stays red when it spins down');
+  assert(!sleepHtml.includes('>test running</span>') && !sleepHtml.includes('>test overdue</span>'));
+  const healthyAsleep = renderTemperature([smart], { ...sleeping, passed: true });
+  assert(healthyAsleep.includes('>asleep</span>') && !healthyAsleep.includes('>test running</span>') && !healthyAsleep.includes('>test overdue</span>'));
+  assert(renderTemperature([smart], { ...sleeping, passed: true, self_tests: { ...sleeping.self_tests, failed: true } })
+    .includes('hw-pill-bad">test failed</span>'), 'a failed self-test stays red when the drive spins down');
   assert(!sleepHtml.includes('52 °C') && sleepHtml.includes('Was running'));
   assert(sleepHtml.includes('title="Asleep; Last SMART health check: FAILED; read '));
-  const sleepInfo = context.elements.get('drive-health-last-readings').innerHTML;
   assert(sleepInfo.includes('Last SMART health check: FAILED; read '));
   assert(sleepInfo.includes('Power-cycle count</dt><dd>0</dd>'));
   context.renderDriveHealth({ status: 'stale', physical_drives: [sleeping] });
+  assert(context.elements.get('drive-health-content').innerHTML.includes('last observed: FAILED'));
+  context.renderDriveHealth({ status: 'stale', physical_drives: [{ ...sleeping, passed: true }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('last observed asleep'));
   renderTemperature(undefined, { ...physical, standby: true, passed: null, observed_at: 1000 });
   assert(context.elements.get('drive-health-content').innerHTML.includes('No previous health reading available'));
@@ -519,7 +527,7 @@ function testDiskAccountingHistory() {
 }
 
 function testNetworkAccounting() {
-  const context = liveContext(['net-in-value', 'net-out-value', 'net-accounting-note']);
+  const context = liveContext(['net-in-value', 'net-out-value', 'net-accounting-note', 'net-status']);
   context.charts = { net: makeChart(), netInterfaces: makeChart() };
   const legends = [];
   context.updateDiskDrivesLegend = (id, names, suffixes) => legends.push({ id, names, suffixes });
@@ -533,6 +541,7 @@ function testNetworkAccounting() {
   tick([nic, bridge]);
   assert.equal(text('net-in-value'), '69.70');
   assert.equal(text('net-out-value'), '3.60', 'the server total is shown as is; the bridge is not added');
+  assert.equal(text('net-status'), '', 'healthy totals need no extra status text');
   assert.deepEqual(plain(evaluate(context, 'netIfaceNames')), ['enp4s0', 'br-f834 (not in total)']);
   assert.deepEqual(plain(legends.at(-1)), { id: 'net-interfaces-legend', names: ['enp4s0', 'br-f834 (not in total)'], suffixes: ['↓', '↑'] });
   assert.equal(evaluate(context, 'history.netIfaceOuts[1].at(-1)'), 63.1, 'an uncounted interface keeps its own trace');
@@ -546,6 +555,7 @@ function testNetworkAccounting() {
   assert.equal(evaluate(context, 'history.netIfaceIns[0]'), old, 'nor the other interfaces');
   tick([{ ...nic, in_mbps: null }, bridge], { in_complete: false, in_mbps: null });
   assert.equal(text('net-in-value'), '--', 'an incomplete total is unknown, not a partial sum');
+  assert.equal(text('net-status'), 'Partial readings.');
   assert.equal(text('net-out-value'), '3.60');
   assert(context.statuses.network, 'one readable direction is still data for the totals card');
   assert.equal(evaluate(context, 'history.netIn.at(-1)'), null);
@@ -553,6 +563,7 @@ function testNetworkAccounting() {
   tick([bridge], { in_complete: false, out_complete: false, in_mbps: null, out_mbps: null,
     issues: ['No hardware network interface; set network_io.include'] });
   assert.equal(text('net-accounting-note'), 'No interface is counted; the total is unavailable.');
+  assert.equal(text('net-status'), 'No selected interfaces.');
   assert(context.elements.get('net-accounting-note').title.includes('network_io.include'));
   assert.equal(text('net-out-value'), '--');
   assert(!context.statuses.network && context.statuses['network-interfaces'], 'interface readings do not make unavailable totals readable');
@@ -560,6 +571,7 @@ function testNetworkAccounting() {
   assert.equal(context.statuses.network, false);
   assert.equal(context.statuses['network-interfaces'], false);
   assert.equal(text('net-accounting-note'), 'Readings unavailable.');
+  assert.equal(text('net-status'), 'Readings unavailable.');
   assert.equal(evaluate(context, 'history.netIfaceOuts[0].at(-1)'), null, 'a failed read is a gap in every series');
   tick([nic]);
   tick([nic, row('wlan0', true, 1, 1)], { in_mbps: 70.7, out_mbps: 4.6 });
@@ -2647,13 +2659,17 @@ async function testThemes() {
       .map(key => css.match(new RegExp('--' + key + ':\\s*([^;]+);'))[1].trim());
     assert.deepEqual(plain(metadata.themeOption(id).swatches), expected, id + ' swatches match CSS');
   }
-  // An unreadable list (offline, demo without it) keeps the choice and offers default.
+  // An unreadable list (offline, demo without it) keeps the choice and offers the bundled themes.
   s = pickerContext('classic', async () => { throw new Error('offline'); });
   await tick();
   assert.equal(s.store.get('horatioTheme'), 'classic');
   assert.equal(s.button.textContent, 'Classic');
   await s.click();
-  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default']);
+  assert.deepEqual(plain(s.picked.options.map(o => o.value).sort()), [...ids].sort());
+  s = pickerContext('my_theme', async () => { throw new Error('offline'); });
+  await tick();
+  await s.click();
+  assert(s.picked.options.some(o => o.value === 'my_theme'), 'an offline picker keeps the current custom theme');
 
   for (const type of ['pointerdown', 'focusin', 'keydown']) {
     let resolve;
@@ -2681,7 +2697,7 @@ async function testThemes() {
   await tick();
   s.deadline();
   await hungBody;
-  assert.deepEqual(plain(s.picked.options.map(o => o.value)), ['default'], 'body timeout still offers Default');
+  assert.deepEqual(plain(s.picked.options.map(o => o.value).sort()), [...ids].sort(), 'body timeout still offers bundled themes');
   assert.equal(s.deadline, null, 'theme request always clears its deadline');
 
   const startupResponses = [];
@@ -2732,6 +2748,8 @@ function testHistoryAxes() {
   assert.deepEqual(month, ['Oct 22', 'Oct 25', 'Oct 28', 'Oct 31', 'Nov 3', 'Nov 6', 'Nov 9', 'Nov 12', 'Nov 15', 'Nov 18']);
   assert.deepEqual(labels(new Date(0), new Date(0), 1000), []);
   assert.deepEqual(labels(new Date(0), new Date(3600e3), 0), []);
+  assert.deepEqual(labels(new Date(2026, 10, 17, 23, 55), new Date(2026, 10, 18, 23, 55), 170),
+    ['11:55'], 'a phone keeps a centered time label when the only round tick is clipped');
 
   // As Chart.js calls it: the value, its index, and all the ticks.
   const axis = values => values.map((v, i) =>
@@ -2745,6 +2763,42 @@ function testHistoryAxes() {
 }
 
 // The Services card and the outage grid, from the real render functions.
+function testDrivePowerHistory() {
+  const context = vm.createContext({ escapeHtml: s => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;') });
+  evaluate(context, 'const CHART_FONT_SIZE = 16;' + HISTORY_AXES);
+  evaluate(context, between(app, 'function historyObservationTime', '// Alarm history shows'));
+  evaluate(context, between(app, 'function drivePowerState', '// Load/refresh history data'));
+  const drive = { id: 'serial:a', name: '<disk>', health_status: 'ok', observed_at: 100, standby: false };
+  assert.equal(context.drivePowerState(drive), 'Unknown', 'schema default is not an awake reading');
+  assert.equal(context.drivePowerState({ ...drive, smart_observed_at: 100 }), 'Awake');
+  assert.equal(context.drivePowerState({ ...drive, power_mode: 'ACTIVE or IDLE' }), 'Awake');
+  const asleep = { ...drive, standby: true, smart_retained: true, smart_observed_at: 1 };
+  assert.equal(context.drivePowerState(asleep), 'Asleep', 'retained SMART does not invalidate a new standby observation');
+  for (const extra of [{ health_status: 'stale' }, { collector_only: true }, { error: 'timeout' }]) {
+    assert.equal(context.drivePowerState({ ...asleep, ...extra }), 'Unknown');
+  }
+  const record = (at, rows) => ({ timestamp: new Date(at * 1000).toISOString(), physical_drives: rows });
+  const data = { now: 3600, cutoff: 0, records: [
+    record(100, [{ ...drive, power_mode: 'ACTIVE' }]),
+    record(200, [{ ...drive, power_mode: 'ACTIVE' }]),
+    record(400, [{ ...asleep, observed_at: 400 }]),
+    record(1900, [{ ...drive, observed_at: 2000, power_mode: 'ACTIVE' }]),
+    record(2700, [{ ...asleep, health_status: 'stale' }]),
+    record(3500, [{ ...drive, id: 'serial:b', name: '<disk>', power_mode: 'ACTIVE', observed_at: 3500 }]),
+  ] };
+  const grid = context.drivePowerGridData(data, 1);
+  assert.equal(Object.keys(grid.targets).length, 2, 'duplicate names retain hardware identities');
+  assert.equal(grid.targets['serial:a'].buckets[0].length, 2, 'repeated collector observations count once');
+  assert.equal(grid.targets['serial:a'].buckets[1].length, 0, 'no carrying state across gaps');
+  assert.equal(grid.targets['serial:a'].buckets[2][0].state, 'Unknown', 'future collector timestamps are unverified');
+  const html = context.drivePowerGridHTML(grid, 1, 300);
+  assert(html.includes('svc-cell-mixed') && html.includes('linear-gradient'));
+  assert(html.includes('Awake observed') && html.includes('Asleep observed') && html.includes('Unknown: no observation'));
+  assert(html.includes('&lt;disk>') && !html.includes('<disk>'));
+  assert(html.includes('grid-template-columns:84px') && html.includes('svc-axis'));
+  assert.equal(context.drivePowerGridData({ ...data, cutoff: 1000 }, 1).targets['serial:a'].buckets.flat().filter(s => s.state !== 'Unknown').length, 0, 'old observations outside the window are not moved into it');
+}
+
 function testServicesCard() {
   const elements = new Map(['services-value', 'services-content'].map(id =>
     [id, { id, textContent: '', className: '', innerHTML: '' }]));
@@ -3312,7 +3366,7 @@ async function testAlarmHistory() {
     assert(!context.alarmHistoryHTML(partialEntry, 800).includes('Checks incomplete:'));
   }
   let html = context.alarmHistoryHTML(entry, 800);
-  const snapshotNote = `As of ${context.alarmTime(1990)}. Refresh to update.`;
+  const snapshotNote = `As of ${context.alarmTime(1990)}`;
   assert(html.includes(snapshotNote), 'concerns show their own fetch time, not the history range end');
   assert(html.includes('First observed') && html.includes('before this range'));
   assert(html.includes('Longstanding fan fault') && html.includes('Removed fan'));
@@ -3397,7 +3451,7 @@ async function testAlarmHistory() {
     'a held review is visible even without a note or review event in range');
   entry.alarmCurrent = {};
   html = context.alarmHistoryHTML(entry, 800);
-  assert(html.includes('Snapshot time unavailable. Refresh to update.'), 'missing timestamps are not replaced by the current clock');
+  assert(html.includes('Snapshot time unavailable'), 'missing timestamps are not replaced by the current clock');
   assert(html.includes('No concerns reported in this snapshot.'));
   assert.equal(entry.alarmSelection, null, 'selection clears when no longer present');
 
@@ -3983,7 +4037,7 @@ function testCpuCoreOrder() {
   for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
-    testVersionFooter]) {
+    testVersionFooter, testDrivePowerHistory]) {
     await test();
     console.log(`PASS ${test.name}`);
   }

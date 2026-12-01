@@ -155,6 +155,39 @@ async function main() {
   await settle();
   checkLayout(await layout(), 'mobile voltage history');
   await capture('voltage-history-mobile');
+  await evaluate("createHistoryCard('physical-drives', 24)");
+  await waitFor("!!historyCards.get('physical-drives')?.chart", 'physical drive numeric history');
+  await evaluate("(() => { const s = historyCards.get('physical-drives').card.querySelector('.field-select'); s.value = 'power_state'; s.dispatchEvent(new Event('change')); })()");
+  await waitFor("!!historyCards.get('physical-drives').card.querySelector('.svc-cell-asleep, .svc-cell-mixed')", 'drive sleep observations');
+  assert(await evaluate("!historyCards.get('physical-drives').chart && [...historyCards.get('physical-drives').card.querySelectorAll('.trace-btn')].every(b => b.hidden)"), 'state view replaces chart and hides numeric trace controls');
+  await evaluate("historyCards.get('physical-drives').card.scrollIntoView({block: 'start'})");
+  await settle();
+  checkLayout(await layout(), 'mobile drive state history');
+  assert(await evaluate(`(() => {
+    const card = historyCards.get('physical-drives').card, info = card.querySelector('.card-info-panel');
+    return info.hidden && info.textContent.includes('Split cells contain multiple states')
+      && !card.querySelector('.chart-container').textContent.includes('Split cells');
+  })()`), 'timeline guidance lives in Info, not the plot');
+  await evaluate("historyCards.get('physical-drives').card.querySelector('.card-info-btn').click()");
+  assert(await evaluate("!historyCards.get('physical-drives').card.querySelector('.card-info-panel').hidden"), 'timeline explanation is accessible from Info');
+  await evaluate("historyCards.get('physical-drives').card.querySelector('.card-info-btn').click()");
+  assert(await evaluate("['net-accounting-note', 'disk-accounting-note'].every(id => document.getElementById(id).closest('.card-info-panel'))"), 'accounting explanations live in Info');
+  assert(await evaluate("historyCards.get('physical-drives').card.querySelectorAll('.svc-axis span').length > 0"), 'phone timeline retains time labels');
+  await capture('drive-state-history-mobile');
+  await viewport(768, 1000);
+  await settle();
+  checkLayout(await layout(), 'resized drive state history');
+  await evaluate("(() => { const s = historyCards.get('physical-drives').card.querySelector('.field-select'); s.value = 'temperature_c'; s.dispatchEvent(new Event('change')); })()");
+  await waitFor("!!historyCards.get('physical-drives').chart", 'return to numeric drive history');
+  assert(await evaluate("!historyCards.get('physical-drives').gridObserver && !historyCards.get('physical-drives').card.querySelector('.history-grid-container') && [...historyCards.get('physical-drives').card.querySelectorAll('.trace-btn')].every(b => !b.hidden)"), 'numeric view restores controls and releases grid observer');
+  await evaluate("removeHistoryCard('physical-drives'); createHistoryCard('physical-drives', 24, {unit: 'power_state'})");
+  await waitFor("!!historyCards.get('physical-drives')?.hasGrid", 'restored drive state selection');
+  assert(await evaluate(`(async () => {
+    const entry = historyCards.get('physical-drives'), box = entry.card.querySelector('.chart-container');
+    const before = box.innerHTML;
+    await loadHistoryData('physical-drives', 24, {ok: false, errorType: 'network'});
+    return box.innerHTML === before && entry.hasGrid;
+  })()`), 'a failed refresh retains the last drive timeline');
   await evaluate("window.scrollTo(0, 0)");
   await viewport(1480, 1100);
 

@@ -1365,10 +1365,7 @@ async function loadHistoryData(metric, hours, data) {
   if ((HISTORY_METRICS[metric].fieldSelect || HISTORY_METRICS[metric].seriesDict) && !entry.chart.data.datasets.length) {
     entry.chart.destroy();
     entry.chart = null;
-    const reported = metric === 'drive-usage' && entry.unitType === 'used_gb'
-      && data.records.some(record => filesystemHistoryRows(record).some(row => Number.isFinite(row.gb)));
-    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p>'
-      + (reported ? '<p class="hint">Choose Reported used / referenced to see the recorded filesystem readings.</p>' : '') + '</div>';
+    entry.card.querySelector('.chart-container').innerHTML = '<div class="no-history-data"><p>No readings for this field in this time range</p></div>';
   }
 
   // Restore min/max toggle state. The rebuilt chart starts from the metric's

@@ -145,7 +145,9 @@ vm.runInContext(fs.readFileSync(apiPath, 'utf8'), context);
     assert.deepEqual(r.physical_drives.map(d => [d.id, d.size_bytes]), hardwareSizes, 'hardware capacity stays fixed');
     for (const d of r.physical_drives.filter(d => d.kind === 'HDD')) {
       assert(Number.isInteger(d.start_stop_count) && Number.isInteger(d.load_cycle_count));
-      assert(d.smart_observed_at <= Date.parse(r.timestamp) / 1000 && !d.smart_retained);
+      assert(d.smart_observed_at <= d.observed_at && d.observed_at <= Date.parse(r.timestamp) / 1000);
+      assert.equal(d.smart_retained, !!d.standby);
+      if (d.standby) assert.equal(d.power_mode, 'STANDBY');
     }
     assert.deepEqual(Array.from(r.zfs.datasets, d => d.id), ['demo-fs:tank', 'demo-fs:tank/library', 'demo-fs:tank/archive']);
     const mounted = r.filesystems.find(f => f.device_name === leaf.name);
