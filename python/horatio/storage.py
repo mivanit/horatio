@@ -65,6 +65,21 @@ def _read(path: Path, limit: int = 4096) -> str:
         return ""
 
 
+def _identity_read(path: Path, errors: list[str], limit: int = 4096) -> str:
+    """Optional metadata may be absent; an existing unreadable field is unknown."""
+    try:
+        with path.open() as stream:
+            value = stream.read(limit + 1)
+        if len(value) > limit:
+            raise ValueError("identity field exceeds limit")
+        return value.strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError, ValueError):
+        errors.append(f"Cannot read identity field {path.name}")
+        return ""
+
+
 def _udev_serial(record: Path) -> str:
     """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
     or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks.
@@ -125,16 +140,38 @@ def read_inventory(
             continue
         if _read(path / "device/type") == "5" or name.startswith("sr"):
             continue
-        wwid = _read(path / "wwid") or _read(path / "device/wwid")
+        identity_errors: list[str] = []
+        wwid = _identity_read(path / "wwid", identity_errors) or _identity_read(
+            path / "device/wwid", identity_errors
+        )
         # virtio_blk keeps its serial on the disk itself, not under device/.
-        serial = _read(path / "device/serial") or _read(path / "serial")
-        model = _read(path / "device/model")
+        serial = _identity_read(path / "device/serial", identity_errors) or _identity_read(
+            path / "serial", identity_errors
+        )
+        model = _identity_read(path / "device/model", identity_errors)
+        number = _read(path / "dev")
+        record = udev_data / f"b{number}"
+        fields = dict(
+            line[2:].split("=", 1)
+            for line in (_identity_read(record, identity_errors, 1 << 20) if number else "").splitlines()
+            if line.startswith("E:") and "=" in line
+        )
+        udev_serial = (
+            fields.get("ID_SERIAL", "").strip()
+            if fields.get("ID_BUS") != "usb" and fields.get("ID_SERIAL_SHORT", "").strip()
+            else ""
+        )
+        candidates = [
+            value for value in (
+                f"wwid:{wwid}" if wwid else "",
+                f"serial:{model}:{serial}" if serial else "",
+                f"udev:{udev_serial}" if udev_serial else "",
+            ) if value
+        ]
         persistent = (
             f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")
         )
         if not persistent:
-            number = _read(path / "dev")
-            udev_serial = _udev_serial(udev_data / f"b{number}") if number else ""
             persistent = f"udev:{udev_serial}" if udev_serial else ""
         size = _read(path / "size")
         diskseq = _read(path / "diskseq")
@@ -146,6 +183,8 @@ def read_inventory(
             "serial": serial,
             "size_bytes": int(size) * 512 if size.isdigit() else None,
             "diskseq": int(diskseq) if diskseq.isdigit() else None,
+            "identity_candidates": candidates,
+            "identity_errors": identity_errors,
         }
     counts = Counter(d["id"] for d in devices.values() if d["id"])
     for name, device in devices.items():

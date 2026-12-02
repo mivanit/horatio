@@ -70,6 +70,7 @@ class Settings:
     docker_host: str = "unix:///var/run/docker.sock"
     glances_config: str | None = None
     expected: tuple[Expected, ...] = ()
+    source: str = "docker"
 
 
 def read_settings(config: dict[str, Any]) -> Settings:
@@ -80,10 +81,14 @@ def read_settings(config: dict[str, Any]) -> Settings:
         "docker_host",
         "glances_config",
         "expected",
+        "source",
     }:
         raise ValueError(
-            "containers must contain only enabled, check_interval, docker_host, glances_config and expected"
+            "containers must contain only enabled, check_interval, docker_host, glances_config, expected and source"
         )
+    source = value.get("source", "docker")
+    if source not in ("docker", "collector"):
+        raise ValueError("containers.source must be docker or collector")
     enabled = value.get("enabled", False)
     interval = value.get("check_interval", 15)
     if (
@@ -180,6 +185,7 @@ def read_settings(config: dict[str, Any]) -> Settings:
         host.rstrip("/") if parsed.scheme != "unix" else host,
         cfg,
         tuple(expected),
+        source,
     )
 
 
@@ -200,7 +206,7 @@ def glances_options() -> tuple[list[str], dict[str, str] | None]:
     would replace json.dumps and reconfigure global logging. Read INI with the
     standard library instead; Glances supplies its defaults in its own process.
     """
-    if not SETTINGS.enabled:
+    if not SETTINGS.enabled or SETTINGS.source == "collector":
         return [], None
     if SETTINGS.glances_config and not Path(SETTINGS.glances_config).is_file():
         raise ValueError("containers.glances_config does not exist")
@@ -602,6 +608,11 @@ async def runner(
     on_observation: Callable[[dict[str, Any], int, bool], Awaitable[None]],
 ) -> None:
     global _latest, _completed_mono, _sequence
+    if SETTINGS.source == "collector":
+        from horatio.container_snapshot import run_collector_reader
+
+        await run_collector_reader(on_observation)
+        return
     started = time.monotonic()
     host = urlsplit(SETTINGS.docker_host)
     transport = (

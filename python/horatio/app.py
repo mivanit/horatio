@@ -96,7 +96,9 @@ def start_glances(port: int) -> subprocess.Popen[bytes]:
             "--disable-check-update",
             # Sensors come from hwmon.py, which the server serves at /api/4/sensors.
             "--disable-plugin",
-            "sensors" if containers.SETTINGS.enabled else "sensors,containers",
+            "sensors"
+            if containers.SETTINGS.enabled and containers.SETTINGS.source == "docker"
+            else "sensors,containers",
             *extra,
         ],
         stdout=subprocess.DEVNULL,
