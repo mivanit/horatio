@@ -122,7 +122,11 @@ for table, (field, default) in TABLES.items():
              and 0 < scheduled <= observed <= now and previous.get(f"{table}_status") in ("ok", "error")
              and isinstance(previous.get(field), list)
              and all(isinstance(row, dict) for row in previous[field]))
-    policy_same = table != "fan" or previous.get("fan_policy") == config.get("fan_rpm_alarm_above")
+    # A changed alarm rule must judge a fresh read, not the cached one.
+    policy_same = {
+        "fan": previous.get("fan_policy") == config.get("fan_rpm_alarm_above"),
+        "voltage": previous.get("power_good_policy") == config.get("power_good_fault_state", "asserted"),
+    }.get(table, True)
     mode = "disabled" if setting is False else "cached" if (
         valid and policy_same and previous.get(f"{table}_every_s") == every
         # Slack for timer jitter: a run that starts 59 s after the last one
@@ -362,9 +366,10 @@ def sensor_alarms(rows, what):
         # Power-good flags ("VCORE PG", "PS1 PG Fail") are discrete, so ipmitool
         # prints ok whatever their state: the reading is the only signal. Dell
         # reads "State Deasserted" when healthy and "State Asserted" on a fault.
-        elif (what == "voltage" and re.search(r"\bPG\b", r["name"])
-                and r["reading"].strip().lower() == "state asserted"):
-            alarm(key, f"{r['label']}: power-good fault (State Asserted)")
+        elif (what == "voltage" and power_good_fault and re.search(r"\bPG\b", r["name"])
+                and r["reading"].strip().lower() == f"state {power_good_fault}"):
+            alarm(key, f"{r['label']}: power-good fault (State {power_good_fault.capitalize()}; "
+                       "config power_good_fault_state sets which state is the fault)")
         # An unidentified or repeated voltage ID cannot establish which prior
         # channel was checked. Keep its findings, but never infer recovery.
         identified = what != "voltage" or (r.get("id") and keys.count(key) == 1)
@@ -375,6 +380,17 @@ has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
 BMC_TABLES = (("fan", "fan", "fans", 60), ("temperature", "temp", "temps", 60),
               ("current", "power", "power", 60), ("voltage", "voltage", "voltage", 900))
 state["fan_policy"] = config.get("fan_rpm_alarm_above")
+# Which state of a power-good flag is the fault is the vendor's choice: Dell
+# reads "State Deasserted" when healthy. null switches the rule off.
+state["power_good_policy"] = config.get("power_good_fault_state", "asserted")
+power_good_fault = state["power_good_policy"]
+if power_good_fault not in ("asserted", "deasserted", None):
+    alarm("config/power_good_fault_state",
+          f"config: power_good_fault_state must be \"asserted\", \"deasserted\" or null, "
+          f"not {json.dumps(power_good_fault)}; using \"asserted\"")
+    power_good_fault = "asserted"
+else:
+    check("config/power_good_fault_state")
 try:
     config_problems = read("bmc-config-problems").strip()
 except FileNotFoundError:

@@ -302,10 +302,13 @@ rules: BMC status and SEL checks continue independently.
 IPMI's generic digital state (event/reading type `03h`) distinguishes asserted
 from deasserted, not healthy from faulty; see the
 [IPMI generic event table](https://www.intel.com/content/dam/www/public/us/en/documents/product-briefs/platform-event-trap.pdf#page=11).
-ipmitool prints status `ok` for every such flag whatever its state, so the one
-flag rule is Dell's: a flag with `PG` as a word in its name ("VCORE PG",
-"PS1 PG Fail") reads "State Deasserted" while healthy, and "State Asserted" is a
-power-good fault alarm. Other flags are counted but not judged.
+ipmitool prints status `ok` for every such flag whatever its state. A flag with
+`PG` as a word in its name ("VCORE PG", "PS1 PG Fail") raises a power-good
+fault alarm in the state the collector setting `power_good_fault_state` names:
+`"asserted"` by default, Dell's convention (healthy flags read "State
+Deasserted"). On a BMC whose healthy flags read "State Asserted", set it to
+`"deasserted"`, or `null` to switch the rule off. Other flags are counted but
+not judged.
 Per-table polling settings belong in the separate collector config
 `/etc/horatio/config.json`; see [collector configuration](../collector/README.md#config-etchoratioconfigjson).
 

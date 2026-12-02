@@ -89,6 +89,7 @@ it survives re-installs. Keys:
 | `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Each call also shares the sensors capture budget, leaving time to publish failures |
 | `bmc_tables` | Per-table interval objects or `false` to disable: `fan`, `temperature`, `current` default to `{"every_s": 60}`; `voltage` defaults to `{"every_s": 900}`. Intervals must be positive seconds; the 60-second timer determines actual read opportunities, and a table counts as due up to 30 s early (half its interval when shorter) so timer jitter never skips a cycle. Changes apply on the next run without a restart. Independent hwmon, RAPL and GPU reads/alarms remain enabled |
 | `fan_rpm_alarm_above` | alarm when any fan exceeds this RPM; `null` = off |
+| `power_good_fault_state` | which state of a BMC power-good flag (`PG` as a word in a voltage sensor's name) is a fault: `"asserted"` (default; Dell reads "State Deasserted" while healthy), `"deasserted"` for a BMC with the opposite convention, `null` = off. Any other value is a `config/power_good_fault_state` alarm and the default applies. A change forces a fresh voltage read |
 | `gpu_temp_alarm_margin_c` | alarm when a GPU's core or memory temperature is within this many °C of the driver's max operating temperature for it (including the relative GPU T.Limit reading on newer cards). If neither core limit is usable, use the reported core slowdown temperature with the same margin; never substitute a core limit for memory. Absent = 3, `null` = off (the slowdown, ECC and retired-page GPU alarms stay on) |
 | `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; grace starts when Horatio observes the configured timer, not when the host boots. Trigger age uses the observation completion clock; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
 
@@ -195,8 +196,8 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 | `journal-more` | more distinct messages than the 128 transported (their keys are in `alarm_hidden`) |
 | `sensors-snapshot/missing`, `/stale` | the 60 s file, judged by the 15-min run |
 | `bmc/<fan\|temp\|power>/<name>@<entity>` | a BMC sensor whose status is not ok |
-| `bmc/voltage/ipmi:<entity>:<sensor-number>` | a BMC voltage sensor whose status is not ok, or a power-good flag (`PG` in its name) reading "State Asserted" |
-| `config/bmc_tables` | an invalid `bmc_tables` setting or unknown table name; that table keeps its default |
+| `bmc/voltage/ipmi:<entity>:<sensor-number>` | a BMC voltage sensor whose status is not ok, or a power-good flag (`PG` in its name) in its fault state (`power_good_fault_state`) |
+| `config/bmc_tables`, `config/power_good_fault_state` | an invalid setting or unknown table name; the default applies |
 | `fans/ceiling/<name>@<entity>` | `fan_rpm_alarm_above`; one key per fan, so a missing fan cannot be cleared by its neighbors |
 | `gpu/pci/<domain:bus:slot.function>/temp/<memory\|core\|tlimit>`, `/slowdown`, `/ecc`, `/retired_pages` | per GPU, by normalized PCI address; indices are display-only. Legacy index alarms remain held until retired or expired, so a surviving GPU cannot clear another GPU's fault |
 | `capture/<name>`, `unparsed/<name>` | a capture that failed, a line that did not parse |

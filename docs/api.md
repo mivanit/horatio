@@ -156,7 +156,8 @@ capture. Partial voltage values become null on error, retaining channel
 descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
 labels or reordered rows cannot join different channels in history. A BMC voltage
 sensor whose status is `nc`, `cr` or `nr`, or a power-good flag (`PG` as a word
-in its name, `kind` `discrete`) reading "State Asserted", raises a
+in its name, `kind` `discrete`) in the fault state the collector's
+`power_good_fault_state` names ("State Asserted" by default), raises a
 `bmc/voltage/ipmi:<entity>:<sensor-number>` alarm. Discrete flags are not
 written to history. Recovery checks use the same
 channel identity, so renaming a label preserves the occurrence and a healthy

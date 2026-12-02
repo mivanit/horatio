@@ -29,8 +29,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   remain individually visible. History hides voltage series with no reading in
   the range, and the rules also match records written before this release.
 - **Power-good alarm:** a BMC voltage flag with `PG` as a word in its name
-  ("VCORE PG", "PS1 PG Fail") that reads "State Asserted" raises an alarm.
-  ipmitool reports every such flag as `ok`, so this fault was silent before.
+  ("VCORE PG", "PS1 PG Fail") in its fault state raises an alarm. ipmitool
+  reports every such flag as `ok`, so this fault was silent before. The fault
+  state is per machine: collector setting `power_good_fault_state`, `"asserted"`
+  by default (Dell), `"deasserted"` for the opposite convention, `null` = off.
 - **History read budget:** the Python `history.max_read_mb` default is now
   192 MiB (was 128), so a full day fits on hosts with BMC sensors.
 - **Process table:** values and units stay on one line, columns have more room,

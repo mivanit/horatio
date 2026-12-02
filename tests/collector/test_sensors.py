@@ -890,6 +890,7 @@ def test_voltage_schedule_waits_after_success_and_failure(
         "voltage": [],
         "voltage_observed_at": 100,
         "voltage_every_s": 900,
+        "power_good_policy": "asserted",
     }
     assert voltage_plan(tmp_path, {}, {}, 100)["mode"] == "poll"
     assert voltage_plan(tmp_path, {}, previous, 969)["mode"] == "cached"
@@ -995,6 +996,49 @@ def test_asserted_power_good_flag_is_an_alarm() -> None:
     assert "bmc/voltage/ipmi:10.1:62h" in snap["checked"]
 
 
+@pytest.mark.parametrize(
+    "setting,alarmed,config_alarm",
+    [
+        ("deasserted", ["62h"], False),
+        (None, [], False),
+        ("on", ["61h"], True),
+    ],
+)
+def test_power_good_fault_state_is_per_machine(
+    setting: Any, alarmed: list[str], config_alarm: bool
+) -> None:
+    """Which flag state is the fault is the vendor's choice; null switches the
+    rule off; a bad value alarms and keeps Dell's default."""
+    snap, _ = TestGPUSensors().collect(
+        config={"power_good_fault_state": setting},
+        files={
+            "voltage.txt": "VCORE PG | 61h | ok | 3.1 | State Asserted\n"
+            "DIMM PG | 62h | ok | 3.1 | State Deasserted\n"
+        },
+    )
+    keys = [i["key"] for i in snap["alarm_items"]]
+    assert [k for k in keys if k.startswith("bmc/")] == [
+        f"bmc/voltage/ipmi:3.1:{channel}" for channel in alarmed
+    ]
+    assert ("config/power_good_fault_state" in keys) is config_alarm
+    assert snap["power_good_policy"] == setting
+
+
+def test_power_good_rule_change_forces_voltage_read(tmp_path: Path) -> None:
+    previous = {
+        "schema": 1,
+        "boot_id": "boot-a",
+        "voltage": [],
+        "voltage_status": "ok",
+        "voltage_every_s": 900,
+        "voltage_observed_at": 100,
+        "power_good_policy": "asserted",
+    }
+    assert voltage_plan(tmp_path, {}, previous, 200)["mode"] == "cached"
+    config = {"power_good_fault_state": "deasserted"}
+    assert voltage_plan(tmp_path, config, previous, 200)["mode"] == "poll"
+
+
 @pytest.mark.parametrize("mode", ["cached", "disabled"])
 def test_skipped_voltage_never_calls_ipmitool(tmp_path: Path, mode: str) -> None:
     (tmp_path / "voltage-mode").write_text(mode)
@@ -1030,6 +1074,7 @@ def test_each_bmc_table_has_independent_schedule(
         field: [],
         f"{table}_status": "ok",
         f"{table}_every_s": default,
+        "power_good_policy": "asserted",
         f"{table}_observed_at": 110,
         f"{table}_scheduled_at": 100,
     }
