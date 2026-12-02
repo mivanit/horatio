@@ -4271,7 +4271,7 @@ function testSavedHistoryCards() {
     unitType: 'percent', mode: '', ...extra,
   });
   const context = vm.createContext({
-    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; }, SOLO_CARD: null,
     historyCards: new Map(), defaultHistoryHours: 24, HISTORY_METRICS: metrics,
     historyMetricAvailable: metric => Object.hasOwn(metrics, metric),
     createHistoryCard: (metric, hours, saved, {id}) => { opened.push([metric, hours, plain(saved), id]); context.historyCards.set(id, entry(hours, {}, {metric, after: saved.after})); },
@@ -4331,6 +4331,18 @@ function testSavedHistoryCards() {
     context.restoreHistoryCards();
     assert.equal(opened.length, 0, `nothing reopens from ${bad}`);
   }
+
+  // A single-card tab opens only its view, with defaults if this browser never saved it.
+  store.historyCards = JSON.stringify({ cpu: { hours: 6 }, 'cpu~extra': { metric: 'cpu', hours: 48 } });
+  for (const [solo, expected] of [['history:cpu~extra', [['cpu', 48, 'cpu~extra']]], ['history:memory', [['memory', 24, 'memory']]],
+    ['history:nope', []], ['cpu', []]]) {
+    context.SOLO_CARD = solo;
+    context.historyCards.clear();
+    opened.length = 0;
+    context.restoreHistoryCards();
+    assert.deepEqual(opened.map(([metric, hours, , id]) => [metric, hours, id]), expected, solo);
+  }
+  context.SOLO_CARD = null;
 }
 
 function testHistoryViewRemoval() {
@@ -4373,7 +4385,7 @@ function testGlobalHistoryRangeSaved() {
   let click, select;
   const context = vm.createContext({
     lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
-    defaultHistoryHours: 24, HISTORY_TIME_RANGES: [], HISTORY_METRICS: { cpu: {}, mem: {} },
+    defaultHistoryHours: 24, HISTORY_TIME_RANGES: [], HISTORY_METRICS: { cpu: {}, mem: {} }, SOLO_CARD: null,
     historyMetricAvailable: () => true, loadHistoryData() {},
     historyCards: new Map(['cpu', 'mem'].map((metric, i) => [metric, {
       metric, card: { querySelector: selector => selector === '.history-range-input' ? inputs[i] : null },

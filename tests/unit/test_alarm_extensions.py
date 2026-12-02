@@ -167,8 +167,8 @@ def test_failed_memory_save_does_not_repeat_plugin_events(
 
     save = a._save_alarm_memory
     monkeypatch.setattr(a, "_save_alarm_memory", fail)
-    with pytest.raises(OSError):
-        asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
+    asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
+    assert alarms._alarm_save_failed, "reported once, not raised"
     monkeypatch.setattr(a, "_save_alarm_memory", save)
     asyncio.run(alarms.observe_plugin_alarms(state.alarm_observation))
     assert [e["event"] for e in a._read_events()] == ["raised"]

@@ -1637,7 +1637,13 @@ function saveHistoryCards() {
 // Reopen the saved history cards. Runs once config and endpoints are known, and
 // again whenever plugin cards arrive (their history metrics exist only then).
 function restoreHistoryCards() {
-  for (const [id, settings] of Object.entries(savedHistoryCards())) {
+  const saved = savedHistoryCards();
+  // A single-card tab (?card=history:<id>) opens just that view, with defaults
+  // where this browser never saved it, so the link works anywhere.
+  const soloId = SOLO_CARD?.startsWith('history:') ? SOLO_CARD.slice('history:'.length) : null;
+  if (soloId && !Object.hasOwn(saved, soloId)) saved[soloId] = { metric: soloId.split('~')[0] };
+  for (const [id, settings] of Object.entries(saved)) {
+    if (SOLO_CARD && id !== soloId) continue;
     const metric = settings.metric;
     if (historyCards.has(id) || !historyCardShowable(metric)) continue;
     const hours = Number.isFinite(settings.hours) ? Math.min(Math.max(settings.hours, 0.1), 8760) : defaultHistoryHours;

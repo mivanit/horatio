@@ -776,9 +776,11 @@ is full width by default.
 
 Ctrl-click (cmd-click on a Mac) or middle-click the full-width toggle to open
 that card alone in a new tab, at `/?card=<id>` (history views use
-`history:<view>`). Its charts grow to fill the window and the layout controls are
-gone. That tab saves nothing to the browser, so the full dashboard keeps its
-layout. It polls the same as the full dashboard.
+`history:<view>`, for example `/?card=history:cpu`). Its charts grow taller and
+the layout controls are gone. That tab saves nothing to the browser, so the full
+dashboard keeps its layout. Live data polls the same as the full dashboard; only
+the chosen history view loads history. A history link works in any browser,
+with default settings where that view was never saved.
 
 The browser also remembers its open history cards (range, unit, mode, min/max and
 place among the cards), which ⓘ panels, drive test details and folded Alarms

@@ -6,8 +6,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 ## [Unreleased]
 
 - **Single-card view:** ctrl- or middle-click a card's full-width toggle to open
-  just that card in a new tab (`/?card=<id>`), with its charts filling the window.
-  The tab saves no layout changes. See [choosing cards](docs/configuration.md#choosing-cards).
+  just that card in a new tab (`/?card=<id>`), with taller charts. The tab saves
+  no layout changes; history-view links work in any browser. See [choosing cards](docs/configuration.md#choosing-cards).
 - **Missing drives:** Python/Linux remembers reliably identified whole drives by
   default and warns when one disappears, including unmounted drives outside a
   pool. Intentional removals can be retired from the alarm controls. Uncertain

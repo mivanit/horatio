@@ -698,7 +698,7 @@ async function main() {
     const shown = [...document.querySelectorAll('.grid > .card')].filter(card => card.offsetParent).map(cardKey);
     const saved = localStorage.getItem('cardWidths'); lsSet('cardWidths', '{"cpu":true}');
     const chart = document.querySelector('.solo-card .chart-container').getBoundingClientRect().height;
-    return { shown, unsaved: localStorage.getItem('cardWidths') === saved, tall: chart > innerHeight * 0.6,
+    return { shown, unsaved: localStorage.getItem('cardWidths') === saved, tall: chart > innerHeight * 0.5,
       layoutHidden: !document.getElementById('layout-controls').offsetParent, title: document.title };
   })()`);
   assert.deepEqual(solo.shown, ['cpu'], 'only the chosen card is shown');

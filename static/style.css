@@ -2251,12 +2251,12 @@ a.svc-label:hover { text-decoration: underline; }
 .card-width-normal { grid-column: auto; }
 
 /* One card alone (?card=<key>, config.js): every other card and the layout
-   controls go, and the card's charts grow to fill the window. */
+   controls go, and the card's charts grow taller. */
 .solo-view .grid { grid-template-columns: minmax(0, 1fr); width: 100%; }
 .solo-view .grid > .card:not(.solo-card),
 .solo-view :is(#layout-controls, .history-controls-group, #cards-select),
 .solo-view .solo-card :is(.card-toolbar .drag-handle, .card-hide-btn, .history-close-btn, .card-width-btn, .history-btn, .history-add-view-btn) { display: none !important; }
-.solo-view .solo-card .chart-container:not(.history-grid-container) { height: 70vh; }
+.solo-view .solo-card .chart-container:not(.history-grid-container) { height: 60vh; }
 /* No such card, or one this host cannot show (hidden inline by the
    availability checks). Plugin and history cards arrive after a moment. */
 .solo-view .grid:not(:has(> .solo-card:not([style*="display: none"])))::before { content: "Waiting for this card. If it never appears, this dashboard does not have it."; color: var(--text-muted); }
