@@ -624,7 +624,6 @@ function renderDriveHealth(data, fetchOk = true) {
     const statusSummary = [powerState, healthSummary].filter(Boolean).join('; ');
     const counters = [['start_stop_count', 'Start/stop count'], ['power_cycle_count', 'Power-cycle count'], ['load_cycle_count', 'Head-load count']]
       .filter(([key]) => Number.isFinite(d[key])).map(([key, label]) => `<div><dt>${label}</dt><dd>${d[key]}</dd></div>`).join('');
-    healthSummaries.push(`<div class="hw-row"><strong>${escapeHtml(diskDisplayName(d))}</strong>: ${escapeHtml(statusSummary)}${counters ? `<dl class="drive-tests">${counters}</dl>` : ''}</div>`);
     let verdict;
     // A failure seen while awake stays red after spin-down; the hover says it is asleep.
     const failed = d.self_tests?.failed || d.passed === false;
@@ -649,9 +648,10 @@ function renderDriveHealth(data, fetchOk = true) {
     const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">${ioRateHTML()}</span>`;
     const size = d.size_bytes ? gb(d.size_bytes) : '';
     const model = [d.model, size].filter(Boolean).join(' · ');
-    // Second line: what it holds, grown defects (SAS only, red past the config baseline),
+    // Details for Info: what it holds, grown defects (SAS only), powered-on hours
     // and the collector's notes about this drive ("no self-test on record").
-    const sub = [];
+    // Only what is wrong stays on the tile: a read error, defects past baseline.
+    const sub = [], tile = [];
     if (d.standby) sub.push(escapeHtml(readTime ? `Health last read ${formatAgeSeconds(Date.now() / 1000 - readAt)}` : 'No previous health reading available'));
     if (d.collector_only) sub.push('Collector report; not associated with current inventory');
     if (holds.length) sub.push(escapeHtml(holds.join(', ')));
@@ -685,7 +685,7 @@ function renderDriveHealth(data, fetchOk = true) {
       // collector's config; the alarm (and the red) is growth past that baseline.
       const base = d.grown_defect_baseline;
       const over = base != null && d.grown_defect_list > base;
-      sub.push(`<span class="${over ? 'text-bad' : ''}">${d.grown_defect_list} grown defects (${
+      (over ? tile : sub).push(`<span class="${over ? 'text-bad' : ''}">${d.grown_defect_list} grown defects (${
         over ? `+${d.grown_defect_list - base} over baseline ${base}` : base != null ? `baseline ${base}` : 'no baseline'})</span>`);
     }
     info.filter(i => i.startsWith(`${d.device}: `) && !i.endsWith(': standby'))
@@ -694,7 +694,10 @@ function renderDriveHealth(data, fetchOk = true) {
         if (/self.test|long test/i.test(i)) testSummary += `<div class="drive-tile-sub">${note}</div>`;
         else sub.push(note);
       });
-    if (d.error) sub.push(escapeHtml(d.error));
+    if (d.error) tile.push(`<span class="text-bad">${escapeHtml(d.error)}</span>`);
+    const details = [...sub, poweredOn].filter(Boolean).join(' · ');
+    healthSummaries.push(`<div class="hw-row"><strong>${escapeHtml(diskDisplayName(d))}</strong>: ${escapeHtml(statusSummary)}`
+      + (details ? `<div class="drive-tile-sub">${details}</div>` : '') + (counters ? `<dl class="drive-tests">${counters}</dl>` : '') + '</div>');
     const detailId = `drive-tests-${encodeURIComponent(d.id || d.device)}`;
     // The panel as the page shows it; on the first draw, as this browser left it.
     const shown = document.getElementById(detailId);
@@ -707,7 +710,7 @@ function renderDriveHealth(data, fetchOk = true) {
       `<div class="drive-tile-description"><span class="drive-tile-model" title="${escapeHtml(model)}"><span>${escapeHtml(d.model || '')}</span>${size ? `<span class="drive-tile-size">${escapeHtml(size)}</span>` : ''}</span>${usage}</div>` +
       `<div id="${detailId}" class="drive-test-panel"${expanded ? '' : ' hidden'}><div class="drive-tile-sub">${escapeHtml(statusSummary)}</div>${testSummary || '<div class="drive-tile-sub">Self-test evidence unavailable</div>'}</div>` +
       driveCapacityHTML(d, data) +
-      (sub.length || poweredOn ? `<div class="drive-tile-sub drive-tile-footer"><span>${sub.join(' · ')}</span>${poweredOn}</div>` : '') +
+      (tile.length ? `<div class="drive-tile-sub drive-tile-footer"><span>${tile.join(' · ')}</span></div>` : '') +
       `</div>`;
   });
 

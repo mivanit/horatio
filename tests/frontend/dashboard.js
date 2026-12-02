@@ -135,17 +135,17 @@ function testStorageCards() {
   for (const [hours, tip] of [[0, '0.0 years · 0.0 ks'], [1, '0.0 years · 3.6 ks'],
     [9676, '1.1 years · 34.8 Ms'], [300000, '34.2 years · 1.1 Gs']]) {
     context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, power_on_hours: hours }] });
-    assert(context.elements.get('drive-health-content').innerHTML.includes(
-      `class="drive-powered-on" title="Powered on: ${tip}">${hours} h</span>`), 'powered-on hours and scaled hover units');
+    assert(context.elements.get('drive-health-last-readings').innerHTML.includes(
+      `class="drive-powered-on" title="Powered on: ${tip}">${hours} h</span>`), 'powered-on hours and scaled hover units, in Info');
   }
   for (const hours of [null, -1, NaN]) {
     context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, power_on_hours: hours }] });
-    assert(!context.elements.get('drive-health-content').innerHTML.includes('class="drive-powered-on"'), 'invalid powered-on counters stay absent');
+    assert(!context.elements.get('drive-health-last-readings').innerHTML.includes('class="drive-powered-on"'), 'invalid powered-on counters stay absent');
   }
   evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 2, write_mbps: 3 }] };`);
   context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
   const physicalHtml = context.elements.get('drive-health-content').innerHTML;
-  assert(physicalHtml.includes('ZFS pool tank'));
+  assert(context.elements.get('drive-health-last-readings').innerHTML.includes('ZFS pool tank') && !physicalHtml.includes('ZFS pool tank'), 'what a drive holds is in Info');
   const rateEl = context.elements.get('drive-rate-wwid%3AA');
   assert.equal(rateEl.innerHTML, context.ioRateHTML(2, 3));
   assert(rateEl.innerHTML.includes('class="color-read">↑2.00<') && rateEl.innerHTML.includes('class="color-write">↓3.00<'), 'Disk I/O colors');
@@ -229,7 +229,7 @@ function testStorageCards() {
   context.renderDriveHealth({ status: 'stale', physical_drives: [{ ...sleeping, passed: true }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('last observed asleep'));
   renderTemperature(undefined, { ...physical, standby: true, passed: null, observed_at: 1000 });
-  assert(context.elements.get('drive-health-content').innerHTML.includes('No previous health reading available'));
+  assert(context.elements.get('drive-health-last-readings').innerHTML.includes('No previous health reading available'));
   context.renderDriveHealth({ status: 'missing', physical_drives: [{ ...physical, passed: null, health_status: 'missing', self_tests: null }] });
   assert(context.elements.get('drive-health-content').innerHTML.includes('health missing'), 'hardware remains visible without the root collector');
   context.renderDriveHealth({ status: 'missing', expected: true, physical_drives: [] });
@@ -319,7 +319,7 @@ function testStorageCards() {
   context.applyDrives({ ok: false });
   context.applyDrives({ ok: false });
   assert.equal(successfulRenders['drive-usage'], undefined, 'repeated failures do not reset filesystem outage age');
-  assert(context.elements.get('drive-usage-content').innerHTML.includes('(stale)'));
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('class="hw-pill hw-pill-warn" title="') && context.elements.get('drive-usage-content').innerHTML.includes('>stale</span>'), 'a stale capacity is a badge');
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
   assert(context.elements.get('drive-usage-content').innerHTML.includes('42.0%'));
   assert.equal(context.dataCache.drives.lastUpdate, 1);
@@ -339,7 +339,7 @@ function testStorageCards() {
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(unverified)'));
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('(unverified)'));
   assert(!context.elements.get('drive-health-content').innerHTML.includes('(stale)'));
-  assert(!context.elements.get('drive-usage-content').innerHTML.includes('(stale)'));
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('>stale</span>'));
   assert(!context.elements.get('zfs-content').innerHTML.includes('Refresh failed'));
   assert.equal(context.statuses['drive-health'], true);
   context.applyStorageHealth({ ok: true, data: { ...healthy, zfs: { status: 'absent', pools: [] } } });
@@ -2001,7 +2001,7 @@ function testPingDisplay() {
   assert.equal(label(), 'down', 'a target that did not answer is down, not unknown');
   expectTooltip(2, 'down', '50%');
   frame(2350);
-  assert.equal(label(), '--', 'old frames cannot restore latency after a measured failure');
+  assert.equal(label(), 'down', 'old frames cannot restore latency after a measured failure');
   assert.equal(evaluate(context, 'history.pings[0].at(-1)'), null);
   tick(0);
   assert.equal(label(), '0.0', 'zero latency is a successful reading');

@@ -7,9 +7,10 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ### Changes
 
-- **Processes columns:** drag a column header's edge to resize it; the card's
-  new fit button sizes every column to what most rows need (a longer value
-  ends in "…", in full on hover) and fits the table to the card. Widths are kept per
+- **Processes columns** fit the card by default, with no horizontal scrollbar
+  unless the number columns alone are wider than the card: text columns end in
+  "…" (in full on hover), numbers are never cut. Drag a column header's edge to
+  set your own widths; the card's new fit button goes back to fitting. Widths are kept per
   browser; Reset Layout restores the defaults.
 - **Temperatures and fans:** the hover tooltip is no longer cut off at the
   chart's edge, and a left click copies its text.
@@ -36,6 +37,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **Filesystems:** used / size, the percentage on the right and colored read
   and write rates; device, mounts and ZFS space details moved to Info. The
   header shows the fullest filesystem; ZFS Pools' shows the fullest pool.
+- **Drive Health:** what a drive holds, its powered-on hours and collector
+  notes moved to Info; a read error and grown defects past baseline stay on
+  the tile.
 - **Headers:** Processes shows "of N" processes, Containers "N / M running".
 - **Times** are written one way everywhere: "45s", "12m", "3h 5m", "2d 4h".
 - **Units:** sizes are binary (GiB), rates decimal (MB/s). Process network and

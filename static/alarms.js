@@ -110,7 +110,7 @@ function renderHardware(data) {
   valueEl.textContent = alarms.length ? `${alarms.length} issue${alarms.length === 1 ? '' : 's'}` :
     unchecked.length ? [heldCount ? `${heldCount} unchecked` : '', clearedCount ? `${clearedCount} awaiting closure` : ''].filter(Boolean).join(' · ') : stateUnknown ? 'snapshot unavailable' :
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
-    stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? 'sensors stale' :
+    stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? `sensors ${sensor.status === 'stale' ? 'stale' : 'unavailable'}` :
     pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
     pluginsUnknown ? `plugin checks ${view.pluginStatus || 'unavailable'}` :
     reviewed.length ? `${reviewed.length} reviewed` :
