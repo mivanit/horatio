@@ -61,11 +61,13 @@ class Installation:
         for name in (
             "health-collect.sh",
             "health-sensors.sh",
+            "health-containers.py",
             "health-config.example.json",
             "horatio-collect.service",
             "horatio-collect.timer",
             "horatio-sensors.service",
             "horatio-sensors.timer",
+            "horatio-containers.service",
         ):
             shutil.copy2(ROOT / "collector" / name, self.checkout / name)
         mock = self.bin / "mock"
@@ -73,7 +75,7 @@ class Installation:
         mock.chmod(0o755)
         for name in ("id", "systemctl", "journalctl", "smartctl", "install"):
             (self.bin / name).symlink_to(mock)
-        for name in ("dirname", "basename", "rm"):
+        for name in ("dirname", "basename", "rm", "rmdir"):
             real = shutil.which(name)
             assert real is not None
             (self.bin / name).symlink_to(real)
@@ -172,3 +174,47 @@ def test_failed_first_run_still_restores_collector_expectation(
     assert installation.run(fail="start").returncode != 0
     assert not marker.exists()
     assert len(list(installation.units.iterdir())) == 4
+
+
+def test_container_only_install_upgrade_and_scoped_removal(
+    installation: Installation,
+) -> None:
+    box = installation
+    config = box.config / "config.json"
+    config.write_text('{"containers":{"enabled":true,"every_s":10}}\n')
+    result = box.run("--containers")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {p.name for p in box.units.iterdir()} == {"horatio-containers.service"}
+    assert {p.name for p in box.scripts.iterdir()} == {"health-containers.py"}
+    assert not any("horatio-collect.service" in e["argv"] for e in box.events())
+    result = box.run("--containers")
+    assert result.returncode == 0, result.stdout + result.stderr
+    commands = [e["argv"] for e in box.events()]
+    stop = commands.index(["systemctl", "stop", "horatio-containers.service"])
+    assert commands[stop + 1][0] == "install", (
+        "stop running worker before replacing its code"
+    )
+    assert config.read_text() == '{"containers":{"enabled":true,"every_s":10}}\n'
+    assert box.run("--hardware").returncode == 0
+    box.snapshots.mkdir()
+    (box.snapshots / "state.json").write_text("{}")
+    (box.snapshots / "sensors.json").write_text("{}")
+    (box.snapshots / "containers.json").write_text("{}")
+    result = box.run("--uninstall", "--containers")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (box.snapshots / "state.json").exists() and (
+        box.snapshots / "sensors.json"
+    ).exists()
+    assert not (box.snapshots / "containers.json").exists()
+    assert (box.units / "horatio-collect.timer").exists()
+    assert not (box.config / "collectors-disabled").exists()
+
+
+def test_hardware_removal_keeps_container_worker(installation: Installation) -> None:
+    box = installation
+    assert box.run("--hardware", "--containers").returncode == 0
+    box.snapshots.mkdir()
+    (box.snapshots / "containers.json").write_text("{}")
+    assert box.run("--uninstall", "--hardware").returncode == 0
+    assert (box.snapshots / "containers.json").exists()
+    assert (box.units / "horatio-containers.service").exists()

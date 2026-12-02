@@ -21,6 +21,7 @@ IMPORT_ORDER: tuple[str, ...] = (
     "services",
     "plugincards",
     "containers",
+    "container_snapshot",
     "alarm_state",
     "alarms",
     "history",
@@ -29,7 +30,7 @@ IMPORT_ORDER: tuple[str, ...] = (
 )
 # These take inputs and return data; they import none of the files above.
 LIBRARIES: frozenset[str] = frozenset(
-    {"hostcheck", "hwmon", "measurements", "netio", "storage", "zfs"}
+    {"drive_presence", "hostcheck", "hwmon", "measurements", "netio", "storage", "zfs"}
 )
 
 

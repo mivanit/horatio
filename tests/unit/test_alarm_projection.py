@@ -160,8 +160,14 @@ def test_persistence_errors_remain_visible_without_event_storage(
 
     broken = tmp_path / "memory.json"
     broken.write_text('{"broken":')
-    assert alarm_state._load_alarm_memory(broken) == {}
-    alarm_state._save_alarm_memory({}, broken)
+    memory = alarm_state._load_alarm_memory(broken)
+    registry = memory["dashboard"]["drive_registry"]
+    assert registry["blocked"] and registry["evidence"] == '{"broken":'
+    alarm_state._save_alarm_memory(memory, broken)
+    assert (
+        alarm_state._load_alarm_memory(broken)["dashboard"]["drive_registry"]
+        == registry
+    )
     assert (
         "memory_read" in alarm_state._alarm_io_errors
     )  # a later save cannot restore lost evidence
@@ -188,6 +194,6 @@ def test_persistence_errors_remain_visible_without_event_storage(
         "events_write",
         "pools_write",
     }
-    alarm_state._save_alarm_memory({}, broken)
+    alarm_state._save_alarm_memory(memory, broken)
     assert "memory_write" not in alarm_state._alarm_io_errors
     assert "memory_read" in alarm_state._alarm_io_errors

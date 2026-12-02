@@ -899,7 +899,7 @@ def test_history_read_budget_rejects_invalid_config(
     assert result.returncode == 0, result.stderr
     assert int(result.stdout) == int(expected * 1024 * 1024)
     warned = "history.max_read_mb" in result.stderr
-    assert warned == (expected == 128.0), result.stderr
+    assert warned == (expected == 192.0), result.stderr
 
 
 def test_history_compatibility_views_preserve_stored_observations() -> None:

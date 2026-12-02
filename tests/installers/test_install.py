@@ -186,6 +186,31 @@ def test_existing_config_is_never_overwritten(box: Box) -> None:
     assert (box.co / "config.json").read_text() == '{"title": "mine"}\n'
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_container_only_is_installed_and_detected_on_update(
+    box: Box, existing: bool
+) -> None:
+    box.fake("bash")
+    if existing:
+        (box.units / "horatio-containers.service").write_text("[Service]\n")
+    result = box.run(*([] if existing else ["--container-collector"]))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert box.events("bash") == [
+        ["bash", str(box.co / "collector/install.sh"), "--containers"]
+    ]
+    result = (
+        box.run("--uninstall")
+        if existing
+        else box.run("--uninstall", "--container-collector")
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert box.events("bash")[-1] == [
+        "bash",
+        str(box.co / "collector/install.sh"),
+        "--uninstall",
+    ]
+
+
 @pytest.mark.parametrize("prefix", ["home", "parent", "root"])
 def test_prefix_containing_home_is_refused(box: Box, prefix: str) -> None:
     py_home: str = {

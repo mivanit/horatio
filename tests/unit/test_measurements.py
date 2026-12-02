@@ -378,6 +378,22 @@ def test_bmc_voltage_history_preserves_channel_identity_and_capture_failures() -
     assert all(value is None for value in failed["voltage"].values())
 
 
+def test_unparsed_line_in_a_fan_table_keeps_the_parsed_fans() -> None:
+    """Only a failed voltage capture is partial; a fan table marked error by one
+    odd line keeps the rows it did parse."""
+    from horatio import measurements
+
+    rows = measurements.collector(
+        {
+            "status": "ok",
+            "fan_status": "error",
+            "fans": [{"name": "Fan1", "entity": "7.1", "value": 4200.0}],
+        },
+        "boot",
+    )
+    assert [row["value"] for row in rows] == [4200.0]
+
+
 def test_unknown_voltage_identity_is_live_only_across_inventory_changes(
     tmp_path: Path,
 ) -> None:

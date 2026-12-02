@@ -414,7 +414,8 @@ def test_memory_file_round_trips_and_a_bad_one_starts_over(tmp_path: Path) -> No
         "no temp file left"
     )
     path.write_text("{not json")
-    assert alarm_state._load_alarm_memory(path) == {}
+    blocked = alarm_state._load_alarm_memory(path)["dashboard"]["drive_registry"]
+    assert blocked["blocked"] and blocked["evidence"] == "{not json"
     # One entry that makes no sense costs only itself, not every later pass.
     good: dict[str, Any] = memory["state"]["alarms"]["a"]
     odd: dict[str, Any] = {
@@ -1220,7 +1221,8 @@ def test_the_servers_own_findings_failing_cost_nothing_else(
     monkeypatch.setattr(alarm_state, "get_hw_sensors", broken)
     asyncio.run(alarms.track_alarms_once())
     assert "unit/x.service" in alarm_state._alarm_memory["state"]["alarms"]
-    assert "dashboard" not in alarm_state._alarm_memory
+    assert alarm_state._alarm_memory["dashboard"]["alarms"] == {}
+    assert alarm_state._alarm_memory["dashboard"]["drive_registry"]["drives"] == {}
 
 
 def test_api_alarms_carries_the_servers_own_notes(
@@ -1587,6 +1589,24 @@ def test_cached_table_fault_the_collector_still_lists_stays_active(
         view = alarm_state.with_alarm_history("sensors", current, memory)
         assert [row["key"] for row in view["alarm_items"]] == [key]
         assert view["alarm_held"] == []
+    # A clean read starts clearing it. Between reads it is neither active nor
+    # "not re-checked": clearing alarms are hidden, as on every other source.
+    current.update(
+        ts=1180,
+        alarm_items=[],
+        alarms=[],
+        checked=[key],
+        voltage_polled=True,
+        voltage_observed_at=1180,
+        voltage_alarm_items=[],
+    )
+    asyncio.run(alarms.track_alarms_once())
+    current.update(ts=1240, voltage_polled=False, checked=[])
+    asyncio.run(alarms.track_alarms_once())
+    entry = alarm_state._alarm_memory["sensors"]["alarms"][key]
+    assert entry["absent"] == 1 and "unchecked_since" not in entry
+    view = alarm_state.with_alarm_history("sensors", current, alarm_state._alarm_memory)
+    assert view["alarm_items"] == [] and view["alarm_held"] == []
 
 
 def test_bmc_tables_track_independent_observations_and_hold_fan_ceiling(

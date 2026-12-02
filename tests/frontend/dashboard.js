@@ -365,7 +365,7 @@ function testDiskAccountingHistory() {
     axisNumber: v => v,
     Chart: class { constructor(canvas, chart) { Object.assign(this, chart); } },
   });
-  evaluate(context, between(app, 'function driveCapacityRows', 'function driveCapacityHTML') + between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+  evaluate(context, between(app, 'function driveCapacityRows', 'function driveCapacityHTML') + between(app, 'function historySensorEntries', '// Create a history card for a metric'));
   const stats = avg => ({ avg, min: avg, max: avg });
   const record = (minute, io) => ({ timestamp: `2026-11-27T12:0${minute}:00Z`, disk_io: io });
   const device = (id, name) => ({ id, device: 'sda', name, read_mbps: stats(4), write_mbps: stats(5) });
@@ -608,7 +608,7 @@ function testNetworkAccountingHistory() {
     axisNumber: v => v,
     Chart: class { constructor(canvas, chart) { Object.assign(this, chart); } },
   });
-  evaluate(context, between(app, 'function driveCapacityRows', 'function driveCapacityHTML') + between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+  evaluate(context, between(app, 'function driveCapacityRows', 'function driveCapacityHTML') + between(app, 'function historySensorEntries', '// Create a history card for a metric'));
   const stats = avg => ({ avg, min: avg, max: avg });
   const record = (minute, network) => ({ timestamp: `2026-11-27T12:0${minute}:00Z`, network });
   const row = (name, counted, rateIn, rateOut, label = name) => ({ interface: name, name: label, counted, in_mbps: stats(rateIn), out_mbps: stats(rateOut) });
@@ -3166,6 +3166,10 @@ function testContainerCard() {
   context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
   context.renderContainers();
   assert(html().includes('class="text-error">paused'), 'an expectation failure overrides the normal paused color');
+  context.dataCache.containers.data = {...data, every_s: 300, age_sec: 100, metrics_status: 'partial', rows: [{...row, cpu_percent: null}], expected: []};
+  context.renderContainers();
+  assert.equal(context.elements.get('containers-value').textContent, '1 observed', 'source cadence overrides direct polling cadence');
+  assert(html().includes('MiB'), 'partial resource status keeps valid RAM');
 }
 
 async function testContainerFastPolling() {
@@ -3229,7 +3233,7 @@ async function testPowerHistoryPerRecord() {
     },
   });
   evaluate(context, between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
-    between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+    between(app, 'function historySensorEntries', '// Create a history card for a metric'));
 
   const voltageRecord = (minute, value, retained) => ({
     timestamp: `2026-12-01T12:0${minute}:00Z`, sensor_schema: 1, voltage: {rail: value},
@@ -3261,6 +3265,16 @@ async function testPowerHistoryPerRecord() {
   assert.deepEqual(plain(cc.data.datasets.map(ds => ds.data)), [[0, null, null], [null, null, 250]], 'recreations and stale observations leave gaps');
   assert(cc.data.datasets[0].label.includes('aaaaaaaaaaaa') && cc.data.datasets[1].label.includes('bbbbbbbbbbbb'));
   assert.equal(context.extractHistoryValue(containerRecords[0], 'containers')[0].memory_gib, 1);
+  const partial = cr([{...container('a', null), metrics_observed_at: 1000}, container('b', 12)]);
+  partial.containers.metrics_status = 'partial';
+  partial.containers.sample_id = 'one-source-observation';
+  assert.equal(context.extractHistoryValue(partial, 'containers', 'memory_gib').length, 2,
+    'partial resource failures keep valid memory and other containers');
+  const retainedContainers = context.createHistoryChart('canvas', 'containers', [partial, partial], 'memory_gib');
+  const retainedSeries = retainedContainers.data.datasets[0];
+  assert.deepEqual(plain(retainedSeries.retainedPoints), [false, true]);
+  assert.deepEqual(plain(retainedSeries.segment.borderDash({p0DataIndex: 0, p1DataIndex: 1})), [5, 5]);
+  assert(retainedContainers.options.plugins.tooltip.callbacks.afterLabel({dataset: retainedSeries, dataIndex: 1}).includes('Last known reading'));
   const many = [cr(Array.from({length: 101}, (_, i) => ({...container('a', 0), id: 'id' + i})))];
   assert(context.containerHistoryTooLarge(many, 'cpu_percent'), 'trace limit checked before allocating datasets');
   const dense = Array(10001).fill(cr(many[0].containers.rows.slice(0, 100)));
@@ -4139,7 +4153,9 @@ function testSavedCardOrder() {
   const card = dataset => ({ dataset, before(node) { grid.splice(grid.indexOf(node), 1); grid.splice(grid.indexOf(this), 0, node); } });
   const context = vm.createContext({
     lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
-    document: { querySelectorAll: () => grid },
+    dashboardConfig: {}, defaultCardOrder: ['cpu', 'mem'], pluginDefaultOrder: [], historyDefaultOrder: ['history:cpu'],
+    document: { querySelectorAll: () => grid, querySelector: () => ({ querySelectorAll: () => grid,
+      appendChild(node) { grid.splice(grid.indexOf(node), 1); grid.push(node); } }) },
   });
   evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
     between(app, '  function savedCardOrder()', '  // Reset card order to default'));
@@ -4162,11 +4178,61 @@ function testSavedCardOrder() {
   assert.deepEqual(JSON.parse(store.cardOrder), ['mem', 'cpu', 'history:cpu'], 'a corrupt saved order is replaced');
 }
 
+function testConfiguredCardOrder() {
+  const store = {}, cards = [];
+  const grid = { querySelectorAll: () => cards, appendChild(card) {
+    const at = cards.indexOf(card); if (at >= 0) cards.splice(at, 1); cards.push(card);
+  } };
+  const card = (id, after) => id.startsWith('history:')
+    ? {dataset: {historyInstance: id.slice(8), historyAfter: after}}
+    : {dataset: {cardId: id}};
+  const context = vm.createContext({
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    dashboardConfig: {}, savedHistoryCards: () => ({}),
+    document: {querySelector: () => grid,
+      querySelectorAll: selector => selector.includes('[data-card-id]') ? cards.filter(c => c.dataset.cardId) : cards},
+  });
+  cards.push(card('cpu'), card('mem'), card('processes'));
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, '  // Capture immutable built-in defaults', '  // Reset card order to default'));
+  const keys = () => cards.map(context.cardKey);
+  context.applyCardOrder();
+  assert.deepEqual(keys(), ['cpu', 'mem', 'processes']);
+  context.dashboardConfig.card_order = ['plugin-nas.q', 'mem', 'mem', null, 1, '<bad>', 'history:cpu'];
+  context.applyCardOrder();
+  assert.deepEqual(keys(), ['mem', 'cpu', 'processes'], 'configuration arriving after startup applies');
+  assert.equal(store.cardOrder, undefined, 'applying the host order never creates a browser override');
+  cards.push(card('plugin-nas.r'), card('plugin-nas.q'), card('history:cpu'));
+  context.setPluginCardOrder(['plugin-nas.q', 'plugin-nas.r']);
+  assert.deepEqual(keys(), ['plugin-nas.q', 'mem', 'history:cpu', 'cpu', 'processes', 'plugin-nas.r'], 'late plugins and history use the same configured order');
+  context.dashboardConfig.card_order = [];
+  context.applyCardOrder();
+  assert.deepEqual(keys(), ['cpu', 'mem', 'processes', 'plugin-nas.q', 'plugin-nas.r', 'history:cpu'], 'defaults are independent of previous DOM placement and plugin arrival');
+  store.cardOrder = JSON.stringify(['mem', 'plugin-later.card']);
+  context.dashboardConfig.card_order = ['plugin-nas.q', 'cpu'];
+  context.applyCardOrder();
+  assert.deepEqual(keys(), ['mem', 'plugin-nas.q', 'cpu', 'processes', 'plugin-nas.r', 'history:cpu'], 'browser keys precede config; remaining cards keep defaults');
+  cards.push(card('plugin-later.card'));
+  context.setPluginCardOrder(['plugin-nas.q', 'plugin-nas.r', 'plugin-later.card']);
+  assert.deepEqual(keys().slice(0, 3), ['mem', 'plugin-later.card', 'plugin-nas.q'], 'unknown saved keys retain their position on arrival');
+  delete store.cardOrder; // Reset clears the override, not the configured default.
+  context.applyCardOrder();
+  assert.deepEqual(keys().slice(0, 3), ['plugin-nas.q', 'cpu', 'mem']);
+  const resolve = (order, anchors, explicit = []) => plain(context.orderedCardKeys([], explicit, order, order, new Map(anchors)));
+  const views = ['history:cpu', 'history:mem', 'history:cpu~a', 'history:cpu~b'];
+  assert.deepEqual(resolve(views, [['history:cpu~a', 'history:cpu'], ['history:cpu~b', 'history:cpu~a']]),
+    ['history:cpu', 'history:cpu~a', 'history:cpu~b', 'history:mem'], 'extra views keep nested adjacency');
+  assert.deepEqual(resolve(views, [['history:cpu~a', 'history:missing']]), views, 'missing anchor falls back to default');
+  assert.deepEqual(resolve(views, [['history:cpu~a', 'history:cpu~b'], ['history:cpu~b', 'history:cpu~a']]), views, 'cycles cannot hide or reorder views');
+  assert.deepEqual(resolve(views, [['history:cpu~a', 'history:cpu']], ['history:mem', 'history:cpu~a']),
+    ['history:mem', 'history:cpu~a', 'history:cpu', 'history:cpu~b'], 'explicit placement wins over adjacency');
+}
+
 function testSavedHistoryCards() {
   const store = {}, opened = [];
   const metrics = { cpu: {}, memory: {}, temps: { hasMinMax: true } };
   const entry = (hours, boxes = {}, extra = {}) => ({
-    card: { querySelector: selector => {
+    card: { dataset: {historyAfter: extra.after}, querySelector: selector => {
       if (selector === '.history-range-input') return { value: String(hours) };
       const range = selector.match(/data-range="(\w+)"/)?.[1];
       return range in boxes ? { checked: boxes[range] } : null;
@@ -4177,9 +4243,10 @@ function testSavedHistoryCards() {
     lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
     historyCards: new Map(), defaultHistoryHours: 24, HISTORY_METRICS: metrics,
     historyMetricAvailable: metric => Object.hasOwn(metrics, metric),
-    createHistoryCard: (metric, hours, saved, {id}) => { opened.push([metric, hours, plain(saved), id]); context.historyCards.set(id, entry(hours, {}, {metric})); },
+    createHistoryCard: (metric, hours, saved, {id}) => { opened.push([metric, hours, plain(saved), id]); context.historyCards.set(id, entry(hours, {}, {metric, after: saved.after})); },
   });
-  evaluate(context, between(app, '// The open history cards and their settings', '// Set up history button handlers'));
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, '// The open history cards and their settings', '// Set up history button handlers'));
   const saved = () => JSON.parse(store.historyCards);
 
   store.historyCards = JSON.stringify({ cpu: { hours: 6, unit: 'percent', mode: '' }, 'plugin-nas.q': { hours: 48 },
@@ -4209,7 +4276,7 @@ function testSavedHistoryCards() {
   context.historyCards.clear();
   opened.length = 0;
   store.historyCards = JSON.stringify({
-    cpu: { hours: 6 }, 'cpu~comparison': { metric: 'cpu', hours: 48 },
+    cpu: { hours: 6, after: 'history:cpu' }, 'cpu~comparison': { metric: 'cpu', hours: 48, after: 'history:cpu' },
     'plugin-nas.q~comparison': { metric: 'plugin-nas.q', hours: 72 },
     'memory~wrong': { metric: 'cpu', hours: 1 }, 'cpu~<invalid>': { metric: 'cpu', hours: 1 },
   });
@@ -4217,6 +4284,8 @@ function testSavedHistoryCards() {
   assert.deepEqual(opened.map(([metric, hours, , id]) => [metric, hours, id]),
     [['cpu', 6, 'cpu'], ['cpu', 48, 'cpu~comparison']], 'legacy and extra views restore separately; malformed identities are ignored');
   context.saveHistoryCards();
+  assert.equal(saved()['cpu~comparison'].after, 'history:cpu', 'view adjacency survives restoration and saving');
+  assert(!Object.hasOwn(saved().cpu, 'after'), 'self anchor is discarded');
   assert.deepEqual(Object.keys(saved()).sort(), ['cpu', 'cpu~comparison', 'plugin-nas.q~comparison'], 'an unavailable extra view stays saved');
   metrics['plugin-nas.q'] = {};
   opened.length = 0;
@@ -4233,6 +4302,41 @@ function testSavedHistoryCards() {
   }
 }
 
+function testHistoryViewRemoval() {
+  const store = { historyCards: JSON.stringify({cpu: {metric: 'cpu'},
+    'cpu~extra': {metric: 'cpu', after: 'history:cpu'},
+    'cpu~child': {metric: 'cpu', after: 'history:cpu~extra'},
+    'plugin-nas.q~extra': {metric: 'plugin-nas.q', after: 'history:cpu~extra'}}),
+    cardOrder: JSON.stringify(['cpu', 'history:cpu~extra', 'plugin-nas.q']) };
+  const forgotten = [], panels = [], cards = new Map();
+  const extra = id => ({metric: 'cpu', card: {dataset: {historyAfter: 'history:cpu~extra'}, remove() {}}});
+  cards.set('cpu~extra', extra('cpu~extra')); cards.set('cpu~child', extra('cpu~child'));
+  const context = vm.createContext({
+    lsGet: key => store[key] ?? null, lsSet: (key, value) => { store[key] = value; },
+    historyCards: cards, historyCache: new Map(), historyFetchInflight: new Map(),
+    cardWidthChoices: {'history:cpu~extra': true, 'history:cpu~child': false},
+    setPanelOpen: (key, open) => panels.push([key, open]), updateHistoryButtons() {},
+    forgetCardOrder: key => { forgotten.push(key); store.cardOrder = JSON.stringify(JSON.parse(store.cardOrder).filter(id => id !== key)); },
+    clearTimeout() {},
+  });
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, 'function savedHistoryCards()', 'function historyCardShowable') +
+    between(app, '// Remove a history card', '// Show history for all metrics'));
+  context.removeHistoryCard('cpu~extra', false);
+  assert.equal(forgotten.length, 0, 'temporary disappearance retains layout state');
+  assert(Object.hasOwn(JSON.parse(store.historyCards), 'cpu~extra'));
+  cards.set('cpu~extra', extra('cpu~extra'));
+  context.removeHistoryCard('cpu~extra');
+  assert.deepEqual(forgotten, ['history:cpu~extra']);
+  assert.deepEqual(panels, [['info:history:cpu~extra', false]]);
+  assert(!Object.hasOwn(context.cardWidthChoices, 'history:cpu~extra'));
+  assert.deepEqual(JSON.parse(store.cardOrder), ['cpu', 'plugin-nas.q'], 'unknown plugin position survives explicit view deletion');
+  const saved = JSON.parse(store.historyCards);
+  assert(!Object.hasOwn(saved, 'cpu~extra'));
+  assert(!Object.hasOwn(saved['cpu~child'], 'after') && !Object.hasOwn(saved['plugin-nas.q~extra'], 'after'), 'saved dependent anchors are removed');
+  assert(!Object.hasOwn(cards.get('cpu~child').card.dataset, 'historyAfter'), 'live dependent anchors are removed');
+}
+
 function testGlobalHistoryRangeSaved() {
   const store = {}, inputs = [{ value: '24' }, { value: '6' }];
   let click, select;
@@ -4247,7 +4351,8 @@ function testGlobalHistoryRangeSaved() {
     document: { getElementById: () => ({ addEventListener: (_, callback) => { click = callback; } }) },
     createDropdownPicker: (_, options) => { select = options.onSelect; },
   });
-  evaluate(context, between(app, '// The open history cards and their settings', '// Set up history button handlers') +
+  evaluate(context, between(config, 'function cardKey', '// Panels this browser') +
+    between(app, '// The open history cards and their settings', '// Set up history button handlers') +
     between(app, '// History Default Time Range Picker', '// ============================================================================'));
   context.saveHistoryCards();
   click({ currentTarget: {} });
@@ -4303,7 +4408,7 @@ function testCpuCoreOrder() {
 }
 
 (async () => {
-  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testSavedHistoryCards, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
+  for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testConfiguredCardOrder, testSavedHistoryCards, testHistoryViewRemoval, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
     testVersionFooter, testDrivePowerHistory, testContainerCard, testContainerFastPolling]) {

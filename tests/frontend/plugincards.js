@@ -55,8 +55,9 @@ class El {
   get nextElementSibling() { const s = this.parent.children; return s[s.indexOf(this) + 1] || null; }
 }
 
-function makeContext({ savedOrder = null } = {}) {
+function makeContext({ savedOrder = null, configuredOrder = [] } = {}) {
   const grid = new El();
+  const savedStorage = savedOrder ? {cardOrder: JSON.stringify(savedOrder)} : {};
   for (const id of ['cpu', 'processes']) { const card = new El(); card.dataset.cardId = id; grid.appendChild(card); }
   const calls = { noData: {}, critical: {}, warning: {}, registered: [], titles: [], unregistered: [], removedHistory: [], charts: 0, destroyed: 0, visibility: 0 };
   class Chart {
@@ -66,9 +67,11 @@ function makeContext({ savedOrder = null } = {}) {
   }
   const context = vm.createContext({
     console, JSON, Math, Number, String, Object, Array, Set, Map, Date, RegExp,
-    calls, grid, Chart,
-    document: { querySelector: sel => (sel === '.grid' ? grid : null), createElement: tag => new El(tag) },
-    lsGet: key => (key === 'cardOrder' && savedOrder ? JSON.stringify(savedOrder) : null),
+    calls, grid, Chart, savedStorage, dashboardConfig: {card_order: configuredOrder}, savedHistoryCards: () => ({}),
+    document: { querySelector: sel => (sel === '.grid' ? grid : null), createElement: tag => new El(tag),
+      querySelectorAll: sel => grid.querySelectorAll(sel.includes('[data-card-id]') ? '.card[data-card-id]' : '.card') },
+    lsGet: key => savedStorage[key] ?? null, lsSet: (key, value) => { savedStorage[key] = value; },
+    lsRemove: key => { delete savedStorage[key]; },
     updateCache() {}, cardStatus: {}, HISTORY_METRICS: {}, GPU_COLORS: ['#111111', '#222222', '#333333'],
     getCssColor: name => name, withAlpha: (c, a) => c + a, userHiddenCards: new Set(),
     CHART_TOOLTIP: {}, CHART_GRID: {}, CHART_TICK: {}, axisNumber: v => String(v), historyTicks: () => [],
@@ -90,6 +93,7 @@ function makeContext({ savedOrder = null } = {}) {
     removeHistoryCard: id => { calls.removedHistory.push(id); context.historyCards.delete(id); },
   });
   vm.runInContext(between(config, 'function cardKey', '// Panels this browser'), context);
+  vm.runInContext(between(app, '  // Capture immutable built-in defaults', '  // Reset card order to default'), context);
   vm.runInContext(between(config, 'function escapeHtml', '// Connection state'), context);
   vm.runInContext(between(app, 'function guard', '// Labels are presentation'), context);
   vm.runInContext(between(config, 'function formatTimeAgo', 'function updateCacheDisplay'), context);
@@ -153,23 +157,21 @@ function testPlaceholderThenCardsThenRemoval() {
 function testPlacementFollowsTheSavedOrder() {
   const c = makeContext({ savedOrder: ['processes', 'plugin-nas.q', 'cpu'] });
   c.applyPluginCards(response([okCard()]));
-  assert.deepEqual(cardIds(c), ['plugin-nas.q', 'cpu', 'processes'], 'before the next saved card present');
+  assert.deepEqual(cardIds(c), ['processes', 'plugin-nas.q', 'cpu'], 'all cards share the saved order');
   const end = makeContext({ savedOrder: ['cpu', 'processes', 'plugin-nas.q'] });
   end.applyPluginCards(response([okCard()]));
   assert.deepEqual(cardIds(end), ['cpu', 'processes', 'plugin-nas.q'], 'a saved final position stays last');
 }
 
 function testResetUsesTheInitialPluginPosition() {
-  const c = makeContext({ savedOrder: ['cpu', 'processes', 'plugin-nas.q'] });
+  const c = makeContext({ savedOrder: ['cpu', 'processes', 'plugin-nas.q'], configuredOrder: ['plugin-nas.r', 'processes'] });
   c.addHideButton = () => {};
   c.bindDragHandle = () => {};
-  vm.runInContext("const defaultCardOrder = ['cpu', 'processes'];", c);
-  vm.runInContext(between(app, '  globalThis.registerCard =', '  restoreCardOrder();'), c);
+  vm.runInContext(between(app, '  globalThis.registerCard =', '  applyCardOrder();\n  applyCardVisibility();'), c);
   c.applyPluginCards(response([okCard(), okCard({ id: 'nas.r' })]));
-  assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r']);
+  assert.deepEqual(Array.from(vm.runInContext('defaultCardOrder', c)), ['cpu', 'processes'], 'built-in defaults never absorb plugin arrival order');
   c.document.getElementById = () => ({});
   c.document.querySelectorAll = () => c.grid.children;
-  c.lsRemove = () => {};
   c.DEFAULT_HISTORY_LENGTH = 60;
   c.resizeHistory = () => {};
   c.resetCardVisibility = () => {};
@@ -177,7 +179,9 @@ function testResetUsesTheInitialPluginPosition() {
   c.charts = new Proxy({}, { get: () => ({ update() {} }) });
   vm.runInContext(between(app, '  function resetCardOrder()', '  // Reset layout button handler'), c);
   c.resetCardOrder();
-  assert.deepEqual(cardIds(c), ['cpu', 'processes', 'plugin-nas.q', 'plugin-nas.r']);
+  assert.deepEqual(cardIds(c), ['plugin-nas.r', 'processes', 'cpu', 'plugin-nas.q'], 'Reset restores the configured default');
+  c.applyPluginCards(response([okCard(), okCard({id: 'other.q', entry: 'other'}), okCard({id: 'nas.r'})]));
+  assert.deepEqual(cardIds(c), ['plugin-nas.r', 'processes', 'cpu', 'plugin-nas.q', 'plugin-other.q'], 'late plugins obey config after Reset');
 }
 
 function testCustomCardsArrivingAfterHistoryStayBeforeIt() {

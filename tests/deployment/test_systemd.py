@@ -11,6 +11,7 @@ and timer settings; no commands, metrics, or native modules are mocked.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import socket
@@ -35,9 +36,16 @@ UNITS = (
     "horatio-collect.timer",
     "horatio-sensors.service",
     "horatio-sensors.timer",
+    "horatio-containers.service",
     "horatio-lua.service",
     "horatio-lua-history.service",
     "horatio-lua-history.timer",
+)
+NEW_IMPLEMENTATION_FILES = (
+    "collector/health-containers.py",
+    "collector/horatio-containers.service",
+    "python/horatio/container_snapshot.py",
+    "python/horatio/drive_presence.py",
 )
 pytestmark = pytest.mark.skipif(
     os.environ.get("HORATIO_SYSTEMD_TEST") != "1",
@@ -99,7 +107,13 @@ def checkout(app: Path, ref: str) -> None:
     if ref == "HEAD":
         # Include tracked working-tree edits in local runs, without copying any
         # personal config, credentials, history, or runtime from the source.
-        for name in run("git", "ls-files", "-z").split("\0"):
+        names = set(run("git", "ls-files", "-z").split("\0"))
+        # Explicit new source files are safe to exercise before the implementation
+        # is committed. Never broaden this to personal untracked configuration.
+        names.update(
+            name for name in NEW_IMPLEMENTATION_FILES if (ROOT / name).is_file()
+        )
+        for name in names:
             if not name:
                 continue
             source, target = ROOT / name, app / name
@@ -185,6 +199,8 @@ def installed_host() -> Iterator[Path]:
         "/var/lib/horatio",
         "/usr/local/bin/health-collect.sh",
         "/usr/local/bin/health-sensors.sh",
+        "/usr/local/bin/health-containers.py",
+        *[f"/etc/systemd/system/{unit}.d" for unit in UNITS],
     ):
         assert not Path(path).exists(), f"refusing existing installation: {path}"
     for port in (8080, 61208):
@@ -222,6 +238,7 @@ def installed_host() -> Iterator[Path]:
                     if Path("/etc/systemd/system", unit).exists():
                         run("sudo", "systemctl", "disable", "--now", unit)
                         run("sudo", "rm", "-f", "/etc/systemd/system/" + unit)
+                    run("sudo", "rm", "-rf", f"/etc/systemd/system/{unit}.d")
                 run("sudo", "systemctl", "daemon-reload")
                 run("sudo", "rm", "-rf", "/etc/horatio", "/var/lib/horatio")
                 run(
@@ -230,6 +247,7 @@ def installed_host() -> Iterator[Path]:
                     "-f",
                     "/usr/local/bin/health-collect.sh",
                     "/usr/local/bin/health-sensors.sh",
+                    "/usr/local/bin/health-containers.py",
                 )
 
 
@@ -403,6 +421,353 @@ def test_python_upgrade_from_published_release(installed_host: Path) -> None:
         assert path.read_bytes() == content, path
     assert records(app)[: len(before)] == before
     assert events_path.read_bytes().startswith(events_before)
+
+
+def test_python_container_collector_without_dashboard_socket(
+    installed_host: Path,
+) -> None:
+    """Real lifecycle, resources and upgrades through a root-owned snapshot.
+
+    Docker is required, never silently skipped. All workloads are disposable.
+    """
+    app = installed_host
+    run("sudo", "docker", "info")
+    image = os.environ.get("HORATIO_DOCKER_TEST_IMAGE", "alpine:3.21")
+    run("sudo", "docker", "image", "inspect", image)
+    prefix = "horatio-ci-" + app.parent.name.removeprefix("horatio-deployment-")
+    server_name, client_name = prefix + "-server", prefix + "-client"
+    created: list[str] = []
+    network: str | None = None
+    root_config = Path("/etc/horatio/config.json")
+    snapshot_path = Path("/var/lib/horatio/containers.json")
+
+    def docker(*args: str) -> str:
+        return run("sudo", "docker", *args)
+
+    def start(name: str, script: str, *options: str) -> str:
+        identity = docker(
+            "create",
+            "--name",
+            name,
+            "--network",
+            str(network),
+            "--memory",
+            "96m",
+            "--cpus",
+            "0.5",
+            *options,
+            image,
+            "sh",
+            "-c",
+            script,
+        )
+        created.append(identity)
+        docker("start", identity)
+        return identity
+
+    def write_collector(enabled: bool, interval: int) -> bytes:
+        value = {
+            "containers": {"enabled": enabled, "every_s": interval},
+            "backup_timer": None,
+            "journal_ignore": ["container-install-preserved-marker"],
+        }
+        data = json.dumps(value) + "\n"
+        run("sudo", "tee", str(root_config), input=data)
+        return data.encode()
+
+    def source_snapshot() -> dict[str, Any]:
+        return json.loads(snapshot_path.read_text())
+
+    def observation() -> dict[str, Any]:
+        result = api("/api/containers")
+        assert result.get("source") == "collector", result
+        assert result["status"] == "ok", result
+        assert {e["name"] for e in result["expected"]} == {server_name, client_name}
+        return result
+
+    def resource_readings() -> dict[str, Any]:
+        result = observation()
+        rows = {row["name"]: row for row in result["rows"]}
+        for name in (server_name, client_name):
+            row = rows[name]
+            assert row["state"] == "running", row
+            for key in (
+                "cpu_percent",
+                "memory_bytes",
+                "memory_limit_bytes",
+                "read_bytes_s",
+                "write_bytes_s",
+                "rx_bytes_s",
+                "tx_bytes_s",
+            ):
+                value = row[key]
+                assert (
+                    type(value) in (int, float) and math.isfinite(value) and value >= 0
+                ), (key, row)
+            assert 0 < row["memory_bytes"] <= row["memory_limit_bytes"] == 96 * 1024**2
+            assert row["metrics_observed_at"] > 0 and row["metrics_observed_mono"] > 0
+            assert row["rx_bytes_s"] > 0 and row["tx_bytes_s"] > 0, row
+        server = rows[server_name]
+        assert server["cpu_percent"] > 0 and server["write_bytes_s"] > 0, server
+        assert server["read_bytes_s"] > 0, "direct reads must exercise actual block I/O"
+        assert all(e["outcome"] == "satisfied" for e in result["expected"]), result
+        return result
+
+    def alarm_present(key: str, bucket: str = "active") -> bool:
+        return any(
+            row["source"] == "containers" and row["key"] == key
+            for row in api("/api/alarms")[bucket]
+        )
+
+    def unavailable() -> bool:
+        result = api("/api/containers")
+        assert result["enabled"] and result["status"] != "ok", result
+        assert all(e["outcome"] == "unknown" for e in result["expected"]), result
+        assert alarm_present("collection"), api("/api/alarms")
+        assert alarm_present("expected/server", "held"), api("/api/alarms")
+        return True
+
+    try:
+        network = docker("network", "create", "--internal", prefix)
+        server = start(
+            server_name,
+            """set -eu
+mkdir -p /data
+dd if=/dev/urandom of=/data/payload bs=1M count=4
+httpd -f -p 8081 -h /data &
+while :; do
+    dd if=/data/payload of=/data/probe bs=1M count=4 conv=fsync
+    dd if=/data/probe of=/dev/null bs=1M iflag=direct
+    sha256sum /data/probe >/dev/null
+    rm /data/probe
+    sleep 1
+done
+""",
+            "--health-cmd",
+            "test ! -e /tmp/unhealthy && wget -q -O /dev/null http://127.0.0.1:8081/payload",
+            "--health-interval",
+            "1s",
+            "--health-timeout",
+            "2s",
+            "--health-retries",
+            "1",
+        )
+        eventually(
+            lambda: (
+                docker("inspect", "--format", "{{.State.Health.Status}}", server)
+                == "healthy"
+            )
+        )
+        start(
+            client_name,
+            f"""set -eu
+while :; do
+    wget -q -O /dev/null http://{server_name}:8081/payload || true
+    sleep 1
+done
+""",
+        )
+
+        checkout(app, "HEAD")
+        configure(app)
+        config = json.loads((app / "config.json").read_text())
+        config["containers"] = {
+            "enabled": True,
+            "source": "collector",
+            "check_interval": 15,
+            "expected": [
+                {"id": "server", "name": server_name},
+                {"id": "client", "name": client_name},
+            ],
+        }
+        (app / "config.json").write_text(json.dumps(config) + "\n")
+        dashboard_config = (app / "config.json").read_bytes()
+        run(
+            "sudo",
+            "install",
+            "-d",
+            "-m",
+            "0755",
+            "/etc/horatio",
+            "/etc/systemd/system/horatio.service.d",
+        )
+        write_collector(True, 10)
+        run(
+            "sudo",
+            "tee",
+            "/etc/systemd/system/horatio.service.d/deny-docker.conf",
+            input="[Service]\nInaccessiblePaths=/run/docker.sock /var/run/docker.sock\n",
+        )
+        run("bash", "install.sh", "--no-optional", "--container-collector", cwd=app)
+        python_ready(app)
+        for name in ("collect", "sensors"):
+            assert not Path(f"/etc/systemd/system/horatio-{name}.timer").exists(), (
+                "container-only install must not enable hardware collectors"
+            )
+        run("systemctl", "is-active", "--quiet", "horatio-containers.service")
+        installed = Path("/usr/local/bin/health-containers.py")
+        assert installed.stat().st_uid == 0 and not installed.stat().st_mode & 0o022
+        assert (
+            installed.read_bytes()
+            == (app / "collector/health-containers.py").read_bytes()
+        )
+        pid = run("systemctl", "show", "horatio.service", "-p", "MainPID", "--value")
+        # Enter the service's actual mount namespace; even a root probe cannot
+        # connect to its masked sockets. Child Glances inherits the same mask.
+        run(
+            "sudo",
+            "nsenter",
+            "--target",
+            pid,
+            "--mount",
+            "--",
+            "/usr/bin/python3",
+            "-c",
+            """import socket
+for path in ('/run/docker.sock', '/var/run/docker.sock'):
+    with socket.socket(socket.AF_UNIX) as client:
+        try:
+            client.connect(path)
+        except OSError:
+            pass
+        else:
+            raise AssertionError('dashboard socket is accessible: ' + path)
+""",
+        )
+
+        def glances_command() -> list[bytes]:
+            children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+            for child in children:
+                try:
+                    command = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
+                except (FileNotFoundError, ProcessLookupError):
+                    continue  # A short-lived ping or process probe exited.
+                if b"glances" in command:
+                    return command
+            return []
+
+        glances = eventually(glances_command)
+        option = glances.index(b"--disable-plugin")
+        assert b"containers" in glances[option + 1].split(b","), glances
+        ready = eventually(resource_readings)
+        assert ready["every_s"] == 10
+        assert (
+            snapshot_path.stat().st_uid == 0
+            and not snapshot_path.stat().st_mode & 0o022
+        )
+
+        def recorded_resources() -> bool:
+            history = api("/api/history/field/containers?hours=1")["records"]
+            for record in history:
+                sample = record.get("containers", {})
+                for row in sample.get("rows", []):
+                    if row["container_id"] == server and row.get("write_bytes_s", 0):
+                        assert sample["source"] == "collector" and sample["sample_id"]
+                        assert row["metrics_observed_at"] > 0
+                        assert all(
+                            row.get(key) is not None
+                            for key in (
+                                "cpu_percent",
+                                "memory_bytes",
+                                "rx_bytes_s",
+                                "tx_bytes_s",
+                                "read_bytes_s",
+                            )
+                        )
+                        return True
+            return False
+
+        eventually(recorded_resources)
+        # Upgrade detection must work with no horatio-collect.timer. The interval
+        # is applied on restart and survives reinstall byte-for-byte.
+        previous_run = source_snapshot()["run_id"]
+        saved_root = write_collector(True, 15)
+        run("bash", "install.sh", "--no-optional", cwd=app)
+        python_ready(app)
+        assert root_config.read_bytes() == saved_root
+        assert (app / "config.json").read_bytes() == dashboard_config
+
+        def changed_interval() -> dict[str, Any]:
+            sample = source_snapshot()
+            assert sample["run_id"] != previous_run and sample["every_s"] == 15, sample
+            return sample
+
+        first = eventually(changed_interval)
+
+        def next_interval() -> dict[str, Any]:
+            sample = source_snapshot()
+            assert (
+                sample["run_id"] == first["run_id"]
+                and sample["sequence"] > first["sequence"]
+            )
+            return sample
+
+        second = eventually(next_interval, timeout=40)
+        elapsed = (second["observed_mono"] - first["observed_mono"]) / (
+            second["sequence"] - first["sequence"]
+        )
+        assert 14.5 <= elapsed < 30, f"effective interval is {elapsed}, configured 15"
+        eventually(resource_readings)
+
+        docker("exec", server, "touch", "/tmp/unhealthy")
+        eventually(lambda: alarm_present("expected/server"), timeout=120)
+        assert (
+            next(e for e in api("/api/containers")["expected"] if e["id"] == "server")[
+                "reason"
+            ]
+            == "health unhealthy"
+        )
+        docker("exec", server, "rm", "/tmp/unhealthy")
+        eventually(lambda: not alarm_present("expected/server"), timeout=90)
+        docker("stop", "--time", "3", server)
+        eventually(lambda: alarm_present("expected/server"), timeout=90)
+        assert (
+            next(e for e in api("/api/containers")["expected"] if e["id"] == "server")[
+                "reason"
+            ]
+            == "exited"
+        )
+
+        write_collector(False, 15)
+        run("sudo", "systemctl", "restart", "horatio-containers.service")
+        eventually(unavailable)
+        write_collector(True, 15)
+        run("sudo", "systemctl", "restart", "horatio-containers.service")
+        eventually(observation)
+
+        # Scoped hardware removal must leave independent container collection.
+        run("sudo", "bash", "collector/install.sh", "--hardware", cwd=app)
+        run(
+            "sudo", "bash", "collector/install.sh", "--uninstall", "--hardware", cwd=app
+        )
+        run("systemctl", "is-active", "--quiet", "horatio-containers.service")
+        eventually(observation)
+        run(
+            "sudo",
+            "bash",
+            "collector/install.sh",
+            "--uninstall",
+            "--containers",
+            cwd=app,
+        )
+        assert not snapshot_path.exists() and not installed.exists()
+        eventually(unavailable)
+        run("sudo", "bash", "collector/install.sh", "--containers", cwd=app)
+        eventually(observation)
+        before = records(app)
+        run("bash", "install.sh", "--uninstall", cwd=app)
+        assert not Path("/etc/systemd/system/horatio-containers.service").exists()
+        assert not snapshot_path.exists() and not installed.exists()
+        assert root_config.read_bytes() == saved_root
+        assert (app / "config.json").read_bytes() == dashboard_config
+        assert records(app)[: len(before)] == before
+    finally:
+        try:
+            if created:
+                docker("rm", "--force", "--volumes", *reversed(created))
+        finally:
+            if network is not None:
+                docker("network", "rm", network)
 
 
 def test_lua_installed_service_and_unattended_timer(installed_host: Path) -> None:

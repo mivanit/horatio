@@ -656,6 +656,14 @@ def test_zfs_identity_census_replaces_renamed_and_deleted_names(
         ("power_components", {"include": "CPU"}, False),
         ("power_components", {"exclude": [False]}, False),
         ("power_components", {"exlude": ["rapl:DRAM 0"]}, False),
+        (
+            "voltage",
+            {"include": ["ipmi:*"], "labels": {"ipmi:10.1:60h": "PSU input"}},
+            True,
+        ),
+        ("voltage", {"include": []}, True),
+        ("voltage", {"include": "ipmi:*"}, False),
+        ("voltage", {"exlude": ["Aux"]}, False),
     ],
 )
 def test_alarm_expiry_and_power_configuration(

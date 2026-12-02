@@ -22,7 +22,7 @@ PYTHON: str
 SHELL, PYTHON = SOURCE.split('python3 - "$tmp" "$OUT" <<\'PY\'\n', 1)
 # The per-call timeout limits read from the config, then the GPU capture.
 LIMITS: str = SHELL[
-    SHELL.index("read -r IPMI_TIMEOUT") : SHELL.index("if command -v ipmitool")
+    SHELL.index("read -r IPMI_TIMEOUT") : SHELL.index("capture_bmc() {")
 ]
 BOUNDS: str = SHELL[
     SHELL.index("bounded_timeout() {") : SHELL.index(
@@ -36,7 +36,10 @@ GPU_CAPTURE: str = (
     + SHELL[SHELL.index("if command -v nvidia-smi") : SHELL.index("# Voltage uses")]
 )
 BMC_CAPTURE: str = SHELL[
-    SHELL.index("capture_bmc() {") : SHELL.index("if command -v ipmitool")
+    SHELL.index("capture_bmc() {") : SHELL.index(
+        "\n}\n", SHELL.index("capture_bmc() {")
+    )
+    + 3
 ]
 VOLTAGE_CAPTURE: str = BMC_CAPTURE + SHELL[SHELL.index("# Voltage uses") :]
 PYTHON = PYTHON.rsplit("\nPY", 1)[0]
@@ -988,10 +991,12 @@ def test_asserted_power_good_flag_is_an_alarm() -> None:
             "voltage.txt": "VCORE PG | 61h | ok | 3.1 | State Asserted\n"
             "PS1 PG Fail | 62h | ok | 10.1 | State Deasserted\n"
             "Other Flag | 63h | ok | 7.1 | State Asserted\n"
+            "CPU_PG | 64h | ok | 3.1 | State Asserted\n"
+            "UPGRADE | 65h | ok | 3.1 | State Asserted\n"
         }
     )
     keys = [i["key"] for i in snap["alarm_items"]]
-    assert keys == ["bmc/voltage/ipmi:3.1:61h"]
+    assert keys == ["bmc/voltage/ipmi:3.1:61h", "bmc/voltage/ipmi:3.1:64h"]
     assert "power-good fault" in snap["alarm_items"][0]["text"]
     assert "bmc/voltage/ipmi:10.1:62h" in snap["checked"]
 

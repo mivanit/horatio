@@ -151,6 +151,19 @@ async function main() {
   await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
   await waitFor("pluginCardViews.size > 0", 'plugin cards');
+  assert(await evaluate(`(() => {
+    const plugin = cardKey([...pluginCardViews.values()][0].el);
+    dashboardConfig.card_order = [plugin, 'cpu'];
+    applyCardOrder();
+    const first = () => [...document.querySelectorAll('.grid .card')].slice(0, 2).map(cardKey);
+    const configured = JSON.stringify(first()) === JSON.stringify([plugin, 'cpu']);
+    const grid = document.querySelector('.grid');
+    grid.prepend(document.querySelector('[data-card-id=processes]')); saveCardOrder();
+    document.getElementById('reset-layout-btn').click();
+    const reset = JSON.stringify(first()) === JSON.stringify([plugin, 'cpu']) && lsGet('cardOrder') === null;
+    delete dashboardConfig.card_order; applyCardOrder();
+    return configured && reset;
+  })()`), 'configured plugin-first ordering and Reset use the shared real DOM placement');
   assert(await evaluate(`(async () => {
     const snapshot = await (await fetch('/api/plugin-cards')).json(), card = snapshot.cards[0];
     const el = pluginCardViews.get(card.id).el, panel = el.querySelector('.card-info-panel');
@@ -273,6 +286,13 @@ async function main() {
       && cpu.card.querySelector('canvas').id !== ram.card.querySelector('canvas').id
       && ram.card.querySelector('h2').textContent.includes('RAM (GiB)');
   })()`), 'new view copies range/width and has its own chart, title and identity');
+  assert.equal(await evaluate("lsGet('cardOrder')"), null, 'opening history and extra views never freezes the host order');
+  const beforeAnchoredReload = pageLoads;
+  await command('Page.reload');
+  await waitFor(() => pageLoads > beforeAnchoredReload, 'anchored view reload');
+  await waitFor(`!!historyCards.get('containers')?.chart && !!${ramView}?.chart`, 'restored anchored views');
+  assert(await evaluate(`historyCards.get('containers').card.nextElementSibling === ${ramView}.card && lsGet('cardOrder') === null`),
+    'extra view adjacency survives reload without a full browser order');
   assert.equal(await evaluate(`(async () => {
     const previous = window.fetch, calls = [];
     window.fetch = (url, ...args) => { if (String(url).includes('/api/history/field/containers?')) calls.push(url); return previous(url, ...args); };
@@ -326,6 +346,12 @@ async function main() {
     && document.activeElement === ${ramView}.card.querySelector('h2')
     && document.querySelector('button[data-history-metric=containers]').classList.contains('active')`), 'H focuses the remaining view without closing it or creating another');
   await evaluate(`${ramView}.card.querySelector('.history-close-btn').click()`);
+  assert(await evaluate(`(() => {
+    const key = ${JSON.stringify('history:' + ramViewId)};
+    return !JSON.parse(lsGet('cardOrder') || '[]').includes(key)
+      && !Object.hasOwn(JSON.parse(lsGet('cardWidths') || '{}'), key)
+      && !panelOpen('info:' + key);
+  })()`), 'closing an extra view removes only its order, width and Info state');
   assert(await evaluate("!document.querySelector('button[data-history-metric=containers]').classList.contains('active')"), 'H stays active until the final view closes');
   await evaluate("createHistoryCard('containers', 120)");
   await evaluate("createHistoryCard('physical-drives', 24)");
