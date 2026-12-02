@@ -17,6 +17,7 @@ def inventory(*devices: tuple[str, list[str]], errors: list[str] | None = None) 
     return Inventory(
         {
             name: {
+                "device": name,
                 "id": ids[0] if ids else "boot:test:" + name,
                 "identity_candidates": ids,
                 "model": "Test disk",
@@ -171,11 +172,16 @@ def test_only_an_unreadable_inventory_suspends_absence(unknown: str) -> None:
     )
     current = inventory(("sdb", ["wwid:two"]))
     if unknown == "unidentified":
-        current.devices["sdc"] = {"id": "boot:b:sdc", "identity_candidates": []}
+        current.devices["sdc"] = {
+            "device": "sdc",
+            "id": "boot:b:sdc",
+            "identity_candidates": [],
+        }
     elif unknown == "inventory":
         current.errors.append("Cannot classify a device")
     else:
         current.devices["sdc"] = {
+            "device": "sdc",
             "id": "wwid:other",
             "identity_errors": ["Unreadable serial"],
         }
