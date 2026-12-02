@@ -289,9 +289,20 @@ def test_voltage_api_descriptors_and_history_keep_sources_and_signed_values(
                 "value": 12.1,
                 "unit": "V",
             },
+            # A status flag never has a number; it stays out of history.
+            {
+                "name": "VCORE PG",
+                "label": "VCORE PG",
+                "id": "ipmi:3.1:61h",
+                "entity": "3.1",
+                "value": None,
+                "unit": "V",
+                "kind": "discrete",
+            },
         ],
     }
     record = _record(hw, root)
+    assert not any("61h" in key for key in record["voltage"])
     assert sorted(
         value for value in record["voltage"].values() if value is not None
     ) == [-12, 0, 12.1]
@@ -302,6 +313,7 @@ def test_voltage_api_descriptors_and_history_keep_sources_and_signed_values(
     assert all(
         row and row["id"] in record["voltage"] and row["unit"] == "V"
         for row in expected
+        if row and row.get("kind") != "discrete"
     )
     assert {row["source"] for row in record["sensor_meta"]["voltage"].values()} == {
         "hwmon",

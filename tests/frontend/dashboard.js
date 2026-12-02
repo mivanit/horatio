@@ -3326,6 +3326,19 @@ async function testPowerHistoryPerRecord() {
   assert.equal(voltageChart.options.scales.y.min, undefined, 'negative voltage is not clipped by a zero axis floor');
   assert.equal(voltageChart.data.datasets[0].label, 'Renamed input', 'rename preserves the physical series');
   assert(voltageChart.options.plugins.tooltip.callbacks.label({dataset: voltageChart.data.datasets[0], parsed:{y:1.234}}).endsWith('1.234 V'));
+  // Records from before rows carried kind/selector: a flag recorded as an
+  // ordinary null sensor is dropped, and rules match the selector inside the ID.
+  const oldId = locator => JSON.stringify(['sensor-v1', 'bmc', 'voltage', locator, '', 'V']);
+  const oldRecords = [0, 1].map(minute => ({timestamp: `2026-11-24T12:0${minute}:00Z`, sensor_schema: 1,
+    voltage: {[oldId('ipmi:10.1:60h')]: 120, [oldId('ipmi:3.1:61h')]: null},
+    sensor_meta: {voltage: {[oldId('ipmi:10.1:60h')]: {label: 'Voltage 1', source: 'bmc', unit: 'V', kind: 'sensor'},
+      [oldId('ipmi:3.1:61h')]: {label: 'VCORE PG', source: 'bmc', unit: 'V', kind: 'sensor'}}}}));
+  assert.deepEqual(plain(context.createHistoryChart('canvas', 'voltage', oldRecords).data.datasets.map(d => d.label)),
+    ['Voltage 1'], 'a series with no number in the range is not listed');
+  context.dashboardConfig.voltage = {exclude: ['ipmi:10.1:*']};
+  assert.equal(context.createHistoryChart('canvas', 'voltage', oldRecords).data.datasets.length, 0,
+    'an exclude by selector also hides older records');
+  delete context.dashboardConfig.voltage;
   const luaVoltage = context.createHistoryChart('canvas', 'voltage', [{timestamp: '2026-11-24T12:00:00Z',
     voltage: {'hwmon:chip:device/in0': 3.3}, voltage_labels: {'hwmon:chip:device/in0': 'Supply [chip/in0]'}}]);
   assert.equal(luaVoltage.data.datasets[0].label, 'Supply [chip/in0]', 'OpenWrt history has a readable channel label');

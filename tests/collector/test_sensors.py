@@ -892,8 +892,9 @@ def test_voltage_schedule_waits_after_success_and_failure(
         "voltage_every_s": 900,
     }
     assert voltage_plan(tmp_path, {}, {}, 100)["mode"] == "poll"
-    assert voltage_plan(tmp_path, {}, previous, 999)["mode"] == "cached"
-    assert voltage_plan(tmp_path, {}, previous, 1000)["mode"] == "poll"
+    assert voltage_plan(tmp_path, {}, previous, 969)["mode"] == "cached"
+    # Due 30 s early, so timer jitter never pushes a read a whole cycle late.
+    assert voltage_plan(tmp_path, {}, previous, 970)["mode"] == "poll"
     assert voltage_plan(tmp_path, {}, previous, 99)["mode"] == "poll"
     assert (
         voltage_plan(tmp_path, {}, {**previous, "boot_id": "old"}, 999)["mode"]
@@ -918,14 +919,35 @@ def test_voltage_schedule_waits_after_success_and_failure(
 
 
 @pytest.mark.parametrize(
-    "setting",
-    [True, 0, -1, "900", {"every_s": 0}, {"every_s": True}, {"every_s": None}],
+    "config",
+    [
+        {"bmc_tables": {"voltage": setting}}
+        for setting in (
+            True,
+            0,
+            -1,
+            "900",
+            {"every_s": 0},
+            {"every_s": True},
+            {"every_s": None},
+        )
+    ]
+    + [{"bmc_tables": []}, {"bmc_tables": {"volts": False}}],
 )
-def test_invalid_voltage_schedule_fails_before_hardware_reads(
-    tmp_path: Path, setting: Any
+def test_bad_bmc_table_setting_keeps_defaults_and_reports_it(
+    tmp_path: Path, config: Any
 ) -> None:
-    with pytest.raises(subprocess.CalledProcessError, match="non-zero exit"):
-        voltage_plan(tmp_path, {"bmc_tables": {"voltage": setting}}, {})
+    """A typo must not stop the run: every table keeps working on its default,
+    and the main stage alarms config/bmc_tables with the reason."""
+    plan = voltage_plan(tmp_path, config, {})
+    assert plan == {"mode": "poll", "every_s": 900, "previous": {}}
+    problems = (tmp_path / "bmc-config-problems").read_text()
+    assert "bmc_tables" in problems
+    fixture = TestGPUSensors()
+    snap, _ = fixture.collect(files={"bmc-config-problems": problems})
+    assert any(i["key"] == "config/bmc_tables" for i in snap["alarm_items"])
+    clean, _ = fixture.collect(files={"bmc-config-problems": ""})
+    assert "config/bmc_tables" in clean["checked"]
 
 
 def test_voltage_cache_retains_evidence_without_claiming_checks() -> None:
@@ -940,7 +962,9 @@ def test_voltage_cache_retains_evidence_without_claiming_checks() -> None:
     assert cached["voltage"] == initial["voltage"]
     assert cached["voltage_observed_at"] == 100
     assert cached["voltage_polled"] is False
-    assert cached["alarm_items"] == []
+    # The last read's fault is still current: listed with this minute's alarms.
+    assert cached["alarm_items"] == initial["alarm_items"]
+    assert cached["alarms"] == initial["alarms"]
     assert cached["voltage_alarm_items"] == initial["alarm_items"]
     assert cached["voltage_checked"] == initial["voltage_checked"]
     assert "bmc/voltage/ipmi:7.1:60h" in cached["voltage_checked"]
@@ -953,6 +977,22 @@ def test_voltage_cache_retains_evidence_without_claiming_checks() -> None:
     assert disabled["voltage"] == []
     assert disabled["voltage_observed_at"] is None
     assert not disabled["voltage_polled"]
+
+
+def test_asserted_power_good_flag_is_an_alarm() -> None:
+    """ipmitool prints ok for every discrete sensor; a PG flag's fault is only
+    in its reading. Other discrete flags are not judged (vendor conventions)."""
+    snap, _ = TestGPUSensors().collect(
+        files={
+            "voltage.txt": "VCORE PG | 61h | ok | 3.1 | State Asserted\n"
+            "PS1 PG Fail | 62h | ok | 10.1 | State Deasserted\n"
+            "Other Flag | 63h | ok | 7.1 | State Asserted\n"
+        }
+    )
+    keys = [i["key"] for i in snap["alarm_items"]]
+    assert keys == ["bmc/voltage/ipmi:3.1:61h"]
+    assert "power-good fault" in snap["alarm_items"][0]["text"]
+    assert "bmc/voltage/ipmi:10.1:62h" in snap["checked"]
 
 
 @pytest.mark.parametrize("mode", ["cached", "disabled"])
@@ -993,9 +1033,10 @@ def test_each_bmc_table_has_independent_schedule(
         f"{table}_observed_at": 110,
         f"{table}_scheduled_at": 100,
     }
-    voltage_plan(tmp_path, {}, previous, 159)
+    voltage_plan(tmp_path, {}, previous, 129)
     assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "cached"
-    voltage_plan(tmp_path, {}, previous, 100 + default)
+    # A run 59 s after the last one still reads a 60-second table.
+    voltage_plan(tmp_path, {}, previous, 159 if default == 60 else 100 + default)
     assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "poll"
     voltage_plan(tmp_path, {"bmc_tables": {table: False}}, previous, 159)
     assert (
@@ -1003,8 +1044,9 @@ def test_each_bmc_table_has_independent_schedule(
     )
     voltage_plan(tmp_path, {}, {**previous, f"{table}_status": "disabled"}, 159)
     assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "poll"
-    with pytest.raises(subprocess.CalledProcessError):
-        voltage_plan(tmp_path, {"bmc_tables": {table: {"every_s": -1}}}, previous)
+    voltage_plan(tmp_path, {"bmc_tables": {table: {"every_s": -1}}}, previous, 129)
+    plan = json.loads((tmp_path / f"{table}-plan.json").read_text())
+    assert plan["mode"] == "poll" and plan["every_s"] == default
 
 
 def test_cached_bmc_tables_preserve_evidence_without_caching_rapl() -> None:
@@ -1034,7 +1076,11 @@ def test_cached_bmc_tables_preserve_evidence_without_caching_rapl() -> None:
     cached, _ = fixture.collect(
         config=config, capture_start=160, files={**rapl, **plans}
     )
-    assert cached["alarm_items"] == []
+    assert cached["alarm_items"] == [
+        item
+        for table in ("fan", "temperature", "current", "voltage")
+        for item in initial[f"{table}_alarm_items"]
+    ]
     assert not any(
         key.startswith(
             ("bmc/", "fans/ceiling", "capture/fan", "capture/temp", "capture/power")

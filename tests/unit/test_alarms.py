@@ -590,7 +590,8 @@ def test_cached_voltage_fault_is_discovered_after_dashboard_was_away() -> None:
     assert kinds(events) == [("raised", key)]
     assert events[0]["timestamp"] == alarm_state._iso(1000)
     held = memory["sensors"]["alarms"][key]
-    assert held["since"] == held["unchecked_since"] == 1000
+    # The snapshot still lists the fault from its last read: active, not unchecked.
+    assert held["since"] == 1000 and "unchecked_since" not in held
     assert cached(1120, 1000) == []
     # A later changed reading can also have happened while the server was away.
     fault = item(key, "Voltage: critical", 90)
@@ -1546,6 +1547,46 @@ def test_missed_voltage_check_consumes_coverage_once(
         ts=6400, checked=[key, capture], voltage_polled=True, voltage_observed_at=6400
     )
     assert key not in track()
+
+
+def test_cached_table_fault_the_collector_still_lists_stays_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The collector lists a cached table's last-read faults with the current
+    alarms: shown active between reads, never as held (orange, retirable)."""
+    from horatio import alarm_state, alarms, system
+
+    key = "bmc/voltage/ipmi:10.1:60h"
+    fault = item(key, "PSU input: status cr")
+    current = snapshot(
+        1000,
+        [fault],
+        [key],
+        voltage_status="ok",
+        voltage_polled=True,
+        voltage_observed_at=1000,
+        voltage_alarm_items=[fault],
+        voltage_checked=[key],
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms, "_server_findings_or_none", lambda: {"alarm_items": [], "checked": []}
+    )
+    asyncio.run(alarms.track_alarms_once())
+    for ts in (1060, 1120):
+        current.update(ts=ts, voltage_polled=False, checked=[])
+        asyncio.run(alarms.track_alarms_once())
+        memory = alarm_state._alarm_memory
+        assert "unchecked_since" not in memory["sensors"]["alarms"][key]
+        view = alarm_state.with_alarm_history("sensors", current, memory)
+        assert [row["key"] for row in view["alarm_items"]] == [key]
+        assert view["alarm_held"] == []
 
 
 def test_bmc_tables_track_independent_observations_and_hold_fan_ceiling(
