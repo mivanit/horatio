@@ -28,8 +28,11 @@ In the dashboard's `config.json` (all keys optional; restart after changes):
 A selector is an exact remembered hardware ID (`wwid:`, `serial:` or `udev:`),
 or a glob on what udev reports: `path:` (`ID_PATH`, the port or bay), `bus:`
 (`ata`, `nvme`, `scsi`, `usb`, ...) or `model:`. Find the values in
-`/api/storage-health` → `drive_presence.drives`. Kernel names such as `sda` are
-never selectors; they change between boots.
+`/api/storage-health` → `physical_drives`: each connected drive's `path`, `bus`,
+`removable` and `identity_candidates` (its hardware IDs). Drives that are being
+watched are also in `drive_presence.drives`; ignored USB and removable drives are
+only in `physical_drives`. Kernel names such as `sda` are never selectors; they
+change between boots.
 
 - **USB drives and removable media are ignored by default**: backup disks are
   unplugged on purpose. A USB enclosure is recognized by its bus or its path, even
@@ -41,10 +44,15 @@ never selectors; they change between boots.
 - `critical` makes a matching drive's or bay's missing alarm critical instead of
   a warning.
 - `bays` lists exact `ID_PATH` values of ports that must always hold a drive,
-  whichever drive that is. An empty bay alarms; replacing the drive in it does
-  not. Drives in a bay are still remembered by their own identity too, so a
-  drive moved out of a watched bay raises both alarms. Bay alarms are not
-  retirable; remove the bay from `bays` instead.
+  whichever drive that is. Only an empty bay raises the bay alarm. Drives are
+  also remembered by their own identity, wherever they are plugged in:
+  - Moving a drive to another port alarms only the bay it left; the drive is
+    still present.
+  - Swapping in a new drive leaves the bay satisfied, but the old drive alarms
+    as missing until you retire it.
+  - Pulling a drive out raises both alarms.
+
+  Bay alarms are not retirable; remove the bay from `bays` instead.
 
 A device of size 0 (an empty card-reader slot, empty virtual media) is not a
 drive and is skipped. Disabling, excluding or un-baying preserves expectations
@@ -81,9 +89,14 @@ another device or conflicts with what was recorded (a different WWID or serial)
 is held unknown with that warning instead: neither missing nor recovered.
 Duplicate identity evidence survives restarts, so one remaining duplicate cannot
 silently stand in for the original drive. Retirement cannot resolve an identity
-conflict while a drive is connected or its absence is uncertain. Only an
-unreadable inventory holds every drive. If a complete scan shows no
-possible matching device, intentional removal can still be retired.
+conflict while a drive is connected or its absence is uncertain.
+
+An incomplete inventory holds every drive not seen in it, and every bay, unknown,
+with the reason in the coverage warning. That covers an unreadable
+`/sys/class/block`, and also a single device whose type cannot be read ("Cannot
+classify device …"). Drives that were seen stay present. A held drive cannot be
+retired. Once a complete scan shows no device that could be the drive, it is
+missing, and an intentional removal can be retired.
 
 Drive expectations share `logs/alarms-state.json` with alarm memory. Learning a
 new expectation forces a save. A save failure appears in the alarm persistence

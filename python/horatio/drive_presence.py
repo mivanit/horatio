@@ -255,8 +255,8 @@ def observe(
 
     Alarms are cheap and config can silence them, so doubt is local: a device
     that cannot be identified is reported, and only a drive whose own identity is
-    duplicated or conflicting is held unknown. Only an unreadable inventory
-    holds every drive.
+    duplicated or conflicting is held unknown. An incomplete inventory (any
+    inventory error) holds every drive it did not see, and every bay.
     """
     registry = empty() if previous is None else load(previous)
     if registry.get("blocked"):

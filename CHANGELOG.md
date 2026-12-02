@@ -28,7 +28,8 @@ Changes since 0.5.0, in short; the full list is under Changes.
   a stuck Glances, alarm state that cannot be saved and journal floods each
   raise one alarm or notification instead of freezing the server or logging
   every few seconds.
-- **server.log is never deleted:** rotated logs are compressed and kept.
+- **server.log is never deleted:** it rolls over at 5 MiB into
+  `server.log.<time>` files that are kept.
 
 ### Upgrade requirements
 
