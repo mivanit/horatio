@@ -310,7 +310,7 @@ function testStorageCards() {
     const html = context.elements.get('drive-health-content').innerHTML;
     assert(html.includes('70.0 / 100.0 GiB') && html.includes('(unverified)'));
     assert(html.includes('Refresh failed; showing last known observations.'));
-    assert(context.elements.get('zfs-content').innerHTML.includes('allocated /'));
+    assert(context.elements.get('zfs-content').innerHTML.includes(`${70 * 1024**3} bytes / ${100 * 1024**3} bytes`), 'the last known pool stays shown');
     assert.equal(context.dataCache.storageHealth.lastUpdate, 123000, 'a failed refresh never makes the observation newer');
     assert.equal(context.statuses['drive-health'], false, 'retained values do not hide the failed request');
     assert.equal(successfulRenders['drive-health'], successesBeforeFailure, 'stale rendering never resets successful-fetch time');
