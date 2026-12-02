@@ -8,11 +8,15 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **BMC polling:** each table supports its own `{"every_s": ...}` interval or
   `false` to disable, under `bmc_tables` in `/etc/horatio/config.json`. Voltage
   defaults to 900 seconds; fan, temperature and current default to 60 seconds.
-  Changes apply on the next collector run. RAPL, hwmon and GPU readings remain
+  Changes apply on the next collector run. A table counts as due up to 30 s
+  early, so timer jitter never skips a minute. An invalid setting or unknown
+  table name is a `config/bmc_tables` alarm; that table keeps its default and
+  the other sensors are still read. RAPL, hwmon and GPU readings remain
   independent. Update the installed root collector to use these settings; see
   [collector configuration](collector/README.md#config-etchoratioconfigjson).
 - **Cached sensor readings:** each BMC table retains its observation time and
-  alarm evidence between reads. Scheduled skips do not count as healthy checks;
+  alarm evidence between reads. Faults from a table's last read stay active
+  (red, not retirable) until a read no longer reports them. Scheduled skips do not count as healthy checks;
   disabled tables and failed reads have distinct statuses. History identifies
   cached readings with dashed segments and read-time details, including fan
   ranges and temperature maxima that contain cached readings. Power breakdowns
@@ -20,8 +24,14 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **Voltage display:** dashboard `voltage.include`, `exclude` and `labels`
   rules select and rename channels in the card and history without changing
   collection or alarms. Explicit discrete status flags are grouped into one
-  count; numeric channels without a reading remain individually visible.
-  Grouping does not add power-good alarm rules.
+  count and are not written to history; numeric channels without a reading
+  remain individually visible. History hides voltage series with no reading in
+  the range, and the rules also match records written before this release.
+- **Power-good alarm:** a BMC voltage flag with `PG` as a word in its name
+  ("VCORE PG", "PS1 PG Fail") that reads "State Asserted" raises an alarm.
+  ipmitool reports every such flag as `ok`, so this fault was silent before.
+- **History read budget:** the Python `history.max_read_mb` default is now
+  192 MiB (was 128), so a full day fits on hosts with BMC sensors.
 - **Process table:** values and units stay on one line, columns have more room,
   and horizontal scrolling stays inside the card on mobile and resized layouts.
 - Plugin cards can supply optional `info` text for their Info panel. Entry-level

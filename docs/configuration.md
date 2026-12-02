@@ -91,7 +91,7 @@ receives and prints, the widgets, debugging, and what a plugin may do.
 | `history.sample_duration`, `history.sample_count` | Python: average `sample_count` samples over `sample_duration` seconds per record. | 10 seconds, 5 samples |
 | `history.max_gap_seconds` | Leave a gap in charts when records are further apart than this; `0` joins everything. | 3600 |
 | `history.max_hours` | Python: largest history window any read serves, in hours. | 8760 |
-| `history.max_read_mb` | Maximum history tail read per request, in MiB (a number; Python accepts 0.001–65536 and uses the default otherwise). Restart after changing. | Python: 128; Lua: 4 |
+| `history.max_read_mb` | Maximum history tail read per request, in MiB (a number; Python accepts 0.001–65536 and uses the default otherwise). Restart after changing. | Python: 192; Lua: 4 |
 | `history.max_file_mb` | Lua: history file size that triggers archiving its older half. | 16 |
 | `history.ping_enabled` | Python: ping the `ping_targets` during each record and store the results. | `true` |
 | `history.processes_enabled`, `history.process_count` | Python: record processes, and how many top processes to select by CPU and by memory. | `false`, 10 |
@@ -113,7 +113,7 @@ On Python, `history.max_hours` accepts 0.1–8760 hours and clamps larger reques
 a year-long window parses up to `history.max_read_mb` of the history tail into memory.
 Both backends accept a positive number of MiB, including fractions. A larger read
 budget can cover more records but requires more memory to parse them. The default
-is 128 MiB on Python (about a day on a busy box) and 4 MiB on Lua; neither guarantees a fixed duration, since
+is 192 MiB on Python (about a day on a busy box with a BMC) and 4 MiB on Lua; neither guarantees a fixed duration, since
 record sizes and recording intervals vary. For example, `"max_read_mb": 32` inside
 the `history` object sets a 32 MiB budget after restarting Horatio.
 
@@ -279,13 +279,15 @@ Dashboard `config.json` supports display-only voltage selection and labels:
 
 ```json
 "voltage": {
-  "include": ["ipmi:*", "hwmon:*"],
+  "include": ["ipmi:*", "Vcore", "+12V"],
   "exclude": ["Aux input"],
   "labels": {"ipmi:10.1:60h": "PSU input"}
 }
 ```
 
 Rules match the normalized ID, `selector`, or original label, case-sensitively.
+BMC channel IDs start with `ipmi:`; hwmon channels have no such prefix, so match
+them by label or selector.
 `*` matches any text and `?` one character; other characters are literal.
 Omitting `include` shows all channels; `include: []` shows none. Exclusions win.
 The first matching label wins and overrides `sensor_labels` for voltage. These
@@ -293,13 +295,17 @@ rules apply to the live card and history charts after a page reload; they do not
 change recorded data, polling, or alarms. Use actual selectors from the API or
 reading hover details instead of the illustrative selector above.
 
-Explicit discrete status flags are grouped into one count. A numeric sensor
-without a reading still appears individually as unavailable. Grouping flags does
-not add new alarm rules: BMC status and SEL checks continue independently.
+Explicit discrete status flags are grouped into one count and are not written
+to history, since they never carry a number. A numeric sensor without a reading
+still appears individually as unavailable. Grouping flags does not change alarm
+rules: BMC status and SEL checks continue independently.
 IPMI's generic digital state (event/reading type `03h`) distinguishes asserted
-from deasserted, not healthy from faulty. A model-specific meaning is needed
-before treating a power-good flag as an alarm; see the
+from deasserted, not healthy from faulty; see the
 [IPMI generic event table](https://www.intel.com/content/dam/www/public/us/en/documents/product-briefs/platform-event-trap.pdf#page=11).
+ipmitool prints status `ok` for every such flag whatever its state, so the one
+flag rule is Dell's: a flag with `PG` as a word in its name ("VCORE PG",
+"PS1 PG Fail") reads "State Deasserted" while healthy, and "State Asserted" is a
+power-good fault alarm. Other flags are counted but not judged.
 Per-table polling settings belong in the separate collector config
 `/etc/horatio/config.json`; see [collector configuration](../collector/README.md#config-etchoratioconfigjson).
 

@@ -155,8 +155,10 @@ table), `disabled` when BMC voltage polling is switched off, `unavailable` when 
 capture. Partial voltage values become null on error, retaining channel
 descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
 labels or reordered rows cannot join different channels in history. A BMC voltage
-sensor whose status is `nc`, `cr` or `nr` raises a
-`bmc/voltage/ipmi:<entity>:<sensor-number>` alarm. Recovery checks use the same
+sensor whose status is `nc`, `cr` or `nr`, or a power-good flag (`PG` as a word
+in its name, `kind` `discrete`) reading "State Asserted", raises a
+`bmc/voltage/ipmi:<entity>:<sensor-number>` alarm. Discrete flags are not
+written to history. Recovery checks use the same
 channel identity, so renaming a label preserves the occurrence and a healthy
 channel cannot clear a different channel's alarm. Unidentified or duplicate-ID
 voltage rows can report faults but cannot establish recovery. Older name-based
@@ -170,9 +172,10 @@ when disabled/unavailable; on error it is not a successful reading time.
 `voltage_polled` is true only when this snapshot attempted a voltage read.
 Scheduled snapshots reuse the last table and status without advancing its time
 or counting toward alarm recovery. `voltage_alarm_items` and `voltage_checked`
-retain findings and coverage from that attempt separately from current
-`alarm_items` and `checked`; the alarm tracker consumes each original read once
-and exposes unresolved cached findings as held.
+retain findings and coverage from that attempt. Its findings are also listed in
+the current `alarms`/`alarm_items`: still active, not held, and not retirable
+until a read no longer reports them. Its coverage is not repeated in `checked`.
+The alarm tracker consumes each original read once.
 Normalized voltage measurements carry this
 `observed_at` and a `retained` boolean. History preserves retained values with
 those fields, drawing cached stretches dashed and showing the original read
