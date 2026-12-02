@@ -110,7 +110,7 @@ def test_journal_flood_holds_existing_alarm_until_complete_captures(
     try:
         from horatio import alarm_state
 
-        fault = PREFIX + b"serverus-fans: failsafe: ipmitool timed out\n"
+        fault = PREFIX + b"failsafe: ipmitool timed out\n"
         first = collect(tmp_path / "first", capture(tmp_path / "first-raw", fault))[0]
         known, _ = alarm_state.track_alarms(
             {}, first["alarm_items"], first["checked"], 1000, 3
