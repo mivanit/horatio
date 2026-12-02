@@ -9,7 +9,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   default and warns when one disappears, including unmounted drives outside a
   pool. Intentional removals can be retired from the alarm controls. Uncertain
   identity and unreadable inventory never count as recovery. No extra SMART
-  reads are made. See [drive presence](docs/drive-presence.md).
+  reads are made. Serial metadata discovered later is retained for subsequent
+  identity fallback; conflicting serials remain uncertain. See
+  [drive presence](docs/drive-presence.md).
 - **Configured layout:** `card_order` sets a host-wide default, with browser
   overrides and consistent placement for late plugins and history views.
   Reset Layout restores the configured default. See [card order](docs/card-order.md).
@@ -20,6 +22,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   retains observation times in history. Container-only installation is supported;
   update/install it with `./install.sh --container-collector`, configure both
   sides, and restart the services. See [container collector](docs/container-collector.md).
+  Crash-loop restoration preserves container IDs across dashboard restarts and
+  source changes, so replacements do not inherit another instance's fault and
+  an existing fault still requires an observed quiet period before recovery.
 
 - **BMC polling:** each table supports its own `{"every_s": ...}` interval or
   `false` to disable, under `bmc_tables` in `/etc/horatio/config.json`. Voltage
@@ -48,6 +53,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   written to history; numeric channels without a reading remain individually
   visible. History hides voltage series with no reading in the range, and the
   rules also match records written before this release.
+  Lua history label filters now match its live readings, and Lua JSON responses
+  preserve voltage precision instead of rounding readings to two decimal places.
 - **Power-good alarm:** a BMC voltage flag with `PG` as a word in its name
   ("VCORE PG", "PS1 PG Fail", "CPU_PG") in its fault state raises an alarm.
   ipmitool reports every such flag as `ok`, so this fault was silent before. The

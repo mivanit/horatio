@@ -432,8 +432,21 @@ def test_python_container_collector_without_dashboard_socket(
     """
     app = installed_host
     run("sudo", "docker", "info")
-    image = os.environ.get("HORATIO_DOCKER_TEST_IMAGE", "alpine:3.21")
+    image = os.environ.get("HORATIO_DOCKER_TEST_IMAGE", "horatio-collector-test:local")
     run("sudo", "docker", "image", "inspect", image)
+    # Fail immediately for a custom image missing the workload's HTTP server.
+    run(
+        "sudo",
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        image,
+        "sh",
+        "-c",
+        "command -v httpd",
+    )
     prefix = "horatio-ci-" + app.parent.name.removeprefix("horatio-deployment-")
     server_name, client_name = prefix + "-server", prefix + "-client"
     created: list[str] = []
@@ -761,6 +774,19 @@ for path in ('/run/docker.sock', '/var/run/docker.sock'):
         assert root_config.read_bytes() == saved_root
         assert (app / "config.json").read_bytes() == dashboard_config
         assert records(app)[: len(before)] == before
+    except Exception:
+        # Capture fixture evidence before cleanup; a failed prerequisite must not
+        # look like a collector failure with only an uninformative assert False.
+        for identity in created:
+            for args in (
+                ("inspect", "--format", "{{json .State}}", identity),
+                ("logs", "--tail", "50", identity),
+            ):
+                try:
+                    print(docker(*args))
+                except (AssertionError, OSError, subprocess.TimeoutExpired) as error:
+                    print(f"Could not read container diagnostics: {error}")
+        raise
     finally:
         try:
             if created:

@@ -133,7 +133,17 @@ minutes.
 These tests install system services and require a disposable systemd host,
 passwordless sudo, the documented backend prerequisites, and a uv-managed Python
 under the invoking user's home. They refuse an existing Horatio installation and
-are excluded from the default test suite. To run one backend:
+are excluded from the default test suite. Python's container acceptance test
+also needs Docker and the workload image below. Build it before running the
+tests: base Alpine lacks the HTTP server used by the health and traffic checks.
+The workload network is internal, so packages cannot be installed at runtime.
+
+```bash
+sudo docker build --pull -t horatio-collector-test:local \
+  -f tests/deployment/Dockerfile.containers tests/deployment
+```
+
+To run one backend:
 
 ```bash
 HORATIO_SYSTEMD_TEST=1 uv run --locked pytest -v tests/deployment/test_systemd.py -k python

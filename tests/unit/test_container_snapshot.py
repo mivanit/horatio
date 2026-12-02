@@ -554,3 +554,169 @@ def test_wall_clock_jump_does_not_break_contiguous_collector_confirmation(
             False,
         )
     assert "expected/app" in memory["containers"]["alarms"]
+
+
+@pytest.mark.parametrize(
+    "previous_source, source",
+    [
+        ("collector", "docker"),
+        ("docker", "collector"),
+        ("collector", "collector"),
+        ("docker", "docker"),
+    ],
+)
+@pytest.mark.parametrize("replaced", [False, True])
+def test_restart_restores_crash_loop_by_instance_through_either_source(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    previous_source: str,
+    source: str,
+    replaced: bool,
+) -> None:
+    """Real startup wiring and both readers preserve faults, not old identities."""
+    import httpx
+
+    from horatio import alarm_state, alarms, app, container_snapshot, containers, core
+
+    def select_source(value: str) -> None:
+        monkeypatch.setattr(
+            containers,
+            "SETTINGS",
+            containers.read_settings(
+                {
+                    "containers": {
+                        "enabled": True,
+                        "source": value,
+                        "docker_host": "http://docker",
+                        "expected": [{"id": "app", "name": "app"}],
+                    }
+                }
+            ),
+        )
+
+    select_source(previous_source)
+    memory: dict[str, Any] = {}
+    for seq in (1, 2):
+        alarms._apply_container_observation(
+            memory,
+            {
+                "status": "ok",
+                "fetched_at": 800 + seq * 15,
+                "looping_ids": [A],
+                "expected": [
+                    {
+                        "id": "app",
+                        "name": "app",
+                        "outcome": "violated",
+                        "reason": "restarting repeatedly (crash loop)",
+                    }
+                ],
+            },
+            seq,
+            False,
+        )
+    state_path = tmp_path / "alarm-state.json"
+    alarm_state._save_alarm_memory(memory, state_path)
+    memory = alarm_state._load_alarm_memory(state_path)
+    monkeypatch.setattr(alarm_state, "_alarm_memory", memory)
+    alarms._alarm_ready.set()
+    select_source(source)
+    monkeypatch.setattr(core, "_BOOT_ID", BOOT)
+    identity = "b" * 64 if replaced else A
+    at = [100.0]
+    clock = SimpleNamespace(monotonic=lambda: at[0], time=lambda: at[0] + 1000)
+    monkeypatch.setattr(containers, "time", clock)
+    monkeypatch.setattr(container_snapshot, "time", clock)
+    path = tmp_path / "containers.json"
+    monkeypatch.setattr(container_snapshot, "SNAPSHOT_PATH", path)
+
+    def write_sample() -> None:
+        value = payload(int((at[0] - 100) / 15) + 1, interval=15, mono=at[0])
+        value["rows"][0].update(
+            id="docker:" + identity,
+            container_id=identity,
+            restart_count=0 if replaced else 2,
+        )
+        path.write_text(json.dumps(value))
+
+    write_sample()
+
+    def docker_response(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/4/containers":
+            body: Any = []
+        elif request.url.path == "/containers/json":
+            body = [{"Id": identity}]
+        else:
+            body = {
+                "Id": identity,
+                "Name": "/app",
+                "RestartCount": 0 if replaced else 2,
+                "State": {
+                    "Status": "running",
+                    "Running": True,
+                    "Paused": False,
+                    "Restarting": False,
+                    "Dead": False,
+                    "Health": {"Status": "healthy"},
+                },
+            }
+        return httpx.Response(200, json=body)
+
+    client = httpx.AsyncClient
+
+    def mock_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        return client(
+            base_url="http://docker", transport=httpx.MockTransport(docker_response)
+        )
+
+    monkeypatch.setattr(containers.httpx, "AsyncClient", mock_client)
+    monkeypatch.setattr(core, "_glances_client", mock_client)
+    monkeypatch.setattr(core.state, "glances_url", "http://glances")
+    observations = []
+    cleared = []
+
+    async def callback(value: dict[str, Any], sequence: int, grace: bool) -> None:
+        changes = alarms._apply_container_observation(memory, value, sequence, grace)
+        observations.append((at[0] - 100, value["expected"][0]["outcome"]))
+        cleared.extend(
+            at[0] - 100
+            for event in changes
+            if event["key"] == "expected/app" and event["event"] == "cleared"
+        )
+        if at[0] - 100 < (15 if replaced else 615):
+            assert "expected/app" in memory["containers"]["alarms"]
+
+    async def sleep(delay: float) -> None:
+        at[0] += 15
+        if at[0] > 715:
+            raise asyncio.CancelledError
+        write_sample()
+
+    patched_asyncio = SimpleNamespace(
+        to_thread=asyncio.to_thread, wait_for=asyncio.wait_for, sleep=sleep
+    )
+    monkeypatch.setattr(containers, "asyncio", patched_asyncio)
+    monkeypatch.setattr(container_snapshot, "asyncio", patched_asyncio)
+    monkeypatch.setattr(alarms, "observe_container_alarms", callback)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app._container_observer())
+    assert cleared == ([15] if replaced else [615])
+    assert all(
+        outcome == ("violated" if not replaced and elapsed < 600 else "satisfied")
+        for elapsed, outcome in observations
+    )
+
+
+def test_modern_empty_loop_ids_do_not_restore_held_fault_by_name() -> None:
+    from horatio import containers
+
+    containers.restore_restart_state(
+        {
+            "looping_ids": [],
+            "matchers": {"app": ["docker", "app"]},
+            "alarms": {"expected/app": {"value": "restarting repeatedly (crash loop)"}},
+        }
+    )
+    rows = payload()["rows"]
+    containers.count_recent_restarts(rows, 100)
+    assert not rows[0]["crash_loop"]

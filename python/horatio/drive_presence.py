@@ -238,8 +238,14 @@ def observe(
             row = drives[key]
             old_wwids = {alias for alias in row["aliases"] if alias.startswith("wwid:")}
             new_wwids = {alias for alias in safe if alias.startswith("wwid:")}
-            if key in ambiguous or (
-                old_wwids and new_wwids and old_wwids.isdisjoint(new_wwids)
+            if (
+                key in ambiguous
+                or old_wwids
+                and new_wwids
+                and old_wwids.isdisjoint(new_wwids)
+                or row.get("serial")
+                and serial
+                and row["serial"] != serial
             ):
                 uncertain = True
                 issues.append(
@@ -250,6 +256,17 @@ def observe(
             row["status"] = "excluded" if key in excluded else "present"
             row["last_seen"] = max(row["last_seen"], now)
             row["aliases"] = list(dict.fromkeys([*row["aliases"], *safe]))[:16]
+            # A strong identity may arrive before serial metadata. Remember the
+            # serial once corroborated so a later loss of WWID/model can still
+            # match this expectation without inventing another drive.
+            if (
+                not row.get("serial")
+                and isinstance(serial, str)
+                and serial
+                and f"serial:{device.get('model') or ''}:{serial}" in safe
+            ):
+                row["serial"] = serial
+                known_serial_counts[serial] += 1
             if not row["model"]:
                 row["model"] = str(device.get("model") or "")[:256]
             continue

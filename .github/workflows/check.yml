@@ -146,8 +146,9 @@ jobs:
           fi
           sudo systemctl start docker
           sudo docker info
-          sudo docker pull alpine:3.21
-          echo 'HORATIO_DOCKER_TEST_IMAGE=alpine:3.21' >> "$GITHUB_ENV"
+          sudo docker build --pull -t horatio-collector-test:local \
+            -f tests/deployment/Dockerfile.containers tests/deployment
+          echo 'HORATIO_DOCKER_TEST_IMAGE=horatio-collector-test:local' >> "$GITHUB_ENV"
       - name: Exercise installed services on the disposable runner
         env:
           HORATIO_SYSTEMD_TEST: "1"

@@ -130,14 +130,15 @@ GLANCES_MAX_MISSES: Final[int] = (
 
 
 async def _container_observer() -> None:
+    await alarms._alarm_ready.wait()
+    saved = alarm_state._alarm_memory.get("containers", {})
     if containers.SETTINGS.source == "collector":
-        await alarms._alarm_ready.wait()
         await container_snapshot.run_collector_reader(
             alarms.observe_container_alarms,
-            saved=alarm_state._alarm_memory.get("containers", {}),
+            saved=saved,
         )
     else:
-        await containers.runner(alarms.observe_container_alarms)
+        await containers.runner(alarms.observe_container_alarms, saved=saved)
 
 
 async def _glances_answers() -> bool:

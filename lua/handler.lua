@@ -62,7 +62,9 @@ function json.encode(val)
             -- OpenWrt's Lua uses 32-bit integers; byte totals can exceed 2 GiB.
             return string.format("%.0f", val)
         end
-        return string.format("%.2f", val)
+        -- Preserve readings such as millivolts and small rates. Formatting for
+        -- display belongs to the frontend; 17 digits round-trip Lua doubles.
+        return string.format("%.17g", val)
     elseif t == "string" then
         return '"' .. json_escape(val) .. '"'
     elseif t == "table" then

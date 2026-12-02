@@ -1,0 +1,4 @@
+FROM alpine:3.21
+
+# Base Alpine omits httpd. Install it before workloads join the internal network.
+RUN apk add --no-cache busybox-extras && command -v httpd

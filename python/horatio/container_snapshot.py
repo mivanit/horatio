@@ -187,20 +187,7 @@ async def run_collector_reader(
     interval = saved.get("every_s", 60)
     if type(interval) is not int or not 10 <= interval <= 300:
         interval = 60
-    containers._looping = set(saved.get("looping_ids", []))
-    # Older/direct-mode memories may record the fault without an instance ID.
-    # Re-establish a quiet window rather than clearing it just by switching source.
-    legacy_loops = {
-        matcher[1]
-        for identity, matcher in saved.get("matchers", {}).items()
-        if isinstance(matcher, list)
-        and len(matcher) == 2
-        and saved.get("alarms", {}).get("expected/" + identity, {}).get("value")
-        == "restarting repeatedly (crash loop)"
-        and "cleared_at" not in saved["alarms"]["expected/" + identity]
-    }
-    containers._restarts.clear()
-    containers._restart_quiet_since.clear()
+    containers.restore_restart_state(saved)
     began = time.monotonic()
     last_callback = -math.inf
     last_observed_mono: float | None = None
@@ -243,12 +230,6 @@ async def run_collector_reader(
                 and result["observed_mono"] - last_observed_mono > 3 * interval
             )
             if new and healthy:
-                containers._looping.update(
-                    row["container_id"]
-                    for row in result["rows"]
-                    if row["name"] in legacy_loops
-                )
-                legacy_loops.clear()
                 if gap:
                     containers._restarts.clear()
                     containers._restart_quiet_since.clear()

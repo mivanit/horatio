@@ -89,6 +89,68 @@ def test_missing_wwid_uses_known_alias_and_stronger_identity_keeps_expectation()
     ]
 
 
+def test_later_serial_survives_restart_and_loss_of_wwid_and_model(
+    tmp_path: Path,
+) -> None:
+    from horatio import drive_presence, storage
+
+    sysfs, udev = tmp_path / "sys", tmp_path / "udev"
+    disk = sysfs / "sda"
+    (disk / "device").mkdir(parents=True)
+    (disk / "slaves").mkdir()
+    (disk / "wwid").write_text("one")
+    (disk / "device/model").write_text("Disk")
+    first, _, _ = observed(None, storage.read_inventory(sysfs, tmp_path / "boot", udev))
+    assert first["drives"]["wwid:one"]["serial"] == ""
+
+    (disk / "device/serial").write_text("S1")
+    second, _, learned = observed(
+        first, storage.read_inventory(sysfs, tmp_path / "boot", udev), 1030
+    )
+    assert not learned and second["drives"]["wwid:one"]["serial"] == "S1"
+    saved = drive_presence.load(json.loads(json.dumps(second)))
+    (disk / "wwid").unlink()
+    (disk / "device/model").unlink()
+    third, _, learned = observed(
+        saved, storage.read_inventory(sysfs, tmp_path / "new-boot", udev), 1060
+    )
+    assert not learned and set(third["drives"]) == {"wwid:one"}
+    assert third["drives"]["wwid:one"]["status"] == "present"
+    assert not drive_presence.findings(third)[0]
+
+
+def test_conflicting_serial_does_not_rewrite_a_matched_identity() -> None:
+    from horatio import drive_presence
+
+    first_scan = inventory(("sda", ["wwid:one", "serial:Test disk:S1"]))
+    first_scan.devices["sda"]["serial"] = "S1"
+    first, _, _ = observed(None, first_scan)
+    changed = inventory(("sda", ["wwid:one", "serial:Test disk:S2"]))
+    changed.devices["sda"]["serial"] = "S2"
+    result, _, learned = observed(first, changed, 1030)
+    row = result["drives"]["wwid:one"]
+    assert not learned and row["status"] == "unknown"
+    assert row["serial"] == "S1" and row["last_seen"] == 1000
+    assert "serial:Test disk:S2" not in row["aliases"]
+    assert [item["key"] for item in drive_presence.findings(result)[0]] == [
+        drive_presence.CHECK_KEY
+    ]
+
+
+def test_later_duplicate_serial_is_not_adopted_as_a_fallback() -> None:
+    first, _, _ = observed(None, inventory(("sda", ["wwid:one"])))
+    duplicate = inventory(
+        ("sda", ["wwid:one", "serial:Test disk:common"]),
+        ("sdb", ["wwid:two", "serial:Test disk:common"]),
+    )
+    for row in duplicate.devices.values():
+        row["serial"] = "common"
+    result, _, _ = observed(first, duplicate, 1030)
+    assert result["drives"]["wwid:one"]["status"] == "present"
+    assert result["drives"]["wwid:one"]["serial"] == ""
+    assert "serial:Test disk:common" not in result["drives"]["wwid:one"]["aliases"]
+
+
 @pytest.mark.parametrize("unknown", ["unidentified", "inventory", "identity_error"])
 def test_uncertainty_does_not_prove_absence(unknown: str) -> None:
     from horatio import drive_presence

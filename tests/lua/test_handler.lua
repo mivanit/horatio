@@ -6,16 +6,18 @@ end
 package.preload["metrics"] = function()
     return {
         init = function() end,
-        load = function() return {min1 = 0} end,
+        load = function() return {min1 = 0, tiny = 1e-12, negative = -0.001, invalid = 0/0} end,
         cpu = function() error("injected metric failure") end,
         mem = function() return {total = 8589934592, used = 4294967296} end,
         memswap = function() return {total = 2147483648, used = 0} end,
         fs = function() return {{mnt_point = "/mnt/data", size = 8589934592, used = 4294967296}} end,
+        sensors = function() return {{type = "voltage", label = "Supply", value = 1.234}} end,
     }
 end
 local record_checks = {}
 package.preload["history"] = function()
     return {init = function() end,
+        get = function() return {records = {{voltage = {rail = 1.234, negative = -12.345}}}} end,
         get_settings = function() return {editable = false, detail = "Edit www/config.json"} end,
         maybe_record = function(scheduled) record_checks[#record_checks + 1] = scheduled end}
 end
@@ -31,7 +33,7 @@ version_file:close()
 
 local failed = 0
 for _, case in ipairs({
-    {"GET", "/4/load", 200, "OK"},
+    {"GET", "/4/load", 200, "OK", {'"invalid":null'}, {tiny = 1e-12, negative = -0.001}},
     {"GET", "/missing", 404, "Not Found"},
     {"GET", "/history/record", 405, "Method Not Allowed"},
     {"POST", "/history/settings", 501, "Not Implemented"},
@@ -42,6 +44,9 @@ for _, case in ipairs({
     {"GET", "/4/mem", 200, "OK", {'"total":8589934592', '"used":4294967296'}},
     {"GET", "/4/memswap", 200, "OK", {'"total":2147483648', '"used":0'}},
     {"GET", "/4/fs", 200, "OK", {'"size":8589934592', '"used":4294967296'}},
+    -- Both live and history routes preserve millivolts through HTTP encoding.
+    {"GET", "/4/sensors", 200, "OK", {'"type":"voltage"'}, {value = 1.234}},
+    {"GET", "/history", 200, "OK", {'"voltage":'}, {rail = 1.234, negative = -12.345}},
     -- Same contract as the Python backend; a router checkout has no build.
     {"GET", "/version", 200, "OK", {'"version":"' .. version .. '"', '"build":null'}},
     {"GET", "/list-endpoints", 200, "OK", {'"/version"', '"/network-io"', '"backend":"lua"', '"history_metrics"', '"drive-usage"',
@@ -60,6 +65,10 @@ for _, case in ipairs({
     ok = ok and not body:find("Status:", 1, true)
     for _, fragment in ipairs(case[5] or {}) do
         ok = ok and body:find(fragment, 1, true) ~= nil
+    end
+    for key, value in pairs(case[6] or {}) do
+        local number = body:match('"' .. key .. '":([%d.eE+%-]+)')
+        ok = ok and tonumber(number) == value
     end
     if not ok then failed = failed + 1 end
     print((ok and "PASS " or "FAIL ") .. case[1] .. " " .. case[2]

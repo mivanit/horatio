@@ -54,6 +54,8 @@ _restarts: dict[str, list[tuple[float, int]]] = {}
 _looping: set[str] = set()
 # Start of the observed unchanged-count interval, independent of window pruning.
 _restart_quiet_since: dict[str, float] = {}
+# Only old state files lack the full IDs needed to restore a known loop.
+_legacy_loop_names: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -368,8 +370,37 @@ def inspect_row(payload: Any, identity: str) -> dict[str, Any]:
     }
 
 
+def restore_restart_state(saved: dict[str, Any]) -> None:
+    """Restore faults by instance, requiring a new observed quiet window.
+
+    A modern empty ID list is evidence too: a held alarm by name must never
+    attach to a replacement instance. Legacy state has no such list at all.
+    """
+    _looping.clear()
+    _looping.update(saved.get("looping_ids", []))
+    _restarts.clear()
+    _restart_quiet_since.clear()
+    _legacy_loop_names.clear()
+    if "looping_ids" not in saved:
+        for identity, matcher in saved.get("matchers", {}).items():
+            entry = saved.get("alarms", {}).get("expected/" + identity, {})
+            if (
+                isinstance(matcher, list)
+                and len(matcher) == 2
+                and matcher[0] == "docker"
+                and isinstance(matcher[1], str)
+                and entry.get("value") == "restarting repeatedly (crash loop)"
+                and "cleared_at" not in entry
+            ):
+                _legacy_loop_names.add(matcher[1])
+
+
 def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
     """Set each row's recent_restarts: RestartCount growth within the window."""
+    _looping.update(
+        row["container_id"] for row in rows if row["name"] in _legacy_loop_names
+    )
+    _legacy_loop_names.clear()
     seen = set()
     for row in rows:
         identity, count = row["container_id"], row.get("restart_count")
@@ -609,8 +640,11 @@ def findings() -> dict[str, Any]:
 
 async def runner(
     on_observation: Callable[[dict[str, Any], int, bool], Awaitable[None]],
+    *,
+    saved: dict[str, Any] | None = None,
 ) -> None:
     global _latest, _completed_mono, _sequence
+    restore_restart_state(saved or {})
     started = time.monotonic()
     host = urlsplit(SETTINGS.docker_host)
     transport = (

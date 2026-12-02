@@ -518,7 +518,11 @@ function sensorRecordEntries(record, metric) {
     label: record.sensor_meta?.[metric]?.[id]?.label || 'Unknown sensor',
   }));
   const entries = Object.entries(record[metric] || {}).map(([id, value]) => ({
-    id, metric, key: sensorReadingKey(id), label: id, value, source: 'legacy',
+    id, metric, key: sensorReadingKey(id), value, source: 'legacy',
+    // Lua keeps channel IDs and original labels separately. Rules must see the
+    // recorded label before filtering; series identity still comes from the ID.
+    label: metric === 'voltage' && typeof record.voltage_labels?.[id] === 'string'
+      ? record.voltage_labels[id] || id : id,
     unit: metric === 'temps' ? 'C' : metric === 'power' ? 'W' : metric === 'voltage' ? 'V' : 'RPM', legacy: true,
   }));
   if (metric === 'fans') entries.push(...Object.entries(record.gpu_fans || {}).map(([id, value]) => ({

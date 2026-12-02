@@ -3353,9 +3353,32 @@ async function testPowerHistoryPerRecord() {
   assert.equal(context.createHistoryChart('canvas', 'voltage', oldRecords).data.datasets.length, 0,
     'an exclude by selector also hides older records');
   delete context.dashboardConfig.voltage;
-  const luaVoltage = context.createHistoryChart('canvas', 'voltage', [{timestamp: '2026-11-24T12:00:00Z',
-    voltage: {'hwmon:chip:device/in0': 3.3}, voltage_labels: {'hwmon:chip:device/in0': 'Supply [chip/in0]'}}]);
+  const luaVoltageRecord = {timestamp: '2026-11-24T12:00:00Z',
+    voltage: {'hwmon:chip:device/in0': 3.3}, voltage_labels: {'hwmon:chip:device/in0': 'Supply [chip/in0]'}};
+  const luaVoltage = context.createHistoryChart('canvas', 'voltage', [luaVoltageRecord]);
   assert.equal(luaVoltage.data.datasets[0].label, 'Supply [chip/in0]', 'OpenWrt history has a readable channel label');
+  const voltageId = 'hwmon:chip:device/in0';
+  const liveVoltage = {id: voltageId, label: 'Supply [chip/in0]', metric: 'voltage', value: 3.3};
+  const pythonVoltageRecord = {timestamp: luaVoltageRecord.timestamp, sensor_schema: 1,
+    voltage: luaVoltageRecord.voltage, sensor_meta: {voltage: {[voltageId]: liveVoltage}}};
+  for (const pattern of [liveVoltage.label, voltageId]) {
+    for (const rule of ['include', 'exclude']) {
+      context.dashboardConfig.voltage = {[rule]: [pattern], labels: {[pattern]: 'Display override'}};
+      const visible = rule === 'include';
+      assert.equal(context.voltageVisible(liveVoltage), visible, 'live voltage uses label and ID rules');
+      for (const record of [luaVoltageRecord, pythonVoltageRecord]) {
+        const filtered = context.createHistoryChart('canvas', 'voltage', [record]);
+        assert.equal(filtered.data.datasets.length, visible ? 1 : 0, 'Lua and Python history match live voltage filtering');
+        if (visible && record === luaVoltageRecord) {
+          assert.equal(filtered.data.datasets[0].sensorKey, voltageId, 'recorded labels never change legacy series identity');
+          assert.equal(filtered.data.datasets[0].label, liveVoltage.label, 'legacy history keeps its existing rename policy');
+        }
+      }
+    }
+  }
+  delete context.dashboardConfig.voltage;
+  assert.equal(context.sensorRecordEntries({...luaVoltageRecord, voltage_labels: {}}, 'voltage')[0].label,
+    voltageId, 'older records without labels retain the ID fallback');
 
   const limited = warning => ({timestamp: '2026-11-24T12:00:00Z', sensor_schema: 1, temps: {probe: 50},
     sensor_meta: {temps: {probe: {label: 'Probe', source: 'hwmon', unit: 'C', warning, critical: 90}}}});

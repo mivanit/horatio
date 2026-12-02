@@ -174,7 +174,13 @@ def _apply_container_observation(
         "failures": failures,
         "matchers": matchers,
         "source_mode": containers.SETTINGS.source,
-        "looping_ids": snapshot.get("looping_ids", seen.get("looping_ids", [])),
+        # Absence marks legacy state whose fault can only be restored by name.
+        # Pending reconciliation must not manufacture a modern empty ID list.
+        **(
+            {"looping_ids": snapshot.get("looping_ids", seen.get("looping_ids"))}
+            if "looping_ids" in snapshot or "looping_ids" in seen
+            else {}
+        ),
         # Runtime only: the loader discards this with sequence/failure counters.
         "retired_through": retired_through,
         **(
