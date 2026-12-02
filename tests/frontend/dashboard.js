@@ -147,15 +147,16 @@ function testStorageCards() {
   const physicalHtml = context.elements.get('drive-health-content').innerHTML;
   assert(physicalHtml.includes('ZFS pool tank'));
   const rateEl = context.elements.get('drive-rate-wwid%3AA');
-  assert.equal(rateEl.textContent, '↑2.00 ↓3.00 MB/s');
+  assert.equal(rateEl.innerHTML, context.ioRateHTML(2, 3));
+  assert(rateEl.innerHTML.includes('class="color-read">↑2.00<') && rateEl.innerHTML.includes('class="color-write">↓3.00<'), 'Disk I/O colors');
   context.dataCache.storageHealth = { lastUpdate: Date.now() - 20000, data: { physical_drives: [physical] } };
   evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 4, write_mbps: 5 }] };`);
   context.renderDriveRates();
-  assert.equal(rateEl.textContent, '↑4.00 ↓5.00 MB/s', 'rate updates do not depend on health cache freshness');
+  assert.equal(rateEl.innerHTML, context.ioRateHTML(4, 5), 'rate updates do not depend on health cache freshness');
   assert.equal(context.elements.get('drive-health-content').innerHTML, physicalHtml, 'rate updates do not rebuild health details');
   evaluate(context, 'liveDiskObservation = null;');
   context.renderDriveRates();
-  assert.equal(rateEl.textContent, '↑-- ↓-- MB/s', 'failed observations do not leave old rates displayed');
+  assert(rateEl.innerHTML.includes('↑--<') && rateEl.innerHTML.includes('↓--<'), 'failed observations do not leave old rates displayed');
   assert(physicalHtml.includes('overdue') && physicalHtml.includes('aborted'));
   assert(physicalHtml.includes('class="drive-test-panel" hidden'), 'test details start collapsed');
   context.elements.delete('drive-tests-wwid%3AA');
@@ -243,12 +244,12 @@ function testStorageCards() {
     used: 20, dataset_used_bytes: 30, usedbysnapshots_bytes: 10, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
   assert(fsHtml.includes('20 bytes referenced') && fsHtml.includes('80 bytes available'));
-  assert(!fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00 ↓2.00 MB/s'));
+  assert(!fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00</span> <span class="color-write">↓2.00'));
   assert(fsHtml.includes('30 bytes used') && fsHtml.includes('available (shared)') && fsHtml.includes('10 bytes in snapshots'));
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: null, write_mbps: null }]);
   assert(!context.elements.get('drive-usage-content').innerHTML.includes('Filesystem I/O'), 'unknown filesystem I/O is omitted');
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: 0, write_mbps: 0 }]);
-  assert(context.elements.get('drive-usage-content').innerHTML.includes('↑0.00 ↓0.00 MB/s'), 'known idle remains visible');
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('↓0.00</span> MB/s'), 'known idle remains visible');
 
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
     pools: [{ name: '<tank>', state: 'ONLINE', size_bytes: 100, used_bytes: 90, free_bytes: 10, percent: 90, capacity_severity: 'critical' }],
@@ -260,7 +261,7 @@ function testStorageCards() {
     pools: [{ name: 'tank', state: 'ONLINE', errors: 3, data_errors: 1 }],
     alarms: [{ key: 'zfs/tank/errors', text: 'tank: known device errors' }] });
   assert(critical.zfs, 'the card uses existing findings even when the pool is ONLINE');
-  assert(context.elements.get('zfs-content').innerHTML.includes('class="status-badge text-error">3 device errors<')
+  assert(context.elements.get('zfs-content').innerHTML.includes('class="hw-pill hw-pill-bad">3 device errors<')
     && context.elements.get('zfs-content').innerHTML.includes('>1 data error<'), 'errors are red badges');
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok', pools: [],
     alarms: [{ key: 'zfs/missing/tank', text: 'tank: expected pool is missing' }] });
@@ -2886,7 +2887,7 @@ function testServicesCard() {
     dashboardConfig: {},
   });
   evaluate(context, 'const CHART_FONT_SIZE = 16;' + HISTORY_AXES);
-  evaluate(context, between(app, 'function renderServices', '// Shared by the Hardware health'));
+  evaluate(context, between(config, 'function badge', '// GPU colors') + between(app, 'function renderServices', '// Shared by the Hardware health'));
   const target = (name, ok, extra = {}) => ({ name, url: `http://${name}/`, ok, status: ok ? 200 : null,
     ms: ok ? 12 : null, error: ok === false ? 'timeout' : null,
     uptime: { 1: { up: 60, checks: 60 }, 24: { up: 1439, checks: 1440 }, 168: { up: 0, checks: 0 } }, ...extra });
@@ -2906,7 +2907,8 @@ function testServicesCard() {
   // When the outage began, from the server; never on a target that is up.
   const began = Date.now() / 1000 - 3 * 3600 - 60;
   context.renderServices({ targets: [target('pages', true, { down_since: began }), target('immich', false, { down_since: began })] });
-  assert.equal(elements.get('services-content').innerHTML.split(`down (timeout) since ${context.sinceText(began)}`).length - 1, 2, 'in the cell and its tooltip, once each');
+  assert.equal(elements.get('services-content').innerHTML.split(`down (timeout) since ${context.sinceText(began)}`).length - 1, 1, 'the whole state in the badge tooltip');
+  assert(elements.get('services-content').innerHTML.includes(`timeout · since ${context.sinceText(began)}`), 'why and since when, beside the badge');
   assert(elements.get('services-content').innerHTML.includes('(3 h)'));
 
   // The checker stopped: the last results are not shown as the present.
@@ -3145,7 +3147,7 @@ function testContainerCard() {
   assert(html().includes('250.0%') && html().includes('0 MiB'));
   assert(html().includes('style="color:cpu-100">250.0%'), 'per-core CPU color saturates at 100%, preserving the actual value');
   assert(html().includes('<td>0 MiB</td>'), 'zero RAM is neutral just like Processes');
-  assert(html().includes('class="status-badge text-success">running</span>'));
+  assert(html().includes('class="hw-pill hw-pill-ok">running</span>'));
   assert(html().includes('&lt;missing&gt;') && html().includes('missing'));
   assert(!html().includes('<missing>') && !html().includes('healthy'), 'names escaped; no HEALTHCHECK does not imply healthy');
   assert.equal(context.elements.get('containers-value').textContent, '1 failing');
@@ -3168,26 +3170,26 @@ function testContainerCard() {
   // Discovered states have colors even without configured expectations; they
   // do not acquire expectation alarms merely because a container is stopped.
   for (const [state, health, cls] of [
-    ['running', 'healthy', 'text-success'], ['running', 'none', 'text-success'],
-    ['running', 'unhealthy', 'text-error'], ['dead', 'none', 'text-error'],
-    ['running', 'starting', 'text-warning'], ['running', 'unknown', 'text-warning'],
-    ['paused', 'healthy', 'text-warning'], ['restarting', 'healthy', 'text-warning'],
-    ['created', 'none', 'text-warning'], ['removing', 'none', 'text-warning'],
-    ['exited', 'none', 'container-state-inactive'],
+    ['running', 'healthy', 'ok'], ['running', 'none', 'ok'],
+    ['running', 'unhealthy', 'bad'], ['dead', 'none', 'bad'],
+    ['running', 'starting', 'warn'], ['running', 'unknown', 'warn'],
+    ['paused', 'healthy', 'warn'], ['restarting', 'healthy', 'warn'],
+    ['created', 'none', 'warn'], ['removing', 'none', 'warn'],
+    ['exited', 'none', 'muted'],
   ]) {
     Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state, health, memory_bytes: 536870912}], expected: []}, lastUpdate: now, failed: false});
     context.renderContainers();
-    assert(html().includes(`class="status-badge ${cls}">${state}`), `${state}/${health} has its state color`);
+    assert(html().includes(`class="hw-pill hw-pill-${cls}">${state}`), `${state}/${health} has its state color`);
     assert.equal(context.elements.get('containers-value').textContent, '1 observed');
     if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
     else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
   }
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, health: 'starting'}], expected: []}});
   context.renderContainers();
-  assert(html().includes('class="status-badge text-warning">running · starting up'), 'health starting reads as starting up');
+  assert(html().includes('class="hw-pill hw-pill-warn">running · starting up'), 'health starting reads as starting up');
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state: 'exited', health: 'unhealthy'}], expected: []}});
   context.renderContainers();
-  assert(html().includes('class="status-badge container-state-inactive">exited<'), 'a stopped container shows no leftover health');
+  assert(html().includes('class="hw-pill hw-pill-muted">exited<'), 'a stopped container shows no leftover health');
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, started_at: new Date(Date.now() - 90061000).toISOString(),
     restart_count: 3, crash_loop: true}], expected: []}});
   context.renderContainers();
@@ -3195,7 +3197,7 @@ function testContainerCard() {
   assert(html().match(/class="container-io">--</g)?.length === 2, 'unreported I/O rates are unknown, not zero');
   context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
   context.renderContainers();
-  assert(html().includes('class="status-badge text-error">paused'), 'an expectation failure overrides the normal paused color');
+  assert(html().includes('class="hw-pill hw-pill-bad">paused'), 'an expectation failure overrides the normal paused color');
   context.dataCache.containers.data = {...data, every_s: 300, age_sec: 100, metrics_status: 'partial', rows: [{...row, cpu_percent: null}], expected: []};
   context.renderContainers();
   assert.equal(context.elements.get('containers-value').textContent, '1 observed', 'source cadence overrides direct polling cadence');

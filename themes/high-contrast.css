@@ -80,7 +80,7 @@ body { font-size: 110%; }
 .refresh-btn-small, .range-toggle, .mode-toggle-btn, .unit-toggle-btn,
 .history-add-view-btn, .trace-btn,
 .dropdown-picker, .history-settings-popup, .status-tooltip,
-#data-tip-tooltip, #ping-tooltip, .toast {
+#ping-tooltip, .toast {
   border-width: 2px;
   border-color: #ffffff;
 }

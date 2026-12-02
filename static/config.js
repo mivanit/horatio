@@ -453,6 +453,12 @@ function motionEnabled() {
     && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 }
 
+// The one badge style for a state: kind is ok (green), warn (amber), bad (red),
+// info (blue) or muted (grey); tip, if any, shows on hover.
+function badge(kind, text, tip = '') {
+  return `<span class="hw-pill hw-pill-${kind}"${tip ? ` title="${escapeHtml(tip)}"` : ''}>${escapeHtml(text)}</span>`;
+}
+
 // GPU colors for multi-GPU support
 const GPU_COLORS = [
   getCssColor('--color-gpu'), getCssColor('--color-gpu-mem'),
@@ -541,10 +547,12 @@ function _ensurePingTooltip() {
 
 // The shared HTML tooltip beside a point on the page, flipped left near the
 // window's right edge; lines[0] is its title. Charts and segment bars use it.
-function showHtmlTip(lines, clientX, clientY) {
+// heading: false for plain text, every line alike; owner: who may hide it.
+function showHtmlTip(lines, clientX, clientY, { heading = true, owner = 'chart' } = {}) {
   const el = _ensurePingTooltip();
-  el.innerHTML = `<div class="ttl">${escapeHtml(lines[0] ?? '')}</div>`
-    + lines.slice(1).map(line => `<div class="line">${escapeHtml(line)}</div>`).join('');
+  el.dataset.owner = owner;
+  el.innerHTML = (heading ? `<div class="ttl">${escapeHtml(lines[0] ?? '')}</div>` : '')
+    + lines.slice(heading ? 1 : 0).map(line => `<div class="line">${escapeHtml(line)}</div>`).join('');
   placeHtmlTip(el, clientX, clientY);
   el.style.opacity = 1;
   return el;
@@ -566,6 +574,7 @@ function pingTooltipCfg(entriesFor, footerFor, titleFor) {
     external: (ctx) => {
       const { chart, tooltip } = ctx;
       if (tooltip.opacity === 0) { el.style.opacity = 0; return; }
+      el.dataset.owner = 'chart';
       const i = tooltip.dataPoints[0].dataIndex;
       const title = titleFor ? titleFor(i) : (chart.data.labels?.[i] ?? '');
       let html = `<div class="ttl">${title}</div><div class="grid">${pingRowsHTML(entriesFor(i))}</div>`;

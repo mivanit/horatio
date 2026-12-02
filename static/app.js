@@ -597,53 +597,58 @@ historyLengthBtn.addEventListener('click', () => {
     });
   });
 
-  // Segment bars (segmentBarHTML): hover a part or its legend entry for its
-  // details, highlighting both; a click copies them.
+  // One tooltip for the page: chart tooltips, segment bars, and every title= or
+  // data-tip text show in the shared HTML tooltip (#ping-tooltip), at once and
+  // styled by the theme, never the browser's slow native one. A title moves to
+  // data-tip when first hovered, so a later el.title = ... still shows. A click
+  // copies the text, except on controls, whose click does something else.
+  const tip = _ensurePingTooltip();
+  const hideTip = () => { if (tip.dataset.owner === 'chart') return; tip.style.opacity = 0; delete tip.dataset.owner; };
+  const clearSegments = keep => document.querySelectorAll('.segment-chart.seg-hover').forEach(chart => {
+    if (chart === keep) return;
+    chart.classList.remove('seg-hover');
+    chart.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
+  });
+  const tipTarget = target => {
+    if (!(target instanceof Element)) return null;
+    const part = target.closest('.segment-chart [data-seg]');
+    if (part) return { el: part, lines: part.dataset.tipLines.split('\n'), heading: true };
+    const el = target.closest('[title], [data-tip]');
+    if (!el) return null;
+    if (el.hasAttribute('title')) {
+      const text = el.getAttribute('title');
+      el.removeAttribute('title');
+      // The title was the accessible name of an icon-only control.
+      if (text && !el.hasAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', text);
+      if (text) el.dataset.tip = text; else delete el.dataset.tip;
+    }
+    return el.dataset.tip ? { el, lines: el.dataset.tip.split('\n'), heading: false } : null;
+  };
+  let tipFor = null;
   document.addEventListener('mouseover', e => {
-    const part = e.target instanceof Element ? e.target.closest('.segment-chart [data-seg]') : null;
-    const chart = part?.closest('.segment-chart');
-    document.querySelectorAll('.segment-chart.seg-hover').forEach(other => {
-      if (other === chart && other.dataset.hot === part.dataset.seg) return;
-      other.classList.remove('seg-hover');
-      other.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
-    });
-    if (!part) { if (_ensurePingTooltip().dataset.owner === 'segment') hideSegmentTip(); return; }
-    if (chart.classList.contains('seg-hover') && chart.dataset.hot === part.dataset.seg) return;  // same part, a child of it
-    chart.classList.add('seg-hover');
-    chart.dataset.hot = part.dataset.seg;
-    chart.querySelectorAll(`[data-seg="${part.dataset.seg}"]`).forEach(el => el.classList.add('seg-hot'));
-    showHtmlTip(part.dataset.tipLines.split('\n'), e.clientX, e.clientY).dataset.owner = 'segment';
+    const found = tipTarget(e.target);
+    if (found?.el === tipFor) return;  // still inside the same element
+    tipFor = found?.el || null;
+    const part = found?.heading ? found.el : null;
+    clearSegments(part?.closest('.segment-chart'));
+    if (!found) { hideTip(); return; }
+    if (part) {
+      const chart = part.closest('.segment-chart');
+      chart.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
+      chart.classList.add('seg-hover');
+      chart.querySelectorAll(`[data-seg="${part.dataset.seg}"]`).forEach(el => el.classList.add('seg-hot'));
+    }
+    showHtmlTip(found.lines, e.clientX, e.clientY, { heading: found.heading, owner: 'hover' });
   });
   document.addEventListener('mousemove', e => {
-    const tip = document.getElementById('ping-tooltip');
-    if (tip?.dataset.owner === 'segment' && tip.style.opacity === '1') placeHtmlTip(tip, e.clientX, e.clientY);
+    if (tip.dataset.owner === 'hover' && tip.style.opacity === '1') placeHtmlTip(tip, e.clientX, e.clientY);
   });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { tipFor = null; clearSegments(); hideTip(); } });
   document.addEventListener('click', e => {
-    const part = e.target instanceof Element ? e.target.closest('.segment-chart [data-seg]') : null;
-    if (!part) return;
-    copyToClipboard(part.dataset.tipLines).then(() => _ensurePingTooltip().insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
+    if (!tipFor || !tipFor.contains(e.target) || getSelection()?.toString()) return;
+    if (e.target.closest('button, a, input, select, textarea, summary, label, [role="button"], [tabindex], th.sortable, .ip-copyable, .drag-handle')) return;
+    copyToClipboard(tipFor.dataset.tipLines || tipFor.dataset.tip).then(() => tip.insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
   });
-  function hideSegmentTip() { const tip = _ensurePingTooltip(); tip.style.opacity = 0; delete tip.dataset.owner; }
-
-  // Instant tooltips for [data-tip] elements (JS-positioned to escape overflow:hidden)
-  const tipEl = document.createElement('div');
-  tipEl.id = 'data-tip-tooltip';
-  document.body.appendChild(tipEl);
-
-  document.addEventListener('mouseenter', (e) => {
-    // Capture-phase enter/leave also fire on document, which has no closest().
-    const target = e.target instanceof Element ? e.target.closest('[data-tip]') : null;
-    if (!target || !target.dataset.tip) return;
-    tipEl.textContent = target.dataset.tip;
-    tipEl.style.display = 'block';
-    const rect = target.getBoundingClientRect();
-    tipEl.style.left = rect.left + 'px';
-    tipEl.style.top = (rect.top - tipEl.offsetHeight - 4) + 'px';
-  }, true);
-
-  document.addEventListener('mouseleave', (e) => {
-    if (e.target instanceof Element && e.target.closest('[data-tip]')) tipEl.style.display = 'none';
-  }, true);
 })();
 
 // Manual refresh handlers

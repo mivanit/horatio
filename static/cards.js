@@ -206,12 +206,12 @@ function renderContainers() {
       (health === 'starting' ? ' · starting up' : health !== 'none' ? ` · ${health}` : '');
     // State colors describe every discovered container; expectation faults
     // take precedence (for example, a paused container required to be running).
-    const cls = !known ? 'text-warning'
-      : expectation?.outcome === 'violated' || row.state === 'dead' || health === 'unhealthy' ? 'text-error'
-      : expectation?.outcome === 'unknown' || row.missing ? 'text-warning'
-      : row.state === 'exited' ? 'container-state-inactive'
-      : row.state === 'running' && ['none', 'healthy'].includes(health) ? 'text-success'
-      : 'text-warning';
+    const kind = !known ? 'warn'
+      : expectation?.outcome === 'violated' || row.state === 'dead' || health === 'unhealthy' ? 'bad'
+      : expectation?.outcome === 'unknown' || row.missing ? 'warn'
+      : row.state === 'exited' ? 'muted'
+      : row.state === 'running' && ['none', 'healthy'].includes(health) ? 'ok'
+      : 'warn';
     const measured = known && !row.missing && row.state === 'running' && ['ok', 'partial'].includes(data.metrics_status);
     const cpu = measured && Number.isFinite(row.cpu_percent) ? `${row.cpu_percent.toFixed(1)}%` : '--';
     const ram = measured && Number.isFinite(row.memory_bytes) ? `${(row.memory_bytes / 1048576).toFixed(0)} MiB` : '--';
@@ -227,7 +227,7 @@ function renderContainers() {
     const rate = (a, b) => measured && Number.isFinite(row[a]) && Number.isFinite(row[b])
       ? `${formatBytes(row[a])}/s<br>${formatBytes(row[b])}/s` : '--';
     return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}${details ? `<div class="container-details">${details}</div>` : ''}</td>` +
-      `<td><span class="status-badge ${cls}">${escapeHtml(state)}</span></td>` +
+      `<td>${badge(kind, state)}</td>` +
       `<td${cpuColor ? ` style="color:${escapeHtml(cpuColor)}"` : ''}>${cpu}</td>` +
       `<td${ramColor ? ` style="color:${escapeHtml(ramColor)}"` : ''}>${ram}</td>` +
       `<td class="container-io">${rate('rx_bytes_s', 'tx_bytes_s')}</td><td class="container-io">${rate('read_bytes_s', 'write_bytes_s')}</td></tr>`;
@@ -643,7 +643,7 @@ function renderDriveHealth(data, fetchOk = true) {
     const tempReading = !old && rawTemp && Number.isFinite(d.temperature_c) ? temperatureReading(rawTemp) : null;
     const temp = tempReading && Number.isFinite(tempReading.value)
       ? `<span class="${tempReading.value >= tempReading.warning ? 'text-bad' : ''}">${tempReading.value} °C</span>` : '';
-    const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">↑-- ↓-- MB/s</span>`;
+    const usage = `<span class="drive-rate" id="drive-rate-${encodeURIComponent(d.id || d.device)}" title="Physical device activity">${ioRateHTML()}</span>`;
     const size = d.size_bytes ? gb(d.size_bytes) : '';
     const model = [d.model, size].filter(Boolean).join(' · ');
     // Second line: what it holds, grown defects (SAS only, red past the config baseline),
@@ -736,13 +736,18 @@ function renderDriveHealth(data, fetchOk = true) {
 }
 
 function renderDriveRates(data = getCache('storageHealth')) {
-  const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
   for (const d of data?.physical_drives || data?.drives || []) {
     const el = document.getElementById(`drive-rate-${encodeURIComponent(d.id || d.device)}`);
     if (!el) continue;
     const io = !d.collector_only && liveDiskObservation?.drives?.find(row => d.id ? row.id === d.id : row.device === d.device);
-    el.textContent = `↑${rate(io?.read_mbps)} ↓${rate(io?.write_mbps)} MB/s`;
+    setHtml(el, ioRateHTML(io?.read_mbps, io?.write_mbps));
   }
+}
+
+// Read and write rates in the Disk I/O card's colors.
+function ioRateHTML(read, write) {
+  const rate = value => Number.isFinite(value) ? value.toFixed(2) : '--';
+  return `<span class="color-read">↑${rate(read)}</span> <span class="color-write">↓${rate(write)}</span> MB/s`;
 }
 
 // These are explicitly associated filesystem/pool bars, never a disk-used total.
@@ -823,22 +828,21 @@ function renderZfs(data) {
   card.style.display = data?.status === 'absent' ? 'none' : '';
   if (data?.status === 'absent') { updateCardNoData('zfs', true); return; }
   const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
-  const badge = (cls, text, tip = '') => `<span class="status-badge ${cls}"${tip ? ` title="${escapeHtml(tip)}"` : ''}>${escapeHtml(text)}</span>`;
   const rows = (data?.pools || []).map(p => {
     const severity = p.capacity_severity;
     const fill = severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : '';
     // Errors only when there are some (red) or they could not be read (amber).
     const errors = [['device error', p.errors], ['data error', p.data_errors]].map(([what, n]) =>
-      !Number.isFinite(n) ? badge('text-warning', `${what}s unknown`) : n > 0 ? badge('text-error', `${n} ${what}${n === 1 ? '' : 's'}`) : '').join('');
+      !Number.isFinite(n) ? badge('warn', `${what}s unknown`) : n > 0 ? badge('bad', `${n} ${what}${n === 1 ? '' : 's'}`) : '').join('');
     return `<div class="drive-usage-item zfs-pool"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong>`
-      + badge(p.state === 'ONLINE' ? 'text-success' : 'text-error', p.state || 'unknown') + '</div>'
+      + badge(p.state === 'ONLINE' ? 'ok' : 'bad', p.state || 'unknown') + '</div>'
       + `<div class="drive-usage-header ${fill}"><span>${bytes(p.used_bytes)} / ${bytes(p.size_bytes)}</span><span>${Number.isFinite(p.percent) ? p.percent + '%' : '--'}</span></div>`
       + zfsPoolBar(p, data?.datasets_status === 'ok' ? data.datasets || [] : [])
-      + `<div class="badge-row">${zfsScanBadge(p.scan, badge)}${errors}</div></div>`;
+      + `<div class="badge-row">${zfsScanBadge(p.scan)}${errors}</div></div>`;
   });
   const snapshots = (data?.snapshots || []).map(s => {
     const age = Number.isFinite(s.age_seconds) ? `${formatDuration(s.age_seconds)} ago` : 'age unknown';
-    return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'text-success' : 'text-warning', s.status)}</div>`
+    return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'ok' : 'warn', s.status)}</div>`
       + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')} · ${age} · limit ${s.max_age_hours} h + ${s.grace_minutes} min</div></div>`;
   });
   const state = data?.status || 'pending';
@@ -854,16 +858,16 @@ function renderZfs(data) {
 
 // The last scrub or resilver as a badge: green when it finished, blue while it
 // runs, amber when it was cancelled or there is no record.
-function zfsScanBadge(scan, badge) {
-  if (!scan) return badge('text-warning', 'no scrub on record');
+function zfsScanBadge(scan) {
+  if (!scan) return badge('warn', 'no scrub on record');
   const what = String(scan.function || 'scan').toLowerCase();
   const state = String(scan.state || 'unknown').toUpperCase();
   if (state === 'FINISHED') {
     const ago = Number.isFinite(scan.end_time) ? ` ${formatDuration(Date.now() / 1000 - scan.end_time)} ago` : '';
-    return badge('text-success', `${what} finished${ago}`);
+    return badge('ok', `${what} finished${ago}`);
   }
-  if (state === 'SCANNING') return badge('text-accent', `${what} running`);
-  return badge('text-warning', `${what} ${state.toLowerCase()}`);
+  if (state === 'SCANNING') return badge('info', `${what} running`);
+  return badge('warn', `${what} ${state.toLowerCase()}`);
 }
 
 // A pool's space as one bar, split like Google Drive's: its largest top-level
@@ -929,7 +933,7 @@ function renderDrives(data, fetchOk = true) {
           <span class="drive-usage-percent">${percent == null ? zfs ? '' : 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</span>
         </div>
         ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
-          ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">↑${Number.isFinite(drive.read_mbps) ? drive.read_mbps.toFixed(2) : '--'} ↓${Number.isFinite(drive.write_mbps) ? drive.write_mbps.toFixed(2) : '--'} MB/s</span> (dataset counters)</div>` : ''}
+          ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">${ioRateHTML(drive.read_mbps, drive.write_mbps)}</span> (dataset counters)</div>` : ''}
       </div>`;
     }).join('');
     // Running out of inodes fails writes just like running out of space.

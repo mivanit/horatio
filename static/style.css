@@ -449,7 +449,6 @@ h1 {
 .bg-ping-2 { background: var(--color-ping-2); }
 .text-error { color: var(--color-error-light); }
 .text-success { color: var(--color-success); }
-.text-accent { color: var(--color-accent); }
 .text-warning { color: var(--color-warning); }
 
 /* Shared info card styles */
@@ -693,6 +692,7 @@ button.alarm-current-row:hover { text-decoration: underline; }
   background: currentColor;
 }
 
+.svc-why { font-size: 11px; color: var(--text-muted); }
 .svc-up { color: var(--color-success); }
 .svc-down { color: var(--color-error-light); }
 .svc-unknown { color: var(--text-muted); }
@@ -872,6 +872,9 @@ a.svc-label:hover { text-decoration: underline; }
 .hw-pill-ok { background: color-mix(in srgb, var(--color-success) 18%, transparent); color: var(--color-success); }
 .hw-pill-bad { background: color-mix(in srgb, var(--color-error) 25%, transparent); color: var(--text-bad); }
 .hw-pill-muted { background: var(--bg-bar); color: var(--text-muted); }
+.hw-badged .hw-pill { margin-right: 4px; }
+.hw-pill-warn { background: color-mix(in srgb, var(--color-warning) 20%, transparent); color: var(--color-warning); }
+.hw-pill-info { background: color-mix(in srgb, var(--color-accent) 20%, transparent); color: var(--color-accent); }
 
 .drive-tile-sub {
   margin-top: 3px;
@@ -888,6 +891,7 @@ a.svc-label:hover { text-decoration: underline; }
 .voltage-readings > div { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; }
 .voltage-readings dt { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); }
 .voltage-readings dd { margin: 0 0 0 auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.voltage-readings .voltage-flags dd { flex-shrink: 1; justify-content: flex-end; }
 
 
 .text-bad { color: var(--text-bad); }
@@ -1156,7 +1160,7 @@ a.svc-label:hover { text-decoration: underline; }
   pointer-events: none;
   opacity: 0;
   transition: opacity .08s;
-  z-index: 100;
+  z-index: 10000;  /* above popups and sticky headers, like any tooltip */
   background: color-mix(in srgb, var(--bg-body) 50%, var(--bg-card));
   border: 1px solid var(--border-strong-hover);
   border-radius: var(--radius);
@@ -1194,21 +1198,6 @@ a.svc-label:hover { text-decoration: underline; }
   padding-top: 4px;
 }
 
-/* Instant tooltips for truncated cells (JS-positioned, escapes overflow:hidden) */
-#data-tip-tooltip {
-  position: fixed;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--text-primary);
-  max-width: 90vw;
-  word-break: break-all;
-  z-index: 10000;
-  pointer-events: none;
-  display: none;
-}
 
 .data-table .num-cell {
   text-align: right;
@@ -1238,20 +1227,6 @@ a.svc-label:hover { text-decoration: underline; }
 .data-table th.sort-desc .sort-indicator {
   opacity: 1;
 }
-
-/* Container status badges */
-.status-badge {
-  display: inline-block;
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-/* The badge takes its text color from the state class (text-success, ...) and
-   a tint of it as background. */
-.status-badge { background: color-mix(in srgb, currentColor 18%, transparent); }
 
 /* Empty state for tables */
 .empty-state {
@@ -2308,7 +2283,6 @@ a.svc-label:hover { text-decoration: underline; }
 @container (max-width: 520px) { .containers-table .container-io { display: none; } }
 .containers-table .container-io { font-size: 11px; line-height: 1.4; color: var(--text-muted); }
 .containers-table .container-details { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
-.containers-table .container-state-inactive { color: var(--text-muted); }
 /* A host with many containers scrolls inside the card, not the whole grid row. */
 #containers-content { max-height: 28em; overflow-y: auto; }
 .containers-table th, .containers-table td { padding: 5px 3px; white-space: normal; overflow-wrap: anywhere; }

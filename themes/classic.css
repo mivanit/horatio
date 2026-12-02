@@ -89,7 +89,6 @@
 .history-settings-popup,
 .toast,
 .status-tooltip,
-#data-tip-tooltip,
 #ping-tooltip {
   border: none;
   box-shadow: var(--bevel-raised), 2px 2px 0 var(--shadow-color);

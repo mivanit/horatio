@@ -251,7 +251,7 @@ function makeYAxis({ max, stepSize, precision, tickFormat }) {
 }
 
 function buildChart({ type = 'line', data, tooltip, xAxis, yAxis }) {
-  return {
+  return htmlTooltip({
     type,
     data: data || { labels: type === 'bar' ? [] : generateTimeLabels(), datasets: [] },
     plugins: type === 'bar' ? [] : [{
@@ -269,17 +269,17 @@ function buildChart({ type = 'line', data, tooltip, xAxis, yAxis }) {
       scales: { x: xAxis || CHART_X_AXIS, y: yAxis },
       animation: { duration: 0 }
     }
-  };
+  });
 }
 
 // Chart.js draws its tooltip inside the canvas, which cut off the long sensor notes
-// on the short temps and fans charts. These use the page's HTML tooltip instead,
-// kept on screen, and a left click copies its text.
+// on the short temps and fans charts. Every live chart uses the page's HTML
+// tooltip instead, kept on screen, and a left click copies its text.
 function htmlTooltip(config) {
   const el = _ensurePingTooltip();
   config.options.plugins.tooltip.enabled = false;
   config.options.plugins.tooltip.external = ({ chart, tooltip }) => {
-    if (tooltip.opacity === 0) { el.style.opacity = 0; chart._tooltipText = ''; return; }
+    if (tooltip.opacity === 0) { if (el.dataset.owner === 'chart') el.style.opacity = 0; chart._tooltipText = ''; return; }
     const lines = [tooltip.title.join(' '), ...tooltip.body.flatMap(b => [...b.before, ...b.lines, ...b.after]).filter(Boolean)];
     chart._tooltipText = lines.join('\n');
     const r = chart.canvas.getBoundingClientRect();
@@ -454,7 +454,7 @@ function diskDrivesChartConfig() {
 // The CPU cores are one floating bar [min, max] (dataset 0, a [lo, hi] datum) with a
 // white median tick from dataset 1; the stats behind it sit in chart._cores for the tooltip.
 function tempsChartConfig() {
-  return htmlTooltip(buildChart({
+  return buildChart({
     type: 'bar',
     data: { labels: [], datasets: [
       { data: [], backgroundColor: [], borderWidth: 0, borderRadius: CHART_RADIUS },
@@ -468,7 +468,7 @@ function tempsChartConfig() {
     }, afterLabel: ctx => ctx.chart._sensorDetails?.[ctx.dataIndex] || '' } },
     xAxis: CHART_X_AXIS_BAR,
     yAxis: makeYAxis({ max: 100, stepSize: 25, tickFormat: (v) => v + '°C' })
-  }));
+  });
 }
 
 // Fans: RPM bars against the left axis and, when there are any, GPU fans (percent
@@ -495,7 +495,7 @@ function fansChartConfig() {
     ticks: { ...CHART_TICK, color: pctColor, stepSize: 50, callback: (v) => v + '%' },
     grid: { drawOnChartArea: false },
   };
-  return htmlTooltip(config);
+  return config;
 }
 
 function getTempColor(temp, warning = 70, critical = 90) {

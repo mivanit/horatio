@@ -146,7 +146,7 @@ function renderHardware(data) {
   }
   rows.forEach(({ text, item }, i) => {
     if (i === foldAt) issues.push('<details data-more-issues ' + (moreOpen ? 'open' : '') + '><summary>More journal issues (' + (rows.length - foldAt) + ')</summary>');
-    issues.push(hwRow(isWarningRow(rows[i]) ? 'text-warning' : 'text-error', text + alarmOriginTag(rows[i].source)));
+    issues.push(badgeRow(isWarningRow(rows[i]) ? ['warn', 'warning'] : ['bad', 'critical'], text + alarmOriginTag(rows[i].source)));
     // `initial`: already there when the server's alarm history began, so it may be older.
     const since = sinceText(item?.since);
     if (since) issues.push(hwRow('hw-note', `${item.initial ? 'seen since' : 'since'} ${since}`));
@@ -163,7 +163,7 @@ function renderHardware(data) {
     const from = sinceText(h.since), last = sinceText(h.unchecked_since);
     const age = hardwareAgeText(h.unchecked_since);
     const title = [from ? `Alarm since ${from}` : '', last ? `Not re-checked since ${last}` : ''].filter(Boolean).join('; ');
-    issues.push(`<div class="hw-row text-warning" title="${escapeHtml(h.cleared_at ? `Cleared ${sinceText(h.cleared_at)}` : title)}">${escapeHtml(h.text + alarmOriginTag(h.source))}<br>${h.cleared_at ? 'Cleared, not closed' : `Not re-checked${age ? ` for ${age}` : ''}`}</div>`);
+    issues.push(`<div class="hw-row hw-badged" title="${escapeHtml(h.cleared_at ? `Cleared ${sinceText(h.cleared_at)}` : title)}">${badge('warn', h.cleared_at ? 'cleared' : 'unchecked')} ${escapeHtml(h.text + alarmOriginTag(h.source))}<br>${h.cleared_at ? 'Cleared, not closed' : `Not re-checked${age ? ` for ${age}` : ''}`}</div>`);
     if (h.reviewed) {
       issues.push(hwRow('hw-note', 'Previously reviewed'));
       if (h.reviewed.note) issues.push(hwRow('hw-note', h.reviewed.note));
@@ -172,7 +172,7 @@ function renderHardware(data) {
     if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" data-alarm-id="${escapeHtml(JSON.stringify([h.source, h.key, h.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
   });
   lastKnown.forEach((row, index) => {
-    issues.push(hwRow('text-warning', `${row.text}${alarmOriginTag(row.source)} — last known; not rechecked`));
+    issues.push(badgeRow(['warn', 'last known', 'last known; not rechecked since its source stopped reporting'], row.text + alarmOriginTag(row.source)));
     // An epoch, or an ISO time on service rows.
     const observed = typeof row.last_observed === 'string' ? Date.parse(row.last_observed) / 1000 : row.last_observed;
     if (Number.isFinite(observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(observed)}`));
@@ -478,14 +478,16 @@ function renderServices(data) {
     const since = t.ok === false ? sinceText(t.down_since) : '';
     const last = t.ok == null ? 'pending' : t.ok ? 'up' : `down (${t.error || 'error'})${since ? ` since ${since}` : ''}`;
     const state = stale && t.ok != null ? `stale, was ${last}` : last;
-    const cls = stale || t.ok == null ? 'svc-unknown' : t.ok ? 'svc-up' : 'svc-down';
+    // A badge for the state; why it is down, and since when, beside it.
+    const [kind, word] = stale && t.ok != null ? ['warn', 'stale'] : t.ok == null ? ['muted', 'pending'] : t.ok ? ['ok', 'up'] : ['bad', 'down'];
+    const why = t.ok === false ? [t.error || 'error', since ? `since ${since}` : ''].filter(Boolean).join(' · ') : '';
     const uptime = [1, 24, 168].map(h => {
       const u = uptimeText(t.uptime?.[h]);
       return `<span class="svc-num${u.cls ? ' ' + u.cls : ''}" title="${escapeHtml(u.title)}">${u.text}</span>`;
     }).join('');
-    return `<span class="svc-name"><span class="svc-dot ${cls}"></span>` +
+    return `<span class="svc-name">` +
       `<a href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t.url)}">${escapeHtml(t.name)}</a></span>` +
-      `<span class="svc-state ${cls}" title="${escapeHtml(state)}">${escapeHtml(state)}</span>` +
+      `<span class="svc-state">${badge(kind, word, state)}${why ? ` <span class="svc-why">${escapeHtml(why)}</span>` : ''}</span>` +
       `<span class="svc-num">${t.ok && t.ms != null ? `${t.ms} ms` : ''}</span>` + uptime;
   }).join('');
   const head = ['', '', '', '1h', '24h', '7d'].map(h => `<span class="svc-head">${h}</span>`).join('');
@@ -807,6 +809,8 @@ function renderAlarmHistory(entry) {
 
 // Shared by the Hardware health and Drive Health cards.
 const hwRow = (cls, text) => `<div class="hw-row${cls ? ' ' + cls : ''}">${escapeHtml(text)}</div>`;
+// An alarm row: a state badge ([kind, word, tip]), then the finding.
+const badgeRow = ([kind, word, tip], text) => `<div class="hw-row hw-badged">${badge(kind, word, tip)} ${escapeHtml(text)}</div>`;
 const hwSection = (title, rows) => rows.length ? `<div class="info-item"><div class="hw-heading">${title}</div>${rows.join('')}</div>` : '';
 function snapshotAgeText(data) {
   if (data?.age_sec == null) return 'snapshot age unknown';
@@ -1003,7 +1007,7 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     ].filter(Boolean).join(' · ');
     return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
       + `<dd title="${escapeHtml(detail)}">${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
-  }).join('') + (flags.length ? `<div><dt title="${escapeHtml(flags.map(measurementDisplayLabel).join(', '))}">Status flags</dt><dd>${flags.length}</dd></div>` : ''));
+  }).join('') + (flags.length ? `<div class="voltage-flags"><dt>Status flags</dt><dd class="badge-row">${flags.map(f => badge('muted', measurementDisplayLabel(f), 'BMC status flag')).join('')}</dd></div>` : ''));
   // Flags count as data only on a card without numeric channels.
   updateCardNoData('voltage', rows.length || flags.length ? !incomplete && (!rows.length || valid.length > 0) : true);
 }
