@@ -262,12 +262,13 @@ function alarmAction(row, current, stale = false) {
   const removed = row.retirement === 'collector' && ['state', 'sensors'].includes(row.source);
   if (row.kind === 'last_known' && !removed) return null;
   const pool = row.source === 'dashboard' && row.retirement === 'pool';
-  const action = Number.isFinite(row.cleared_at) || row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool || removed ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
+  const drive = row.source === 'dashboard' && row.retirement === 'drive';
+  const action = Number.isFinite(row.cleared_at) || row.kind === 'held' && Number.isFinite(row.unchecked_since) || pool || drive || removed ? 'retire' : row.kind === 'active' && alarmReviewable(row) ? 'review' : null;
   const capability = current?.[action === 'retire' ? 'retirement' : 'review'];
   if (!action || !capability?.supported || !Number.isFinite(row.since)) return null;
   const fresh = removed ? current.sources?.[row.source]?.status === 'missing' && current.sources[row.source].expected === false : action === 'retire' && !pool || current.sources?.[row.source]?.status === 'ok';
   return { action, enabled: !stale && fresh && capability.password_configured === true,
-    label: row.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
+    label: row.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : drive ? 'Retire removed drive' : action === 'review' ? 'Mark reviewed' : 'Close unchecked alarm',
     title: !fresh ? 'Fresh evidence is required for this action' : !capability.password_configured ? 'Configure the settings password to make changes' : 'Requires the settings password' };
 }
 function openAlarmReview(alarm) { openAlarmRetirement(alarm, 'review'); }
@@ -276,8 +277,9 @@ function openAlarmRetirement(alarm, action = 'retire') {
   closeAlarmRetirement();
   const review = action === 'review';
   const pool = alarm.retirement === 'pool';
+  const drive = alarm.retirement === 'drive';
   const removed = alarm.retirement === 'collector';
-  const title = review ? 'Mark evidence reviewed' : alarm.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : 'Close unchecked alarm';
+  const title = review ? 'Mark evidence reviewed' : alarm.cleared_at ? 'Close cleared alarm' : removed ? 'Retire removed collector alarm' : pool ? 'Retire removed pool' : drive ? 'Retire removed drive' : 'Close unchecked alarm';
   const popup = document.createElement('div');
   popup.className = 'history-settings-popup alarm-action-popup';
   popup.returnFocus = document.activeElement;
@@ -293,7 +295,7 @@ function openAlarmRetirement(alarm, action = 'retire') {
     <div class="hw-note" id="ar-alarm"></div>
     <div class="hw-note">${review
       ? 'Move this evidence to reviewed. New evidence will bring it back.'
-      : alarm.cleared_at ? 'Close this resolved occurrence. Its history stays; future faults are still monitored.' : removed ? 'Close this occurrence after uninstalling the collector. Its history stays; future faults are still monitored.' : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
+      : alarm.cleared_at ? 'Close this resolved occurrence. Its history stays; future faults are still monitored.' : removed ? 'Close this occurrence after uninstalling the collector. Its history stays; future faults are still monitored.' : pool ? 'Stop expecting this removed pool. Configuration and discovered disks take precedence. Its history stays.' : drive ? 'Confirm that this drive was intentionally removed. Its history stays; if it returns, monitoring resumes.' : 'Remove this unchecked alarm from current concerns. Its history stays.'}</div>
     <label class="history-settings-row">Note (optional)
       <textarea id="ar-note" maxlength="2000" rows="3" placeholder="What did you check or change?"></textarea>
     </label>
@@ -951,7 +953,6 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     grouped.get(source).push(row);
   }
   let rows = [];
-  let incomplete = false;
   for (const source of new Set([...Object.keys(sourceStatus), ...lastVoltageRows.keys(), ...grouped.keys()])) {
     if (sourceStatus[source] === false) {
       const previous = lastVoltageRows.get(source) || [], current = grouped.get(source) || [];
@@ -977,7 +978,6 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
       // multiplicity without appending another copy on every failed poll.
       const unidentified = unknown[1].length > unknown[0].length ? unknown[1] : unknown[0];
       const unavailable = [...identified.values(), ...unidentified].map(row => ({ ...row, value: null }));
-      incomplete ||= unavailable.length > 0;
       lastVoltageRows.set(source, unavailable);
       rows.push(...unavailable);
     } else {
@@ -988,13 +988,14 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
   }
   const content = document.getElementById('voltage-readings');
   rows = rows.filter(voltageVisible);
-  incomplete = rows.some(row => sourceStatus[row.source || 'hwmon'] === false);
-  const flags = rows.filter(row => row.kind === 'discrete' && !Number.isFinite(row.value));
-  rows = rows.filter(row => !flags.includes(row));
+  const incomplete = rows.some(row => sourceStatus[row.source || 'hwmon'] === false);
+  const isFlag = row => row.kind === 'discrete' && !Number.isFinite(row.value);
+  const flags = rows.filter(isFlag);
+  rows = rows.filter(row => !isFlag(row));
   card.style.display = rows.length || flags.length ? '' : 'none';
   const valid = rows.filter(row => Number.isFinite(row.value));
   document.getElementById('voltage-value').textContent = rows.length
-    ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : flags.length ? `${flags.length} status flags` : '--';
+    ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : flags.length ? `${flags.length} status flag${flags.length === 1 ? '' : 's'}` : '--';
   setHtml(content, rows.map(row => {
     const detail = [row.source, row.selector || row.id,
       measurementReadNote(row),

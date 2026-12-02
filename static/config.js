@@ -7,6 +7,43 @@ function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) { /* no
 // A card's name in the saved layout (order, widths): its card id, or
 // history:<instance> for a history view. Legacy views keep their metric as ID.
 function cardKey(card) { return card.dataset.cardId || `history:${card.dataset.historyInstance || card.dataset.historyMetric}`; }
+
+// The same bounded, forgiving layout parser is used on Python and Lua hosts.
+// Unknown keys remain valid: a plugin or history view may arrive later.
+function normalizeCardOrder(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(key => typeof key === 'string' && key.length <= 256
+    && /^(?:history:)?[a-z0-9][a-z0-9_.-]*(?:~[a-z0-9-]+)?$/.test(key)))];
+}
+
+function orderedCardKeys(browser, configured, defaults, present, after = new Map()) {
+  const explicit = normalizeCardOrder([...normalizeCardOrder(browser), ...normalizeCardOrder(configured)]);
+  const available = new Set(present);
+  const order = normalizeCardOrder([...explicit, ...defaults, ...present]).filter(key => available.has(key));
+  const anchored = new Map();
+  for (const [key, anchor] of after) {
+    if (!explicit.includes(key) && key !== anchor && key.startsWith('history:')
+        && anchor?.startsWith('history:') && available.has(key) && available.has(anchor)) anchored.set(key, anchor);
+  }
+  // Damaged saved anchors must not make cards disappear or depend on arrival order.
+  for (const key of anchored.keys()) {
+    const chain = [];
+    let next = key;
+    while (anchored.has(next)) {
+      const cycle = chain.indexOf(next);
+      if (cycle >= 0) { chain.slice(cycle).forEach(id => anchored.delete(id)); break; }
+      chain.push(next);
+      next = anchored.get(next);
+    }
+  }
+  const result = [];
+  const append = key => {
+    result.push(key);
+    for (const child of order) if (anchored.get(child) === key) append(child);
+  };
+  for (const key of order) if (!anchored.has(key)) append(key);
+  return result;
+}
 // Panels this browser left open, by key: the ⓘ notes, drive test details and
 // folded sections. Reset Layout closes them all (resetSavedViews).
 let openPanels;
@@ -533,7 +570,7 @@ let defaultHistoryHours = parseFloat(lsGet('defaultHistoryHours')) || _DEFAULT_H
 
 // History metric display names and colors
 const HISTORY_METRICS = {
-  containers: { name: 'Containers', help: 'Resource readings by full Docker ID. Recreated containers have separate traces; missing or stale observations leave gaps. CPU uses one core as 100%. RAM excludes reported inactive file cache. Glances fetch time does not prove an upstream stats stream is advancing.', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'containers',
+  containers: { name: 'Containers', help: 'Resource readings by full Docker ID. Recreated containers have separate traces; missing or stale observations leave gaps. CPU uses one core as 100%. RAM excludes reported inactive file cache. Collector samples preserve their read times; repeated samples are marked retained. In direct mode, Glances fetch time does not prove an upstream stats stream is advancing.', color: getCssColor('--color-accent'), unit: '%', perDevice: true, sideField: 'containers',
     fieldSelect: [
       { key: 'cpu_percent', label: 'CPU (%)', unit: '%' },
       { key: 'memory_gib', label: 'RAM (GiB)', unit: ' GiB' },

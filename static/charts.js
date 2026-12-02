@@ -537,9 +537,12 @@ function voltageSelector(row) {
   return null;
 }
 // Display rules never change collection, history storage, or alarm coverage.
+// History tests every rule against every row of every record: compile once.
+const voltagePatterns = new Map();
 function voltagePatternMatches(pattern, row) {
   if (typeof pattern !== 'string') return false;
-  const re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+  let re = voltagePatterns.get(pattern);
+  if (!re) voltagePatterns.set(pattern, re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$'));
   return [row.id, voltageSelector(row), row.label].some(value => typeof value === 'string' && re.test(value));
 }
 function voltageVisible(row) {

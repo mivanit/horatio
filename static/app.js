@@ -145,6 +145,7 @@ function applyConfigToDom() {
 // Load config, discover endpoints, then start fetching data
 loadConfig().then(async () => {
   applyConfigToDom();
+  globalThis.applyCardOrder?.();
   await fetchEndpointList();
   hideUnavailableCards();
   restoreHistoryCards();        // the history cards this browser had open
@@ -370,45 +371,42 @@ historyLengthBtn.addEventListener('click', () => {
   let dragHandle = null;
   let dragTarget = null;
 
-  // Capture default card order from HTML
+  // Capture immutable built-in defaults before any browser/config reordering.
   const defaultCardOrder = Array.from(document.querySelectorAll('.grid .card[data-card-id]'))
     .map(c => c.dataset.cardId);
-
-  // Restore saved card order
-  function restoreCardOrder() {
-    const saved = lsGet('cardOrder');
-    if (!saved) return;
-    try {
-      const order = JSON.parse(saved);
-      const grid = document.querySelector('.grid');
-      const cards = Array.from(grid.querySelectorAll('.card[data-card-id]'));
-      const cardMap = {};
-      cards.forEach(c => cardMap[c.dataset.cardId] = c);
-      order.forEach(id => {
-        if (cardMap[id]) grid.appendChild(cardMap[id]);
-      });
-      // Cards added since the layout was saved keep their HTML position (at the
-      // end), instead of being left in front of every re-appended card.
-      cards.filter(c => !order.includes(c.dataset.cardId)).forEach(c => grid.appendChild(c));
-    } catch (e) {
-      console.warn('Failed to restore card order:', e);
-    }
-  }
+  let pluginDefaultOrder = [];
+  const historyDefaultOrder = Object.keys(savedHistoryCards()).map(id => `history:${id}`);
 
   function savedCardOrder() {
     try {
-      const order = JSON.parse(lsGet('cardOrder'));
-      return Array.isArray(order) ? order : [];
+      return normalizeCardOrder(JSON.parse(lsGet('cardOrder')));
     } catch (e) {
       return [];
     }
   }
 
+  function applyCardOrder() {
+    const grid = document.querySelector('.grid');
+    if (!grid) return;
+    const cards = new Map(Array.from(grid.querySelectorAll('.card')).map(card => [cardKey(card), card]));
+    const after = new Map(Array.from(cards, ([key, card]) => [key, card.dataset.historyAfter]));
+    const order = orderedCardKeys(savedCardOrder(), dashboardConfig.card_order,
+      [...defaultCardOrder, ...pluginDefaultOrder, ...historyDefaultOrder], [...cards.keys()], after);
+    order.forEach(key => grid.appendChild(cards.get(key)));
+  }
+  globalThis.applyCardOrder = applyCardOrder;
+  globalThis.setPluginCardOrder = keys => {
+    const order = normalizeCardOrder(keys);
+    if (order.length === pluginDefaultOrder.length && order.every((key, i) => key === pluginDefaultOrder[i])) return;
+    pluginDefaultOrder = order;
+    applyCardOrder();
+  };
+
   // Save the page's card order, history cards included. A saved card not on
   // the page (a plugin card still to arrive, a closed history card) keeps its
   // place after the card it followed.
   function saveCardOrder() {
-    const order = Array.from(document.querySelectorAll('.grid .card')).map(cardKey);
+    const order = normalizeCardOrder(Array.from(document.querySelectorAll('.grid .card')).map(cardKey));
     const onPage = new Set(order);
     let after = null;
     for (const key of savedCardOrder()) {
@@ -419,27 +417,18 @@ historyLengthBtn.addEventListener('click', () => {
   }
   globalThis.saveCardOrder = saveCardOrder;
 
-  // A card that comes back (a reopened history card) goes before the next card
-  // of the saved order on the page; with none, it stays where it is.
-  globalThis.placeCardBySavedOrder = card => {
-    const order = savedCardOrder();
-    const at = order.indexOf(cardKey(card));
-    if (at < 0) return;
-    const present = new Map(Array.from(document.querySelectorAll('.grid .card')).map(c => [cardKey(c), c]));
-    const next = order.slice(at + 1).find(key => present.has(key) && present.get(key) !== card);
-    if (next) present.get(next).before(card);
+  // A card's placement follows the same rules whether it opens now or at startup.
+  globalThis.placeCardBySavedOrder = applyCardOrder;
+  globalThis.forgetCardOrder = key => {
+    if (lsGet('cardOrder') !== null) lsSet('cardOrder', JSON.stringify(savedCardOrder().filter(id => id !== key)));
+    const at = historyDefaultOrder.indexOf(key);
+    if (at >= 0) historyDefaultOrder.splice(at, 1);
   };
 
   // Reset card order to default and reset history length
   function resetCardOrder() {
     lsRemove('cardOrder');
-    const grid = document.querySelector('.grid');
-    const cards = Array.from(grid.querySelectorAll('.card[data-card-id]'));
-    const cardMap = {};
-    cards.forEach(c => cardMap[c.dataset.cardId] = c);
-    defaultCardOrder.forEach(id => {
-      if (cardMap[id]) grid.appendChild(cardMap[id]);
-    });
+    applyCardOrder();
 
     // Reset history length to default
     const historyLengthInput = document.getElementById('history-length');
@@ -456,6 +445,7 @@ historyLengthBtn.addEventListener('click', () => {
     lsRemove('cardWidths');
     document.querySelectorAll('.grid .card').forEach(applyCardWidth);
     resetSavedViews();
+    applyCardOrder();
   }
 
   // Reset layout button handler
@@ -563,7 +553,7 @@ historyLengthBtn.addEventListener('click', () => {
   // Cards made after load (plugin cards, static/plugincards.js) get the same
   // drag handle and hide button, and a place in Reset Layout's order.
   globalThis.registerCard = (card, beforeId = null) => {
-    if (!defaultCardOrder.includes(card.dataset.cardId)) {
+    if (!card.dataset.pluginEntry && !defaultCardOrder.includes(card.dataset.cardId)) {
       const at = defaultCardOrder.indexOf(beforeId);
       defaultCardOrder.splice(at < 0 ? defaultCardOrder.length : at, 0, card.dataset.cardId);
     }
@@ -571,6 +561,8 @@ historyLengthBtn.addEventListener('click', () => {
     card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
   };
   globalThis.registerHistoryCard = card => {
+    const key = cardKey(card);
+    if (!historyDefaultOrder.includes(key)) historyDefaultOrder.push(key);
     setupCardControls(card);
     card.querySelectorAll('.drag-handle').forEach(bindDragHandle);
   };
@@ -579,7 +571,7 @@ historyLengthBtn.addEventListener('click', () => {
     if (at >= 0) defaultCardOrder.splice(at, 1);
   };
 
-  restoreCardOrder();
+  applyCardOrder();
   applyCardVisibility();   // this browser's choices now; config.json's defaults once it loads
   initMaxColumns();
 

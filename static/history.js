@@ -170,10 +170,17 @@ function historyErrorHTML(errorType) {
 
 // Extract metric value from a history record
 // rangeType: 'avg' | 'min' | 'max' - for metrics with hasMinMax
+// A record's sensor rows as history charts them: voltage display rules applied.
+// Status flags are not recorded; older records' flags have no number in any
+// record and are dropped with the other empty voltage series.
+function historySensorEntries(record, metric) {
+  const entries = sensorRecordEntries(record, metric);
+  return metric === 'voltage' ? entries.filter(voltageVisible) : entries;
+}
 function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = null) {
   switch (metric) {
     case 'containers': {
-      if (record.containers?.status !== 'ok' || record.containers?.metrics_status !== 'ok') return [];
+      if (record.containers?.status !== 'ok' || !['ok', 'partial'].includes(record.containers?.metrics_status)) return [];
       // The chart/guard pass the selected field as rangeType. Skip missing
       // measurements before copying rows or allocating per-record indexes.
       const sourceField = {cpu_percent: 'cpu_percent', memory_gib: 'memory_bytes', rx_mbps: 'rx_bytes_s',
@@ -183,6 +190,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
         const value = key => row.state === 'running' && Number.isFinite(row[key]) && row[key] >= 0 ? row[key] : null;
         const divided = (key, divisor) => value(key) === null ? null : value(key) / divisor;
         return { id: row.id, name: row.name, container_id: row.container_id,
+          observed_at: row.metrics_observed_at, sample_id: record.containers.sample_id,
           cpu_percent: value('cpu_percent'), memory_gib: divided('memory_bytes', 1073741824),
           rx_mbps: divided('rx_bytes_s', 1000000), tx_mbps: divided('tx_bytes_s', 1000000),
           read_mbps: divided('read_bytes_s', 1000000), write_mbps: divided('write_bytes_s', 1000000) };
@@ -255,7 +263,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
     case 'voltage':
     case 'power':
       return record[metric] || (metric === 'fans' && record.gpu_fans)
-        ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).filter(row => metric !== 'voltage' || voltageVisible(row) && row.kind !== 'discrete').map(row => [row.key, row.value])) : null;
+        ? Object.fromEntries((sensorEntries || historySensorEntries(record, metric)).map(row => [row.key, row.value])) : null;
     case 'load':
       return record.load ? {
         min1: record.load.min1,
@@ -392,7 +400,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   const sensorDetails = [];
   let hasIdentified = false;
   const values = records.map(record => {
-    const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric).filter(row => metric !== 'voltage' || voltageVisible(row) && row.kind !== 'discrete') : null;
+    const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? historySensorEntries(record, metric) : null;
     if (entries) {
       const details = new Map(entries.map(row => [row.key, row]));
       if (metric === 'temps' || metric === 'fans' && mode === 'range') {
@@ -481,7 +489,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // A rename still applies when the latest selected reading is missing.
       // Scan raw metadata only for measured IDs, without indexing empty rows.
       for (const record of records) {
-        if (record.containers?.status !== 'ok' || record.containers?.metrics_status !== 'ok') continue;
+        if (record.containers?.status !== 'ok' || !['ok', 'partial'].includes(record.containers?.metrics_status)) continue;
         for (const row of record.containers.rows || []) {
           if (deviceNames.has(row.id)) diskLabels.set(row.id, `${row.name} [${row.container_id.slice(0, 12)}]`);
         }
@@ -515,6 +523,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       // predate the field) are dropped so they don't leave empty legend entries.
       datasets = devices.map((device, i) => {
         const data = indexed.map(rows => rows.get(device)?.[selectedField?.key || unitType] ?? null);
+        let previousSample = null;
+        const retainedPoints = metric === 'containers' ? indexed.map(rows => {
+          const row = rows.get(device);
+          const sample = row?.sample_id;
+          const retained = !!sample && sample === previousSample;
+          if (sample) previousSample = sample;
+          return retained;
+        }) : null;
         const capacityNotes = indexed.map(rows => {
           const row = rows.get(device);
           return !row?.capacity_note_fields || row.capacity_note_fields.includes(selectedField?.key || unitType) ? row?.capacity_note || '' : '';
@@ -523,6 +539,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           sensorKey: device,
           label: (diskLabels.get(device) || device) + (labelCounts.get(diskLabels.get(device)) > 1 ? ` [${i + 1}]` : ''),
           data: data,
+          ...(retainedPoints ? {
+            retainedPoints,
+            sensorNotes: indexed.map((rows, index) => {
+              const at = rows.get(device)?.observed_at;
+              return Number.isFinite(at) ? `${retainedPoints[index] ? 'Last known reading' : 'Read'}: ${new Date(at * 1000).toLocaleString()}` : '';
+            }),
+            pointStyle: ctx => retainedPoints[ctx.dataIndex] ? 'triangle' : 'circle',
+          } : {}),
           ...(capacityNotes.some(Boolean) ? {
             capacityNotes,
             pointStyle: ctx => capacityNotes[ctx.dataIndex] ? 'triangle' : 'circle',
@@ -1019,6 +1043,8 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
   card.dataset.historyMetric = metric;
   card.dataset.historyInstance = id;
   card.dataset.historyId = cardId;
+  const after = placement.after ? cardKey(placement.after) : saved?.after;
+  if (normalizeCardOrder([after])[0]?.startsWith('history:') && after !== `history:${id}`) card.dataset.historyAfter = after;
   card.dataset.help = (metricInfo.help || 'Missing readings remain gaps. Use the legend to select traces.')
     + (metricInfo.grid ? '' : ' Data is recorded periodically. Use POST /api/history/record to trigger a manual recording.');
 
@@ -1072,13 +1098,12 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
 
   // Append to grid
   document.querySelector('.grid').appendChild(card);
-  if (placement.after) placement.after.after(card);
 
   registerHistoryCard(card);
 
   // Set up event listeners
   card.querySelector('.history-close-btn').addEventListener('click', () => {
-    removeHistoryCard(id);
+    removeHistoryCard(id, true);
     saveHistoryCards();
   });
 
@@ -1204,11 +1229,8 @@ async function createHistoryCard(metric, hours = defaultHistoryHours, saved = nu
       const box = card.querySelector(`.range-toggle input[data-range="${range}"]`);
       if (box && typeof saved[range] === 'boolean') box.checked = saved[range];
     });
-    if (!placement.after) placeCardBySavedOrder(card);
-  } else {
-    saveCardOrder();   // a card opened here starts at the end
   }
-  if (placement.after) saveCardOrder();
+  placeCardBySavedOrder(card);
   updateHistoryViewTitle(entry);
   saveHistoryCards();
   updateHistoryButtons();
@@ -1515,7 +1537,7 @@ async function loadHistoryData(id, hours, data, force = false) {
 }
 
 // Remove a history card
-function removeHistoryCard(id) {
+function removeHistoryCard(id, forget = true) {
   const entry = historyCards.get(id);
   if (entry) {
     // Clear pending debounce timer to prevent memory leak
@@ -1524,6 +1546,7 @@ function removeHistoryCard(id) {
     entry.gridObserver?.disconnect();
     entry.card.remove();
     historyCards.delete(id);
+    if (forget && id.includes('~')) forgetHistoryView(id);
     // Last card closed → drop the shared cache so a later "show" refetches.
     // In-flight fetches go too, so a card reopened meanwhile starts a fresh
     // fetch that is cached, instead of joining one whose result is discarded.
@@ -1531,7 +1554,23 @@ function removeHistoryCard(id) {
 
     // Remove active state from history button
     updateHistoryButtons();
+    globalThis.applyCardOrder?.();
   }
+}
+
+// Only explicit removal of an extra view forgets its local layout. A plugin
+// temporarily disappearing retains every saved view and its position.
+function forgetHistoryView(id) {
+  const key = `history:${id}`;
+  globalThis.forgetCardOrder?.(key);
+  delete cardWidthChoices[key];
+  lsSet('cardWidths', JSON.stringify(cardWidthChoices));
+  setPanelOpen(`info:${key}`, false);
+  const saved = savedHistoryCards();
+  delete saved[id];
+  for (const settings of Object.values(saved)) if (settings.after === key) delete settings.after;
+  for (const entry of historyCards.values()) if (entry.card.dataset.historyAfter === key) delete entry.card.dataset.historyAfter;
+  lsSet('historyCards', JSON.stringify(saved));
 }
 
 // Show history for all metrics
@@ -1550,13 +1589,14 @@ function showAllHistory() {
 function hideAllHistory() {
   const ids = Array.from(historyCards.keys());
   ids.forEach(id => {
-    removeHistoryCard(id);
+    removeHistoryCard(id, true);
   });
   saveHistoryCards();
 }
 
 // The open history cards and their settings, so a reload reopens them (their
-// places are in cardOrder). Saved at every open, close and change of setting;
+// explicit drag order is in cardOrder; extra views may keep an `after` anchor).
+// Saved at every open, close and change of setting;
 // not by removeHistoryCard alone, which also runs when a plugin card goes away.
 function savedHistoryCards() {
   try {
@@ -1569,7 +1609,9 @@ function savedHistoryCards() {
       const metric = settings.metric ?? id;
       if (typeof metric !== 'string' || !/^[a-z0-9][a-z0-9_.-]*$/.test(metric)) return [];
       if (id !== metric && !(id.startsWith(metric + '~') && /^[a-z0-9-]+$/.test(id.slice(metric.length + 1)))) return [];
-      return [[id, { ...settings, metric }]];
+      const clean = { ...settings, metric };
+      if (!normalizeCardOrder([clean.after])[0]?.startsWith('history:') || clean.after === `history:${id}`) delete clean.after;
+      return [[id, clean]];
     }));
   } catch (e) {
     return {};
@@ -1608,6 +1650,7 @@ function historyViewSettings(entry) {
     metric: entry.metric,
     hours: parseFloat(entry.card.querySelector('.history-range-input')?.value) || defaultHistoryHours,
     unit: entry.unitType, mode: entry.mode,
+    ...(entry.card.dataset?.historyAfter ? { after: entry.card.dataset.historyAfter } : {}),
   };
   ['min', 'max'].forEach(range => {
     const box = entry.card.querySelector(`.range-toggle input[data-range="${range}"]`);

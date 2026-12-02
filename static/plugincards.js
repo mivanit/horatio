@@ -52,32 +52,6 @@ function applyPluginCards(result) {
   }
 }
 
-// Where a new card goes, as the card to insert it before (null: at the end).
-// Its place in the saved order when it has one; else after its entry's other
-// cards; else after the built-in cards and before any history cards.
-function pluginCardPlacement(grid, domId, entry, savedOrder) {
-  const present = new Map(Array.from(grid.querySelectorAll('.card[data-card-id]')).map(card => [card.dataset.cardId, card]));
-  const at = Array.isArray(savedOrder) ? savedOrder.indexOf(domId) : -1;
-  if (at >= 0) {
-    // Open history cards count too: the saved order may put one right after this card.
-    const placed = new Map(Array.from(grid.querySelectorAll('.card')).map(card => [cardKey(card), card]));
-    for (const id of savedOrder.slice(at + 1)) if (placed.has(id)) return placed.get(id);
-    return null;
-  }
-  const siblings = Array.from(present.values()).filter(card => card.dataset.pluginEntry === entry);
-  if (siblings.length) return siblings[siblings.length - 1].nextElementSibling;
-  return Array.from(grid.querySelectorAll('.card')).find(card => card.dataset.historyMetric) || null;
-}
-
-function pluginCardSavedOrder() {
-  try {
-    const order = JSON.parse(lsGet('cardOrder'));
-    return Array.isArray(order) ? order : [];
-  } catch (e) {
-    return [];
-  }
-}
-
 // The one way cards come to exist and go: on every response, add the new ones,
 // then remove the ones no longer listed.
 function reconcilePluginCards(cards) {
@@ -88,7 +62,7 @@ function reconcilePluginCards(cards) {
   for (const card of cards) {
     if (pluginCardViews.has(card.id)) continue;
     const el = pluginCardShell(card);
-    grid.insertBefore(el, pluginCardPlacement(grid, el.dataset.cardId, String(card.entry), pluginCardSavedOrder()));
+    grid.appendChild(el);
     pluginCardViews.set(card.id, { el, shape: null, parts: [], entry: String(card.entry) });
     cardStatus[el.dataset.cardId] = { ok: true, lastSuccess: Date.now() };
     if (card.history === true && card.id.includes('.')) {
@@ -101,7 +75,10 @@ function reconcilePluginCards(cards) {
   for (const id of Array.from(pluginCardViews.keys())) {
     if (!wanted.has(id)) { removePluginCard(id); changed = true; }
   }
-  if (changed) applyCardVisibility();
+  // The complete response defines plugin defaults, independently of which cards
+  // first appeared in earlier responses. The setter skips unchanged inventories.
+  globalThis.setPluginCardOrder?.(cards.map(card => pluginCardDomId(card.id)));
+  if (changed) { applyCardVisibility(); globalThis.applyCardOrder?.(); }
   // A history card saved open for a card that has just arrived reopens now.
   if (changed && typeof restoreHistoryCards === 'function') restoreHistoryCards();
 }
@@ -112,7 +89,7 @@ function removePluginCard(id) {
   const domId = pluginCardDomId(id);
   // All of its views go first: each reads HISTORY_METRICS on every refresh.
   if (typeof historyCards !== 'undefined') for (const [viewId, entry] of historyCards) {
-    if (entry.metric === domId) removeHistoryCard(viewId);
+    if (entry.metric === domId) removeHistoryCard(viewId, false);
   }
   delete HISTORY_METRICS[domId];
   pluginCardDestroyCharts(view);
