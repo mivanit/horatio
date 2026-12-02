@@ -962,6 +962,13 @@ a.svc-label:hover { text-decoration: underline; }
   margin-bottom: 4px;
 }
 
+/* ZFS pools: one bar split by dataset, with a legend of dots below. */
+.zfs-bar { display: flex; gap: 1px; height: 10px; margin: 6px 0 5px; background: var(--bg-bar); border-radius: var(--radius-xs); overflow: hidden; }
+.zfs-bar span { height: 100%; }
+.zfs-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 4px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.zfs-legend span { white-space: nowrap; }
+.zfs-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--bg-bar); vertical-align: baseline; }
+
 .drive-usage-bar {
   height: 100%;
   border-radius: var(--radius-xs);
@@ -1097,6 +1104,13 @@ a.svc-label:hover { text-decoration: underline; }
 #processes-table .process-table { table-layout: fixed; min-width: 216ch; }
 #processes-table .process-table .num-cell { white-space: nowrap; }
 #processes-table .process-table th { white-space: nowrap; }
+/* A strip on each header's right edge; dragging it resizes the column. */
+#processes-table .col-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 1; touch-action: none; }
+#processes-table .col-resizer:hover { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
+/* fitProcessColumns: measured in auto layout, every cell on one line. */
+#processes-table .process-table.measuring { table-layout: auto !important; width: auto !important; min-width: 0 !important; }
+#processes-table .process-table.measuring col { width: auto !important; }
+#processes-table .process-table.measuring :is(td, th, td *) { white-space: nowrap !important; overflow: visible !important; }
 
 .data-table th {
   text-align: left;
@@ -1141,6 +1155,9 @@ a.svc-label:hover { text-decoration: underline; }
   padding: 7px 9px;
   box-shadow: 0 4px 14px var(--shadow-color);
 }
+
+#ping-tooltip { max-width: min(480px, calc(100vw - 16px)); }
+#ping-tooltip .line { font-size: 12px; color: var(--text-primary); overflow-wrap: anywhere; }
 
 #ping-tooltip .ttl {
   font: 11px system-ui;
@@ -1224,21 +1241,9 @@ a.svc-label:hover { text-decoration: underline; }
   letter-spacing: 0.5px;
 }
 
-.status-badge.running {
-  background: color-mix(in srgb, var(--color-success) 20%, transparent);
-  color: var(--color-success);
-}
-
-.status-badge.paused {
-  background: color-mix(in srgb, var(--color-warning) 20%, transparent);
-  color: var(--color-warning);
-}
-
-.status-badge.stopped,
-.status-badge.exited {
-  background: color-mix(in srgb, var(--color-error) 20%, transparent);
-  color: var(--color-error);
-}
+/* The badge takes its text color from the state class (text-success, ...) and
+   a tint of it as background. */
+.status-badge { background: color-mix(in srgb, currentColor 18%, transparent); }
 
 /* Empty state for tables */
 .empty-state {
@@ -2288,8 +2293,13 @@ a.svc-label:hover { text-decoration: underline; }
   html { scroll-behavior: auto; }
 }
 
-/* Four compact columns fit a single card, including narrow mobile layouts. */
+/* Four compact columns fit a single card, including narrow mobile layouts;
+   the I/O columns appear when the card is wide enough for them. */
 .data-table.containers-table { min-width: 0; width: 100%; table-layout: fixed; }
+#containers-content { container-type: inline-size; }
+@container (max-width: 520px) { .containers-table .container-io { display: none; } }
+.containers-table .container-io { font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.containers-table .container-details { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
 .containers-table .container-state-inactive { color: var(--text-muted); }
 /* A host with many containers scrolls inside the card, not the whole grid row. */
 #containers-content { max-height: 28em; overflow-y: auto; }

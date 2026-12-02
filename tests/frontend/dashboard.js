@@ -264,6 +264,20 @@ function testStorageCards() {
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok', pools: [],
     alarms: [{ key: 'zfs/missing/tank', text: 'tank: expected pool is missing' }] });
   assert(critical.zfs && context.elements.get('zfs-content').innerHTML.includes('expected pool is missing'));
+  context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
+    pools: [{ name: 'tank', state: 'ONLINE', size_bytes: 1000, used_bytes: 300, free_bytes: 700, percent: 30 }],
+    datasets: [
+      { name: 'tank', pool: 'tank', used_bytes: 300, available_bytes: 700 },
+      { name: 'tank/media', pool: 'tank', used_bytes: 200, available_bytes: 700 },
+      { name: 'tank/media/films', pool: 'tank', used_bytes: 150, available_bytes: 700 },
+      { name: 'tank/apps', pool: 'tank', used_bytes: 60, available_bytes: 700 },
+      { name: 'other/x', pool: 'other', used_bytes: 999, available_bytes: 1 },
+    ] });
+  const zfsBar = context.elements.get('zfs-content').innerHTML;
+  assert(zfsBar.includes('width:20.0%') && zfsBar.includes('width:6.0%') && zfsBar.includes('width:4.0%'),
+    'the bar splits used + available by top-level dataset, with the rest as other');
+  assert(!zfsBar.includes('films') && !zfsBar.includes('other/x'), 'nested datasets and other pools are not segments');
+  assert(zfsBar.includes('free 700 bytes'), 'the legend ends with free space');
   context.renderZfs({ status: 'absent', pools: [] });
   assert.equal(context.elements.get('zfs-card').style.display, 'none');
 
@@ -3128,7 +3142,7 @@ function testContainerCard() {
   assert(html().includes('250.0%') && html().includes('0 MiB'));
   assert(html().includes('style="color:cpu-100">250.0%'), 'per-core CPU color saturates at 100%, preserving the actual value');
   assert(html().includes('<td>0 MiB</td>'), 'zero RAM is neutral just like Processes');
-  assert(html().includes('class="text-success">running</td>'));
+  assert(html().includes('class="status-badge text-success">running</span>'));
   assert(html().includes('&lt;missing&gt;') && html().includes('missing'));
   assert(!html().includes('<missing>') && !html().includes('healthy'), 'names escaped; no HEALTHCHECK does not imply healthy');
   assert.equal(context.elements.get('containers-value').textContent, '1 failing');
@@ -3160,20 +3174,25 @@ function testContainerCard() {
   ]) {
     Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state, health, memory_bytes: 536870912}], expected: []}, lastUpdate: now, failed: false});
     context.renderContainers();
-    assert(html().includes(`class="${cls}">${state}`), `${state}/${health} has its state color`);
+    assert(html().includes(`class="status-badge ${cls}">${state}`), `${state}/${health} has its state color`);
     assert.equal(context.elements.get('containers-value').textContent, '1 observed');
     if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
     else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
   }
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, health: 'starting'}], expected: []}});
   context.renderContainers();
-  assert(html().includes('class="text-warning">running · starting up'), 'health starting reads as starting up');
+  assert(html().includes('class="status-badge text-warning">running · starting up'), 'health starting reads as starting up');
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state: 'exited', health: 'unhealthy'}], expected: []}});
   context.renderContainers();
-  assert(html().includes('class="container-state-inactive">exited<'), 'a stopped container shows no leftover health');
+  assert(html().includes('class="status-badge container-state-inactive">exited<'), 'a stopped container shows no leftover health');
+  Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, started_at: new Date(Date.now() - 90061000).toISOString(),
+    restart_count: 3, crash_loop: true}], expected: []}});
+  context.renderContainers();
+  assert(html().includes('up 1d 1h') && html().includes('crash loop') && html().includes('3 restarts'), 'uptime and restarts under the name');
+  assert(html().match(/class="container-io">--</g)?.length === 2, 'unreported I/O rates are unknown, not zero');
   context.dataCache.containers.data = {...data, rows: [{...row, state: 'paused', health: 'healthy'}], expected: [{id: 'app', engine: 'docker', name: 'app', outcome: 'violated'}]};
   context.renderContainers();
-  assert(html().includes('class="text-error">paused'), 'an expectation failure overrides the normal paused color');
+  assert(html().includes('class="status-badge text-error">paused'), 'an expectation failure overrides the normal paused color');
   context.dataCache.containers.data = {...data, every_s: 300, age_sec: 100, metrics_status: 'partial', rows: [{...row, cpu_percent: null}], expected: []};
   context.renderContainers();
   assert.equal(context.elements.get('containers-value').textContent, '1 observed', 'source cadence overrides direct polling cadence');

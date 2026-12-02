@@ -241,11 +241,11 @@ function makeDataset(color, data, label) {
   return ds;
 }
 
-function makeYAxis({ max, stepSize, tickFormat }) {
+function makeYAxis({ max, stepSize, precision, tickFormat }) {
   return {
     display: true, min: 0,
     ...(max !== undefined && { max }),
-    ticks: { ...CHART_TICK, ...(stepSize && { stepSize }), callback: tickFormat },
+    ticks: { ...CHART_TICK, ...(stepSize && { stepSize }), ...(precision !== undefined && { precision }), callback: tickFormat },
     grid: CHART_GRID, border: { display: false }
   };
 }
@@ -270,6 +270,33 @@ function buildChart({ type = 'line', data, tooltip, xAxis, yAxis }) {
       animation: { duration: 0 }
     }
   };
+}
+
+// Chart.js draws its tooltip inside the canvas, which cut off the long sensor notes
+// on the short temps and fans charts. These use the page's HTML tooltip instead,
+// kept on screen, and a left click copies its text.
+function htmlTooltip(config) {
+  const el = _ensurePingTooltip();
+  config.options.plugins.tooltip.enabled = false;
+  config.options.plugins.tooltip.external = ({ chart, tooltip }) => {
+    if (tooltip.opacity === 0) { el.style.opacity = 0; chart._tooltipText = ''; return; }
+    const lines = tooltip.body.flatMap(b => [...b.before, ...b.lines, ...b.after]).filter(Boolean);
+    chart._tooltipText = [...tooltip.title, ...lines].join('\n');
+    el.innerHTML = `<div class="ttl">${escapeHtml(tooltip.title.join(' '))}</div>`
+      + lines.map(line => `<div class="line">${escapeHtml(line)}</div>`).join('');
+    const r = chart.canvas.getBoundingClientRect();
+    el.style.left = '0px';  // measure at full width, not squeezed against the right edge
+    let left = r.left + tooltip.caretX + 14;
+    if (left + el.offsetWidth > document.documentElement.clientWidth - 8) left = r.left + tooltip.caretX - 14 - el.offsetWidth;
+    el.style.left = window.scrollX + Math.max(8, left) + 'px';
+    el.style.top = window.scrollY + r.top + tooltip.caretY - 10 + 'px';
+    el.style.opacity = 1;
+  };
+  config.options.onClick = (event, elements, chart) => {
+    if (!chart._tooltipText) return;
+    copyToClipboard(chart._tooltipText).then(() => el.insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
+  };
+  return config;
 }
 
 // Tooltip title helper (most charts use time labels)
@@ -307,7 +334,7 @@ function memChartConfig(color, data, totalGiB = 16) {
       const pct = totalGiB > 0 ? (gb / totalGiB * 100) : 0;
       return gb.toFixed(1) + ' GiB (' + pct.toFixed(1) + '%)';
     }}},
-    yAxis: makeYAxis({ max: totalGiB, tickFormat: (v) => v.toFixed(0) + ' GiB' })
+    yAxis: makeYAxis({ max: totalGiB, precision: 0, tickFormat: (v) => v + ' GiB' })
   });
 }
 
@@ -420,7 +447,7 @@ function gpuMemChartConfig() {
       const pct = totalGiB > 0 ? (gb / totalGiB * 100) : 0;
       return ctx.dataset.label + ': ' + gb.toFixed(1) + ' GiB (' + pct.toFixed(1) + '%)';
     }}},
-    yAxis: makeYAxis({ max: 24, tickFormat: (v) => v.toFixed(0) + ' GiB' })
+    yAxis: makeYAxis({ max: 24, precision: 0, tickFormat: (v) => v + ' GiB' })
   });
 }
 
@@ -434,7 +461,7 @@ function diskDrivesChartConfig() {
 // The CPU cores are one floating bar [min, max] (dataset 0, a [lo, hi] datum) with a
 // white median tick from dataset 1; the stats behind it sit in chart._cores for the tooltip.
 function tempsChartConfig() {
-  return buildChart({
+  return htmlTooltip(buildChart({
     type: 'bar',
     data: { labels: [], datasets: [
       { data: [], backgroundColor: [], borderWidth: 0, borderRadius: CHART_RADIUS },
@@ -448,7 +475,7 @@ function tempsChartConfig() {
     }, afterLabel: ctx => ctx.chart._sensorDetails?.[ctx.dataIndex] || '' } },
     xAxis: CHART_X_AXIS_BAR,
     yAxis: makeYAxis({ max: 100, stepSize: 25, tickFormat: (v) => v + '°C' })
-  });
+  }));
 }
 
 // Fans: RPM bars against the left axis and, when there are any, GPU fans (percent
@@ -475,7 +502,7 @@ function fansChartConfig() {
     ticks: { ...CHART_TICK, color: pctColor, stepSize: 50, callback: (v) => v + '%' },
     grid: { drawOnChartArea: false },
   };
-  return config;
+  return htmlTooltip(config);
 }
 
 function getTempColor(temp, warning = 70, critical = 90) {

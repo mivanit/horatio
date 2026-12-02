@@ -127,6 +127,14 @@ function setupCardControls(card, closeAction) {
     applyCardWidth(card);
   });
   left.appendChild(width);
+  if (card.dataset.cardId === 'processes') {
+    const fit = document.createElement('button');
+    fit.className = 'card-fit-btn'; fit.innerHTML = cardIcon('fit');
+    fit.title = 'Fit columns to their contents; drag a column header\u2019s edge to resize it';
+    fit.setAttribute('aria-label', 'Fit columns to their contents');
+    fit.addEventListener('click', fitProcessColumns);
+    left.appendChild(fit);
+  }
   let cache = header.querySelector('.cache-info');
   if (!cache) {
     cache = document.createElement('div'); cache.className = 'cache-info';
@@ -189,6 +197,8 @@ function renderContainers() {
   header.title = data?.error ? 'Docker: ' + data.error : '';
   const ageEl = document.querySelector('#containers-card .snapshot-time');
   if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
+  const duration = secs => secs >= 86400 ? `${Math.floor(secs / 86400)}d ${Math.floor(secs % 86400 / 3600)}h`
+    : secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor(secs % 3600 / 60)}m` : `${Math.floor(secs / 60)}m`;
   const content = rows.map(row => {
     const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
     // Docker keeps the last health status after a container stops; it is only
@@ -209,13 +219,24 @@ function renderContainers() {
     const ram = measured && Number.isFinite(row.memory_bytes) ? `${(row.memory_bytes / 1048576).toFixed(0)} MiB` : '--';
     const cpuColor = measured && Number.isFinite(row.cpu_percent) ? getCoreColor(Math.min(row.cpu_percent, 100)) : null;
     const ramColor = measured && Number.isFinite(row.memory_bytes) ? getMemoryColor(row.memory_bytes) : null;
-    return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}</td>` +
-      `<td class="${cls}">${escapeHtml(state)}</td>` +
+    // Under the name: how long it has run and how often Docker restarted it.
+    const upSeconds = known && row.state === 'running' ? (Date.now() - Date.parse(row.started_at)) / 1000 : NaN;
+    const details = [
+      Number.isFinite(upSeconds) && upSeconds >= 0 ? 'up ' + duration(upSeconds) : '',
+      row.crash_loop ? '<span class="text-error">crash loop</span>' : '',
+      row.restart_count > 0 ? `${row.restart_count} restart${row.restart_count === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' · ');
+    const rate = (a, b) => measured && Number.isFinite(row[a]) && Number.isFinite(row[b])
+      ? `${formatBytes(row[a])}/s<br>${formatBytes(row[b])}/s` : '--';
+    return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}${details ? `<div class="container-details">${details}</div>` : ''}</td>` +
+      `<td><span class="status-badge ${cls}">${escapeHtml(state)}</span></td>` +
       `<td${cpuColor ? ` style="color:${escapeHtml(cpuColor)}"` : ''}>${cpu}</td>` +
-      `<td${ramColor ? ` style="color:${escapeHtml(ramColor)}"` : ''}>${ram}</td></tr>`;
+      `<td${ramColor ? ` style="color:${escapeHtml(ramColor)}"` : ''}>${ram}</td>` +
+      `<td class="container-io">${rate('rx_bytes_s', 'tx_bytes_s')}</td><td class="container-io">${rate('read_bytes_s', 'write_bytes_s')}</td></tr>`;
   }).join('');
   setHtml(document.getElementById('containers-content'), rows.length
-    ? `<table class="data-table containers-table"><thead><tr><th>Name</th><th>State</th><th>CPU</th><th>RAM</th></tr></thead><tbody>${content}</tbody></table>`
+    ? `<table class="data-table containers-table"><thead><tr><th>Name</th><th>State</th><th>CPU</th><th>RAM</th>`
+      + `<th class="container-io" title="Received, then sent">Net ↓↑</th><th class="container-io" title="Read, then written">Disk r/w</th></tr></thead><tbody>${content}</tbody></table>`
     : `<div class="info-item">${known ? 'No containers' : 'No observation'}</div>`);
   updateCardNoData('containers', !!data && !cache.failed);
   updateCardCritical('containers', bad > 0);
@@ -810,6 +831,7 @@ function renderZfs(data) {
     const scan = p.scan ? `${p.scan.function || 'scan'} ${p.scan.state || 'unknown'}` : 'scrub evidence unavailable';
     return `<div class="drive-usage-item"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.state || 'unknown')}</span></div>`
       + `<div class="${severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : ''}">${bytes(p.used_bytes)} allocated / ${bytes(p.size_bytes)} · ${percent}</div>`
+      + zfsPoolBar(p, data?.datasets_status === 'ok' ? data.datasets || [] : [])
       + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)} · device errors ${Number.isFinite(p.errors) ? p.errors : '--'} · data errors ${Number.isFinite(p.data_errors) ? p.data_errors : '--'}</div></div>`;
   });
   const snapshots = (data?.snapshots || []).map(s => {
@@ -826,6 +848,37 @@ function renderZfs(data) {
   updateCardNoData('zfs', !!data);
   updateCardCritical('zfs', Array.isArray(alarms) ? alarms.some(row => row.severity !== 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'critical' || p.state !== 'ONLINE'));
   updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
+}
+
+// A pool's space as one bar, split like Google Drive's: its largest top-level
+// datasets, everything else, then free. ZFS dataset space is after redundancy,
+// so it sums to used + available, not to zpool's raw size in the line above.
+// Without dataset space, the bar is zpool's fill alone.
+function zfsPoolBar(pool, datasets) {
+  const root = datasets.find(d => d.name === pool.name);
+  if (!root) {
+    return Number.isFinite(pool.percent)
+      ? `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${pool.percent}%;background:${getDriveUsageColor(pool.percent)}"></div></div>` : '';
+  }
+  const total = root.used_bytes + root.available_bytes;
+  if (!(total > 0)) return '';
+  // Dataset colors: no red, amber or green, which mean alarm states here.
+  const colors = ['--color-accent', '--color-gpu', '--color-gpu-mem', '--color-download', '--color-upload', '--color-cpu-cores'].map(getCssColor);
+  const children = datasets.filter(d => d.pool === pool.name && d.name.split('/').length === 2)
+    .sort((a, b) => b.used_bytes - a.used_bytes);
+  const shown = children.slice(0, colors.length);
+  const parts = shown.map((d, i) => ({ label: d.name.slice(pool.name.length + 1), bytes: d.used_bytes, color: colors[i] }));
+  parts.push({
+    label: 'other', bytes: root.used_bytes - shown.reduce((sum, d) => sum + d.used_bytes, 0), color: getCssColor('--text-dim'),
+    title: `Data in ${pool.name} itself, its snapshots, volumes${children.length > shown.length ? ' and the smaller datasets' : ''}`,
+  });
+  const visible = parts.filter(p => p.bytes > 0);
+  const share = bytes => `${(bytes / total * 100).toFixed(1)}%`;
+  const tip = p => escapeHtml(`${p.title ? p.title + ': ' : ''}${formatBytes(p.bytes)}, ${share(p.bytes)}`);
+  const bar = visible.map(p => `<span style="width:${share(p.bytes)};background:${p.color}" title="${escapeHtml(p.label)}: ${tip(p)}"></span>`).join('');
+  const legend = [...visible, { label: 'free', bytes: root.available_bytes }].map(p =>
+    `<span title="${tip(p)}"><i${p.color ? ` style="background:${p.color}"` : ''}></i>${escapeHtml(p.label)} ${formatBytes(p.bytes)}</span>`).join('');
+  return `<div class="zfs-bar">${bar}</div><div class="zfs-legend">${legend}</div>`;
 }
 
 function renderDrives(data, fetchOk = true) {

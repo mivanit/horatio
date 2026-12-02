@@ -5,6 +5,20 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+### Changes
+
+- **Processes columns:** drag a column header's edge to resize it; the card's
+  new fit button sizes every column to its contents. Widths are kept per
+  browser; Reset Layout restores the defaults.
+- **Temperatures and fans:** the hover tooltip is no longer cut off at the
+  chart's edge, and a left click copies its text.
+- **Memory and GPU memory:** the GiB axis has whole-GiB ticks, not repeated
+  labels such as "3 GiB, 3 GiB, 2 GiB".
+- **Containers:** state is a colored badge; uptime, restarts and a crash loop
+  show under the name; network and disk rates appear when the card is wide.
+- **ZFS pools:** each pool has a bar split by its largest top-level datasets,
+  the rest and free space, with a legend.
+
 ## [0.6.0] - 2026-12-02
 
 ### Summary

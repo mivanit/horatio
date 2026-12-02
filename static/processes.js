@@ -114,6 +114,37 @@ function savedProcessSort() {
   } catch (e) { /* the default */ }
   return { ...DEFAULT_PROCESS_SORT };
 }
+// Column widths in px by key, from dragging a header's edge or the card's fit
+// button; all columns or none. Reset Layout clears them.
+let processColWidths = {};
+try { processColWidths = JSON.parse(lsGet('processColWidths')) || {}; } catch { /* the defaults */ }
+if (typeof processColWidths !== 'object' || Array.isArray(processColWidths)) processColWidths = {};
+
+// Saved widths when every current column has one (a release may add a column),
+// else the defaults. Fixed layout needs the table as wide as its columns.
+function applyProcessColWidths(table) {
+  const custom = PROCESS_COLUMNS.every(c => processColWidths[c.key] > 0);
+  table.querySelectorAll('col').forEach((el, i) => {
+    const col = PROCESS_COLUMNS[i];
+    el.style.width = custom ? processColWidths[col.key] + 'px' : col.width || 'auto';
+  });
+  table.style.width = custom ? PROCESS_COLUMNS.reduce((sum, c) => sum + processColWidths[c.key], 0) + 'px' : '';
+  table.style.minWidth = custom ? '0' : '';
+}
+
+// Every column as wide as its widest header or cell, up to a cap so a long
+// command path cannot take the whole card.
+function fitProcessColumns() {
+  const table = document.querySelector('#processes-table table.process-table');
+  const cells = table?.tBodies[0].rows[0]?.cells;
+  if (!cells) return;
+  table.classList.add('measuring');
+  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.min(480, Math.ceil(cells[i].getBoundingClientRect().width)); });
+  table.classList.remove('measuring');
+  lsSet('processColWidths', JSON.stringify(processColWidths));
+  applyProcessColWidths(table);
+}
+
 let lastProcessRowsHtml = null; // the <tbody> markup last written; null when the table shell is gone
 let lastGpuProcesses = []; // Cache GPU process data for joining
 let lastGpuProcessesTime = null; // Track when GPU data was last fetched
@@ -397,7 +428,27 @@ function initProcessTableListeners() {
   if (!processesTable) return;
 
   // Event delegation for sortable headers
+  // Drag a header's right edge to resize that column. The first drag fixes
+  // every column at its current width, so only the dragged one changes.
+  processesTable.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.col-resizer');
+    const table = handle?.closest('table');
+    const cells = table?.tBodies[0].rows[0]?.cells;
+    if (!cells) return;
+    e.preventDefault();
+    PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.round(cells[i].getBoundingClientRect().width); });
+    const key = handle.dataset.colKey, start = processColWidths[key], x0 = e.clientX;
+    const move = ev => { processColWidths[key] = Math.max(32, Math.round(start + ev.clientX - x0)); applyProcessColWidths(table); };
+    handle.setPointerCapture(e.pointerId);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('lostpointercapture', () => {
+      handle.removeEventListener('pointermove', move);
+      lsSet('processColWidths', JSON.stringify(processColWidths));
+    }, { once: true });
+  });
+
   processesTable.addEventListener('click', (e) => {
+    if (e.target.closest('.col-resizer')) return;  // the end of a resize, not a sort
     // Handle sort clicks
     const th = e.target.closest('th.sortable');
     if (th) {
@@ -609,6 +660,7 @@ function renderUnifiedProcesses() {
     if (!table) {
       processesTable.innerHTML = buildProcessTableShell();
       table = processesTable.querySelector('table.data-table');
+      applyProcessColWidths(table);
       lastProcessRowsHtml = null;
     }
     syncProcessTableHeader(table);
@@ -657,7 +709,8 @@ function buildProcessTableShell() {
     // Smaller text for process_info subheaders (row 2 only, not group header)
     const processInfoSubheader = col.group === 'process_info' && rowspan === 1 ? 'process-info-subheader' : '';
     const titleAttr = col.sortable ? ' title="Click to sort"' : '';
-    return `<th class="${sortClass} ${sortDir} ${numHeader} ${processInfoSubheader}" data-sort-key="${col.key}" ${rowspanAttr}${titleAttr}>${col.label}${indicator}</th>`;
+    const resizer = `<span class="col-resizer" data-col-key="${col.key}" title="Drag to resize"></span>`;
+    return `<th class="${sortClass} ${sortDir} ${numHeader} ${processInfoSubheader}" data-sort-key="${col.key}" ${rowspanAttr}${titleAttr}>${col.label}${indicator}${resizer}</th>`;
   };
 
   // Build network controls cell content
