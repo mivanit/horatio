@@ -3174,24 +3174,26 @@ function testContainerCard() {
 
   // Discovered states have colors even without configured expectations; they
   // do not acquire expectation alarms merely because a container is stopped.
-  for (const [state, health, cls] of [
-    ['running', 'healthy', 'ok'], ['running', 'none', 'ok'],
-    ['running', 'unhealthy', 'bad'], ['dead', 'none', 'bad'],
-    ['running', 'starting', 'warn'], ['running', 'unknown', 'warn'],
-    ['paused', 'healthy', 'warn'], ['restarting', 'healthy', 'warn'],
-    ['created', 'none', 'warn'], ['removing', 'none', 'warn'],
-    ['exited', 'none', 'muted'],
+  for (const [state, health, cls, healthCls] of [
+    ['running', 'healthy', 'ok', 'ok'], ['running', 'none', 'ok', null],
+    ['running', 'unhealthy', 'ok', 'bad'], ['dead', 'none', 'bad', null],
+    ['running', 'starting', 'ok', 'warn'], ['running', 'unknown', 'ok', 'warn'],
+    ['paused', 'healthy', 'warn', null], ['restarting', 'healthy', 'warn', null],
+    ['created', 'none', 'warn', null], ['removing', 'none', 'warn', null],
+    ['exited', 'none', 'muted', null],
   ]) {
     Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state, health, memory_bytes: 536870912}], expected: []}, lastUpdate: now, failed: false});
     context.renderContainers();
-    assert(html().includes(`class="hw-pill hw-pill-${cls}">${state}`), `${state}/${health} has its state color`);
+    assert(html().includes(`class="hw-pill hw-pill-${cls}">${state}<`), `${state}/${health} has its state color`);
+    if (healthCls) assert(html().includes(`class="hw-pill hw-pill-${healthCls}" title="Docker HEALTHCHECK">${health}<`), `${state}/${health} has a health badge`);
+    else assert(!html().includes('Docker HEALTHCHECK'), `${state}/${health}: no health badge`);
     assert.equal(context.elements.get('containers-value').textContent, `${state === 'running' ? 1 : 0} / 1 running`);
     if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
     else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
   }
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, health: 'starting'}], expected: []}});
   context.renderContainers();
-  assert(html().includes('class="hw-pill hw-pill-warn">running · starting up'), 'health starting reads as starting up');
+  assert(html().includes('class="hw-pill hw-pill-ok">running<') && html().includes('class="hw-pill hw-pill-warn" title="Docker HEALTHCHECK">starting<'), 'running, then starting as its own badge');
   Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state: 'exited', health: 'unhealthy'}], expected: []}});
   context.renderContainers();
   assert(html().includes('class="hw-pill hw-pill-muted">exited<'), 'a stopped container shows no leftover health');

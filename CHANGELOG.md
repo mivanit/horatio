@@ -9,14 +9,15 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 - **Processes columns:** drag a column header's edge to resize it; the card's
   new fit button sizes every column to what most rows need (a longer value
-  ends in "…", in full on hover). Widths are kept per
+  ends in "…", in full on hover) and fits the table to the card. Widths are kept per
   browser; Reset Layout restores the defaults.
 - **Temperatures and fans:** the hover tooltip is no longer cut off at the
   chart's edge, and a left click copies its text.
 - **Memory and GPU memory:** the GiB axis has whole-GiB ticks, not repeated
   labels such as "3 GiB, 3 GiB, 2 GiB".
-- **Containers:** state is a colored badge; uptime, restarts and a crash loop
-  show under the name; network and disk rates appear when the card is wide.
+- **Containers:** state and health are separate colored badges; uptime,
+  restarts and a crash loop show under the name; network and disk rates appear
+  when the card is wide.
 - **ZFS pools:** each pool shows used / size with the percentage on the right,
   then a bar split by its largest top-level datasets, the rest and free space.
   Pool state, the last scrub and any errors are badges; errors are red, and

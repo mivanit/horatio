@@ -203,16 +203,18 @@ function renderContainers() {
     // Docker keeps the last health status after a container stops; it is only
     // current while the container runs.
     const health = row.state === 'running' ? row.health : 'none';
-    const state = !known ? 'unknown' : row.missing ? 'missing' : row.state +
-      (health === 'starting' ? ' · starting up' : health !== 'none' ? ` · ${health}` : '');
-    // State colors describe every discovered container; expectation faults
-    // take precedence (for example, a paused container required to be running).
+    const state = !known ? 'unknown' : row.missing ? 'missing' : row.state;
+    // Two badges: the state, then the HEALTHCHECK result while it runs. State
+    // colors describe every discovered container; expectation faults take
+    // precedence (for example, a paused container required to be running).
     const kind = !known ? 'warn'
-      : expectation?.outcome === 'violated' || row.state === 'dead' || health === 'unhealthy' ? 'bad'
+      : expectation?.outcome === 'violated' || row.state === 'dead' ? 'bad'
       : expectation?.outcome === 'unknown' || row.missing ? 'warn'
       : row.state === 'exited' ? 'muted'
-      : row.state === 'running' && ['none', 'healthy'].includes(health) ? 'ok'
+      : row.state === 'running' ? 'ok'
       : 'warn';
+    const healthBadge = !known || row.missing || health === 'none' ? ''
+      : badge(health === 'healthy' ? 'ok' : health === 'unhealthy' ? 'bad' : 'warn', health, 'Docker HEALTHCHECK');
     const measured = known && !row.missing && row.state === 'running' && ['ok', 'partial'].includes(data.metrics_status);
     const cpu = measured && Number.isFinite(row.cpu_percent) ? `${row.cpu_percent.toFixed(1)}%` : '--';
     const ram = measured && Number.isFinite(row.memory_bytes) ? `${(row.memory_bytes / 1048576).toFixed(0)} MiB` : '--';
@@ -228,7 +230,7 @@ function renderContainers() {
     const rate = (a, b) => measured && Number.isFinite(row[a]) && Number.isFinite(row[b])
       ? `${formatNetworkRate(row[a] / 1000)}<br>${formatNetworkRate(row[b] / 1000)}` : '--';
     return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}${details ? `<div class="container-details">${details}</div>` : ''}</td>` +
-      `<td>${badge(kind, state)}</td>` +
+      `<td><span class="badge-row">${badge(kind, state)}${healthBadge}</span></td>` +
       `<td${cpuColor ? ` style="color:${escapeHtml(cpuColor)}"` : ''}>${cpu}</td>` +
       `<td${ramColor ? ` style="color:${escapeHtml(ramColor)}"` : ''}>${ram}</td>` +
       `<td class="container-io">${rate('rx_bytes_s', 'tx_bytes_s')}</td><td class="container-io">${rate('read_bytes_s', 'write_bytes_s')}</td></tr>`;

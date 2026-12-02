@@ -135,7 +135,9 @@ function applyProcessColWidths(table) {
 // Each column as wide as most of its rows need: the 90th percentile of its
 // cells' text, not the longest, so one long command line does not widen the
 // column for every row (it ends in "…" and its full text is on hover). Never
-// narrower than the column's header, and at most 480 px.
+// narrower than the column's header, and at most 480 px. Then the whole table
+// is fitted to the card: the text columns give up space, down to their
+// headers, until it fits; spare space goes to Path.
 function fitProcessColumns() {
   const table = document.querySelector('#processes-table table.process-table');
   const rows = [...(table?.tBodies[0].rows || [])];
@@ -151,11 +153,14 @@ function fitProcessColumns() {
     const style = getComputedStyle(el);
     return range.getBoundingClientRect().width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
   };
+  const heads = PROCESS_COLUMNS.map(col => {
+    const header = table.querySelector(`th[data-sort-key="${col.key}"]`);
+    return header ? Math.ceil(textWidth(header)) : 0;
+  });
   const widths = PROCESS_COLUMNS.map((col, i) => {
     const cells = rows.map(row => textWidth(row.cells[i])).sort((a, b) => a - b);
     const typical = cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
-    const header = table.querySelector(`th[data-sort-key="${col.key}"]`);
-    return Math.min(480, Math.max(typical, header ? textWidth(header) : 0));
+    return Math.ceil(Math.min(480, Math.max(typical, heads[i])));
   });
   // A group header (the capture controls over Up/Down, Read/Write) needs its
   // columns wide enough together; any shortfall is shared between them.
@@ -164,11 +169,24 @@ function fitProcessColumns() {
     const span = th.colSpan;
     const have = widths.slice(first, first + span).reduce((sum, w) => sum + w, 0);
     const need = span > 1 ? textWidth(th) : 0;
-    for (let i = first; i < first + span && need > have; i++) widths[i] += (need - have) / span;
+    for (let i = first; i < first + span && need > have; i++) widths[i] += Math.ceil((need - have) / span);
     first += span;
   }
   table.classList.remove('measuring');
-  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.ceil(widths[i]); });
+  // Fit the card. Only text columns shrink (they end in "…"); numbers never
+  // do, so a card narrower than the numbers alone still scrolls.
+  const available = table.parentElement.clientWidth - 1;  // a collapsed border can add a pixel
+  const text = ['name', 'path', 'username'].map(key => PROCESS_COLUMNS.findIndex(col => col.key === key)).filter(i => i >= 0);
+  const total = () => widths.reduce((sum, w) => sum + w, 0);
+  const slack = text.reduce((sum, i) => sum + widths[i] - heads[i], 0);
+  const excess = total() - available;
+  if (excess > 0 && slack > 0) {
+    const share = Math.min(1, excess / slack);
+    for (const i of text) widths[i] -= Math.ceil((widths[i] - heads[i]) * share);
+  }
+  const path = PROCESS_COLUMNS.findIndex(col => col.key === 'path');
+  if (path >= 0 && total() < available) widths[path] += available - total();
+  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = widths[i]; });
   lsSet('processColWidths', JSON.stringify(processColWidths));
   applyProcessColWidths(table);
 }

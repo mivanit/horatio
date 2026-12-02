@@ -862,6 +862,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 .hw-pill {
   display: inline-block;
+  white-space: nowrap;
   padding: 1px 8px;
   border-radius: var(--radius-xl);
   font-size: 11px;
