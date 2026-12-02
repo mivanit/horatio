@@ -131,6 +131,27 @@ async function main() {
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
   await waitFor(() => pageLoads > 0, 'initial document load');
   await waitFor("typeof charts === 'object'", 'initial scripts');
+  await waitFor("pluginCardViews.size > 0", 'plugin cards');
+  assert(await evaluate(`(async () => {
+    const snapshot = await (await fetch('/api/plugin-cards')).json(), card = snapshot.cards[0];
+    const el = pluginCardViews.get(card.id).el, panel = el.querySelector('.card-info-panel');
+    const button = el.querySelector('.card-info-btn'), draw = info => renderPluginCard({...card, info});
+    draw(null);
+    const empty = button.hidden && panel.hidden && !panel.childElementCount;
+    const text = '<img src=x onerror=alert(1)> & **plain text**';
+    draw(text); button.click();
+    const opened = !button.hidden && !panel.hidden && button.getAttribute('aria-expanded') === 'true'
+      && panel.textContent === text && !panel.querySelector('img');
+    draw('Updated help');
+    const refreshed = !panel.hidden && panel.textContent === 'Updated help' && panel.childElementCount === 1;
+    draw('');
+    const removed = button.hidden && panel.hidden && !panel.childElementCount
+      && button.getAttribute('aria-expanded') === 'false' && !panelOpen('info:' + cardKey(el));
+    draw('Help returns'); button.click();
+    const returned = !button.hidden && !panel.hidden && panel.textContent === 'Help returns';
+    renderPluginCard(card);
+    return empty && opened && refreshed && removed && returned;
+  })()`), 'real plugin Info controls follow absent, added, updated and removed plain text without generic help');
   // A delayed theme response must not replace a control opened afterward.
   await evaluate(`(() => {
     window.themeFetchBeforeTest = window.fetch;

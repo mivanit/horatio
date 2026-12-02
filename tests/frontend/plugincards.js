@@ -20,6 +20,7 @@ class El {
   constructor(tag = 'div') {
     this.tag = tag; this.dataset = {}; this.style = {}; this.children = []; this.parent = null;
     this.html = ''; this.text = ''; this.className = ''; this.title = ''; this.sub = new Map(); this.classes = new Set();
+    this.attributes = {};
     const classes = this.classes;
     this.classList = {
       add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
@@ -30,6 +31,8 @@ class El {
   get innerHTML() { return this.html + this.children.map(c => c.innerHTML).join(''); }
   set textContent(value) { this.text = String(value); }
   get textContent() { return this.text; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   querySelector(sel) {
     const child = this.children.find(c => sel.startsWith('.') ? c.className.split(' ').includes(sel.slice(1)) : c.tag === sel);
     if (child) return child;
@@ -72,13 +75,15 @@ function makeContext({ savedOrder = null } = {}) {
     updateCardNoData: (id, ok) => { calls.noData[id] = ok; },
     updateCardCritical: (id, on) => { calls.critical[id] = !!on; },
     updateCardWarning: (id, value) => { calls.warning[id] = value > 0; },
-    applyCardWidth() {},
+    applyCardWidth() {}, setPanelOpen() {},
     applyCardVisibility: () => { calls.visibility++; },
     registerCard: el => {
       calls.registered.push(el.dataset.cardId); calls.titles.push(el.querySelector('h2')?.textContent);
       const panel = new El(); panel.className = 'card-info-panel'; panel.hidden = true;
-      const explanation = new El('p'); explanation.textContent = el.dataset.help;
-      panel.appendChild(explanation); el.appendChild(panel);
+      if (el.dataset.help) { const explanation = new El('p'); explanation.textContent = el.dataset.help; panel.appendChild(explanation); }
+      const button = new El('button'); button.className = 'card-info-btn'; button.hidden = !panel.children.length;
+      button.setAttribute('aria-expanded', 'false');
+      el.appendChild(panel); el.appendChild(button);
     },
     unregisterCard: id => calls.unregistered.push(id),
     historyCards: new Map(),
@@ -133,8 +138,8 @@ function testPlaceholderThenCardsThenRemoval() {
   assert(!('plugin-nas' in c.cardStatus) && 'plugin-nas.q' in c.cardStatus);
   assert.equal(c.HISTORY_METRICS['plugin-nas.q'].sideField, 'plugin_cards');
   assert.deepEqual([...c.calls.titles], ['NAS', 'NAS', 'Other'], 'the toolbar is built after the title is set');
-  const help = view(c, 'nas.q').el.dataset.help;
-  assert(help.includes('plugins/nas.sh every 30 s') && help.includes('history (H)') && help.includes('entries.nas'), help);
+  assert(!view(c, 'nas.q').el.dataset.help, 'plugin cards have no generic explanation');
+  assert(view(c, 'nas.q').el.querySelector('.card-info-btn').hidden, 'no Info button without text');
   assert(view(c, 'nas.q').el.querySelector('.history-btn'));
 
   c.historyCards.set('plugin-nas.r', {metric: 'plugin-nas.r'});
@@ -231,23 +236,27 @@ function testInfoIsPlainTextAndUpdatesWithoutRebuildingThePanel() {
   const c = makeContext(), hostile = '<img src=x onerror=alert(1)> & **help**';
   c.applyPluginCards(response([okCard({ info: hostile })]));
   const panel = view(c, 'nas.q').el.querySelector('.card-info-panel');
-  const info = panel.querySelector('.plugin-card-info'), generic = panel.children[1];
-  assert.equal(panel.children.length, 2);
-  assert.equal(panel.children[0], info, 'custom explanation precedes generic help');
+  const info = panel.querySelector('.plugin-card-info'), button = view(c, 'nas.q').el.querySelector('.card-info-btn');
+  assert.equal(panel.children.length, 1, 'only custom help is shown');
+  assert.equal(button.hidden, false);
   assert.equal(info.textContent, hostile, 'plugin help is plain text');
   assert.equal(info.innerHTML, '', 'plugin help never becomes HTML');
-  assert(generic.textContent.startsWith('A plugin card: the server runs plugins/nas.sh'));
   panel.hidden = false;
   c.applyPluginCards(response([okCard({ info: 'Updated explanation' })]));
   assert.equal(panel.querySelector('.plugin-card-info'), info);
   assert.equal(info.textContent, 'Updated explanation');
   assert.equal(panel.hidden, false, 'an open Info panel stays open during refresh');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
   for (const missing of [undefined, null, '']) {
     c.applyPluginCards(response([okCard({ info: 'Help again' })]));
     c.applyPluginCards(response([okCard({ info: missing })]));
     assert.equal(panel.querySelector('.plugin-card-info'), null);
-    assert.deepEqual(panel.children, [generic], 'omitted or empty help restores only the generic explanation');
+    assert.deepEqual(panel.children, [], 'omitted or empty help removes the explanation');
+    assert(button.hidden && panel.hidden, 'an empty panel and its button are hidden');
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
   }
+  c.applyPluginCards(response([okCard({ info: 'Help returns' })]));
+  assert(!button.hidden && panel.hidden, 'returning help is available without reopening the panel');
   assert.equal(c.calls.registered.length, 1, 'changing help does not recreate the card');
 }
 

@@ -1,5 +1,5 @@
-"""Every card's ⓘ has something to say: a CARD_HELP entry in static/cards.js or
-an .info-icon title in its own markup. Plugin cards carry their own (data-help)."""
+"""Built-in cards have CARD_HELP or an .info-icon title. Plugin Info is optional;
+its availability and updates are covered by plugincards.js and the browser test."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from tests.support import ROOT
 
 
-def test_every_card_has_help() -> None:
+def test_builtin_cards_have_help() -> None:
     page: str = (ROOT / "index.html").read_text()
     cards_js: str = (ROOT / "static" / "cards.js").read_text()
     block = re.search(r"const CARD_HELP = \{(.*?)\n\};", cards_js, re.S)
@@ -22,5 +22,3 @@ def test_every_card_has_help() -> None:
         if match and match.group(1) not in helped and 'class="info-icon"' not in part:
             missing.append(match.group(1))
     assert not missing, f"cards with no ⓘ text: {missing}"
-    plugin_js: str = (ROOT / "static" / "plugincards.js").read_text()
-    assert "el.dataset.help =" in plugin_js, "plugin cards describe their script"

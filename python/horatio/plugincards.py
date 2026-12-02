@@ -91,6 +91,7 @@ class PluginEntry(NamedTuple):
     history: bool
     args: tuple[str, ...]
     options: dict[str, Any]
+    info: str | None = None
 
 
 def _is_number(value: Any) -> bool:
@@ -131,6 +132,9 @@ def read_plugin_entries(cfg: dict[str, Any]) -> list[PluginEntry]:
         title: Any = entry.get("title", eid)
         if not isinstance(title, str) or not title.strip():
             bad(f"{eid!r} title must be a non-empty string, got {json.dumps(title)}")
+        info: Any = entry.get("info")
+        if info is not None and not isinstance(info, str):
+            bad(f"{eid!r} info must be a string or null, got {json.dumps(info)}")
         interval: Any = entry.get("interval", 60)
         if not _is_number(interval) or not 10 <= interval <= 86400:
             bad(
@@ -158,6 +162,7 @@ def read_plugin_entries(cfg: dict[str, Any]) -> list[PluginEntry]:
                 history,
                 tuple(args),
                 options,
+                _clean(info)[: LIMITS["info"]] if info is not None else None,
             )
         )
     return entries
@@ -992,7 +997,7 @@ def snapshot(
                     "level": None,
                     "level_since": None,
                     "summary": None,
-                    "info": None,
+                    "info": e.info,
                     "series": {},
                     "widgets": [],
                     "points": None,
@@ -1002,6 +1007,7 @@ def snapshot(
             )
             continue
         for fid, card in st.cards.items():
+            info = e.info if e.info is not None else card["info"]
             if status == "ok":
                 cards.append(
                     {
@@ -1011,7 +1017,7 @@ def snapshot(
                         "level": card["level"],
                         "level_since": st.level_since.get(fid),
                         "summary": card["summary"],
-                        "info": card["info"],
+                        "info": info,
                         "series": card["series"],
                         "widgets": card["widgets"],
                         "points": _points(st, fid, card),
@@ -1027,7 +1033,7 @@ def snapshot(
                         "level": None,
                         "level_since": None,
                         "summary": None,
-                        "info": card["info"],
+                        "info": info,
                         "series": {},
                         "widgets": [],
                         "points": None,

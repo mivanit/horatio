@@ -17,6 +17,7 @@ or disk use reported by a service on another machine.
    ```json
    "plugin_cards": [
      {"id": "nas", "plugin": "nas.py", "title": "NAS", "interval": 30,
+      "info": "Jobs waiting for a worker on the NAS.",
       "args": ["--verbose"], "options": {"url": "http://nas.lan:8080/api/status"}}
    ]
    ```
@@ -28,6 +29,7 @@ or disk use reported by a service on another machine.
 | `id` | required; `[a-z0-9][a-z0-9_-]{0,31}`; unique |
 | `plugin` | required; the file name here, or `examples/<name>` for a shipped example |
 | `title` | the title of any card that sets none; default the `id` |
+| `info` | optional public Info text for every card from this entry; overrides script text, including on the initial placeholder; `""` hides help, omitted/`null` uses the script's text |
 | `interval` | seconds between runs, 10-86400; default 60 |
 | `timeout` | seconds a run may take, 1-60; default 10 |
 | `history` | `true` stores the cards' values in the history file; default `false` |
@@ -36,6 +38,9 @@ or disk use reported by a service on another machine.
 
 A wrong entry stops Horatio at start with a message naming it. A missing or
 broken script does not: its card shows the error.
+
+Config changes, including `info`, require a Horatio restart. Configured Info text
+has the same 600-character limit and text scrubbing as card output below.
 
 `config.json` is served to anyone who opens the dashboard, so no passwords or
 tokens go in an entry. Put a token in a file here (`plugins/nas.token`) and
@@ -134,11 +139,13 @@ optional `title`, `summary`, `info`, `level`, `wide` (`true`: full width), `seri
 the dashboard is `<entry id>.<card id>`. A card missing from a later run is
 removed from the page.
 
-`info` is optional plain text shown in the card's **ⓘ** panel before the generic
-plugin explanation. It updates on each successful run; omit it, use `null` or
-an empty string to remove it. A failed run retains the last successful Info text,
-like the card's title. It is public through `/api/plugin-cards`; do not include
-secrets. HTML and Markdown are displayed as text.
+`info` is optional plain text for the card's **ⓘ** panel. There is no generic
+plugin explanation; without text, the button is hidden. Script text updates on
+each successful run; omit it, use `null` or an empty string to remove it. A failed
+run retains the last successful script text, like the card's title. An entry's
+configured `info` overrides script text for all its cards, including during failed
+runs. It is public through `/api/plugin-cards`; do not include secrets. HTML and
+Markdown are displayed as text.
 
 To report a failure, print `{"schema": 1, "error": "what went wrong"}`.
 

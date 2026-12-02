@@ -131,11 +131,6 @@ function pluginCardShell(card) {
   el.className = 'card plugin-card';
   el.dataset.cardId = domId;
   el.dataset.pluginEntry = String(card.entry);
-  // The ⓘ panel (setupCardControls): which script makes the card and how often.
-  const every = Number(card.interval) > 0 ? `every ${Number(card.interval)} s` : 'on a schedule';
-  el.dataset.help = `A plugin card: the server runs plugins/${card.plugin} ${every} and draws what it prints. ` +
-    (card.history === true ? 'Its values are kept in history (H). ' : '') +
-    `If a run fails, the card shows why; /api/plugin-cards has the full report under entries.${card.entry}.failure.`;
   const history = card.history === true && card.id.includes('.')
     ? `<button class="history-btn" data-history-metric="${escapeHtml(domId)}" aria-label="History">H</button>` : '';
   el.innerHTML = '<div class="drag-handle"></div><div class="card-header"><h2></h2>' + history +
@@ -173,7 +168,16 @@ function renderPluginCard(card) {
         panel.prepend(info);
       }
       info.textContent = card.info;
-    } else info?.remove();
+    } else {
+      info?.remove();
+      panel.hidden = true;
+      setPanelOpen(`info:${cardKey(el)}`, false);
+    }
+    const button = el.querySelector('.card-info-btn');
+    if (button) {
+      button.hidden = !card.info;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    }
   }
   const title = String(card.title || card.id);
   el.querySelector('h2').textContent = title;

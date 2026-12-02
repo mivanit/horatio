@@ -64,6 +64,7 @@ def test_read_plugin_entries_defaults_and_full_entry() -> None:
                     "id": "load",
                     "plugin": "examples/load.sh",
                     "title": "Load",
+                    "info": "Configured help",
                     "interval": 30,
                     "timeout": 2.5,
                     "history": True,
@@ -85,6 +86,7 @@ def test_read_plugin_entries_defaults_and_full_entry() -> None:
             True,
             ("4", "a b;c"),
             {"x": 1},
+            "Configured help",
         ),
     ]
 
@@ -101,6 +103,7 @@ def test_read_plugin_entries_defaults_and_full_entry() -> None:
         ({"plugin_cards": [{"id": "a", "plugin": "../x.sh"}]}, "plugin must be"),
         ({"plugin_cards": [{"id": "a", "plugin": "sub/x.sh"}]}, "plugin must be"),
         ({"plugin_cards": [{**ENTRY, "title": ""}]}, "title must be"),
+        ({"plugin_cards": [{**ENTRY, "info": 5}]}, "info must be a string or null"),
         ({"plugin_cards": [{**ENTRY, "interval": 5}]}, "interval must be"),
         ({"plugin_cards": [{**ENTRY, "interval": True}]}, "interval must be"),
         ({"plugin_cards": [{**ENTRY, "timeout": 61}]}, "timeout must be"),
@@ -118,6 +121,12 @@ def test_read_plugin_entries_rejects(raw: dict[str, Any], words: str) -> None:
     message = str(caught.value)
     assert "plugin_cards must be a list" in message
     assert words in message
+
+
+def test_config_info_uses_the_same_text_limits_and_scrubbing() -> None:
+    assert entry(info="Help\x00\x1b\x9b\u202e\u2066" + "x" * 700).info == (
+        "Help" + "�" * 5 + "x" * 591
+    )
 
 
 def test_launch_argv(tmp_path: Path) -> None:
@@ -800,6 +809,34 @@ def test_card_set_changes_and_level_since() -> None:
     assert st.level_since["nas.q"] == 2.0
     plugincards.apply_outcome(st, good(chart_card(5, "critical")), 3.0, 1)
     assert st.level_since["nas.q"] == 2.0, "unchanged level keeps its since"
+
+
+@pytest.mark.parametrize(
+    "configured", [{}, {"info": None}, {"info": ""}, {"info": "Configured help"}]
+)
+def test_config_info_overrides_every_card_and_the_placeholder(
+    configured: dict[str, Any],
+) -> None:
+    from horatio import plugincards
+
+    st = state(**configured)
+    states = {"nas": st}
+    override = configured.get("info")
+    assert plugincards.snapshot(0, states)["cards"][0]["info"] == override
+    plugincards.apply_outcome(st, bad(), 1, 1)
+    assert plugincards.snapshot(1, states)["cards"][0]["info"] == override
+    plugincards.apply_outcome(
+        st,
+        good({"id": "a", "info": "Script help"}, {"id": "b", "info": "Other help"}),
+        10,
+        1,
+    )
+    expected = (
+        [override, override] if override is not None else ["Script help", "Other help"]
+    )
+    assert [c["info"] for c in plugincards.snapshot(10, states)["cards"]] == expected
+    plugincards.apply_outcome(st, bad(), 20, 1)
+    assert [c["info"] for c in plugincards.snapshot(20, states)["cards"]] == expected
 
 
 def test_snapshot_info_updates_and_survives_failed_runs() -> None:

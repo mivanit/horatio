@@ -5,9 +5,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [0.5.1]
 
-- Plugin cards can supply optional `info` text for their Info panel, before the
-  generic plugin explanation. It is public plain text, limited to 600 characters
-  and cleaned like summaries; updates and removal take effect on the next run.
+- Plugin cards can supply optional `info` text for their Info panel. Entry-level
+  `info` in config overrides script text (`""` hides help; omitted/null falls back).
+  There is no generic explanation; without text the Info button is hidden. Both
+  sources are public plain text, limited to 600 characters and cleaned like
+  summaries. Script changes take effect on the next run; config changes require
+  a restart.
 
 ## [0.5.0] - 2026-12-01
 

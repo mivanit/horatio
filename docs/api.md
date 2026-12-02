@@ -384,6 +384,11 @@ Always 200 and read-only: it answers from memory and never starts a run.
 | `entries` | Per entry id: `{status, detail, ts, duration_ms, failure}` for its latest run. |
 | `cards` | Every card, in config order and then the script's order. |
 
+Each card's `info` is the effective public Info text (string or `null`): an entry's
+configured string overrides script text, including an empty string to hide help.
+Omitted/null config falls back to the last successful script text. Before any
+successful run, the placeholder exposes configured text or `null`.
+
 An entry's `status` is `pending` (no run has finished since the server started),
 `ok`, or `error` with `detail`. A loop that misses its own deadline reads as
 `error` with `detail: "runner stalled"`. `failure` is `null` after a good run;
