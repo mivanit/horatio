@@ -107,6 +107,11 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
         ("power", "W"),
         ("voltage", "V"),
     ):
+        if metric == "voltage" and snapshot.get("voltage_status") in (
+            "disabled",
+            "unavailable",
+        ):
+            continue
         for row in snapshot.get(metric) or []:
             if not isinstance(row, dict):
                 continue
@@ -148,7 +153,14 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
                     boot=boot,
                     role=role,
                     kind="sensor",
-                    observed_at=snapshot.get("ts"),
+                    observed_at=snapshot.get("voltage_observed_at", snapshot.get("ts"))
+                    if metric == "voltage"
+                    else snapshot.get("ts"),
+                    **(
+                        {"retained": snapshot.get("voltage_polled") is False}
+                        if metric == "voltage"
+                        else {}
+                    ),
                 )
             )
     return rows

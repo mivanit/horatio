@@ -850,3 +850,120 @@ def test_power_rows_say_their_unit_and_which_is_the_total(tmp_path: Path) -> Non
         ("CPU 0", "W", False),
     ]
     assert rows[-1]["value"] == 50.0
+
+
+def voltage_plan(
+    tmp_path: Path, config: Any, previous: Any, now: int = 1000
+) -> dict[str, Any]:
+    (tmp_path / "capture-start").write_text(str(now))
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "boot-id").write_text("boot-a")
+    out = tmp_path / "sensors.json"
+    out.write_text(json.dumps(previous))
+    code = SHELL.split("<<'PLAN' || exit 1\n", 1)[1].split("\nPLAN", 1)[0]
+    subprocess.run(
+        [sys.executable, "-", str(tmp_path), str(out)],
+        input=code,
+        text=True,
+        env={
+            **os.environ,
+            "HEALTH_CONFIG": str(tmp_path / "config.json"),
+            "HEALTH_BOOT_ID": str(tmp_path / "boot-id"),
+        },
+        check=True,
+        capture_output=True,
+    )
+    return json.loads((tmp_path / "voltage-plan.json").read_text())
+
+
+@pytest.mark.parametrize("status", ["ok", "error"])
+def test_voltage_schedule_waits_after_success_and_failure(
+    tmp_path: Path, status: str
+) -> None:
+    previous = {
+        "schema": 1,
+        "boot_id": "boot-a",
+        "voltage_status": status,
+        "voltage": [],
+        "voltage_observed_at": 100,
+        "voltage_every_s": 900,
+    }
+    assert voltage_plan(tmp_path, {}, {}, 100)["mode"] == "poll"
+    assert voltage_plan(tmp_path, {}, previous, 999)["mode"] == "cached"
+    assert voltage_plan(tmp_path, {}, previous, 1000)["mode"] == "poll"
+    assert voltage_plan(tmp_path, {}, previous, 99)["mode"] == "poll"
+    assert (
+        voltage_plan(tmp_path, {}, {**previous, "boot_id": "old"}, 999)["mode"]
+        == "poll"
+    )
+    assert (
+        voltage_plan(
+            tmp_path, {"bmc_tables": {"voltage": {"every_s": 1800}}}, previous, 999
+        )["mode"]
+        == "poll"
+    )
+    assert (
+        voltage_plan(tmp_path, {"bmc_tables": {"voltage": False}}, previous)["mode"]
+        == "disabled"
+    )
+    assert (
+        voltage_plan(tmp_path, {}, {**previous, "voltage_status": "disabled"}, 999)[
+            "mode"
+        ]
+        == "poll"
+    )
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [True, 0, -1, "900", {"every_s": 0}, {"every_s": True}, {"every_s": None}],
+)
+def test_invalid_voltage_schedule_fails_before_hardware_reads(
+    tmp_path: Path, setting: Any
+) -> None:
+    with pytest.raises(subprocess.CalledProcessError, match="non-zero exit"):
+        voltage_plan(tmp_path, {"bmc_tables": {"voltage": setting}}, {})
+
+
+def test_voltage_cache_retains_evidence_without_claiming_checks() -> None:
+    fixture = TestGPUSensors()
+    initial, _ = fixture.collect(
+        files={"voltage.txt": "Rail | 60h | cr | 7.1 | 12.0 Volts\n"}, capture_start=100
+    )
+    plan = {"mode": "cached", "every_s": 900, "previous": initial}
+    cached, _ = fixture.collect(
+        files={"voltage-plan.json": json.dumps(plan)}, capture_start=160
+    )
+    assert cached["voltage"] == initial["voltage"]
+    assert cached["voltage_observed_at"] == 100
+    assert cached["voltage_polled"] is False
+    assert cached["alarm_items"] == []
+    assert cached["voltage_alarm_items"] == initial["alarm_items"]
+    assert cached["voltage_checked"] == initial["voltage_checked"]
+    assert "bmc/voltage/ipmi:7.1:60h" in cached["voltage_checked"]
+    assert not any(
+        "voltage" in key or key in ("capture", "unparsed") for key in cached["checked"]
+    )
+    plan["mode"] = "disabled"
+    disabled, _ = fixture.collect(files={"voltage-plan.json": json.dumps(plan)})
+    assert disabled["voltage_status"] == "disabled"
+    assert disabled["voltage"] == []
+    assert disabled["voltage_observed_at"] is None
+    assert not disabled["voltage_polled"]
+
+
+@pytest.mark.parametrize("mode", ["cached", "disabled"])
+def test_skipped_voltage_never_calls_ipmitool(tmp_path: Path, mode: str) -> None:
+    (tmp_path / "voltage-mode").write_text(mode)
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -eu\ntmp="$1"\nbounded_timeout() { exit 99; }\n' + VOLTAGE_CAPTURE,
+            "fixture",
+            str(tmp_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert (tmp_path / "voltage.err").read_text() == ""

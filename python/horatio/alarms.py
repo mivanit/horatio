@@ -456,11 +456,33 @@ async def _track_alarms_once() -> None:
         if tracked is None or memory.get(source, {}).get("ts") == snapshot["ts"]:
             continue
         hidden: Any = snapshot.get("alarm_hidden")
+        voltage_skipped = (
+            source == "sensors"
+            and snapshot.get("voltage_polled") is False
+            and snapshot.get("voltage_status") in ("ok", "error")
+            and alarm_state._epoch(snapshot.get("voltage_observed_at"))
+        )
+        findings = tracked[0]
+        retained = snapshot.get("voltage_alarm_items")
+        retained_checked = None
+        if (
+            voltage_skipped
+            and isinstance(retained, list)
+            and memory.get(source, {}).get("voltage_observed_at")
+            != snapshot["voltage_observed_at"]
+        ):
+            findings = [*findings, *retained]
+            coverage = snapshot.get("voltage_checked")
+            retained_checked = (
+                [key for key in coverage if isinstance(key, str)]
+                if isinstance(coverage, list)
+                else []
+            )
         try:
             events += alarm_state.observe_alarms(
                 memory,
                 source,
-                tracked[0],
+                findings,
                 tracked[1],
                 snapshot["ts"],
                 snapshot.get("boot_id")
@@ -471,7 +493,18 @@ async def _track_alarms_once() -> None:
                 if isinstance(hidden, list)
                 else (),
                 log_gap=not away,
+                unchanged=("bmc/voltage/", "capture/voltage", "unparsed/voltage")
+                if voltage_skipped
+                else (),
+                held_since=snapshot["voltage_observed_at"] if voltage_skipped else None,
+                retained_checked=retained_checked,
             )
+            if source == "sensors" and alarm_state._epoch(
+                snapshot.get("voltage_observed_at")
+            ):
+                # Consuming a retained read once also keeps an explicitly
+                # retired occurrence from reappearing from that same read.
+                memory[source]["voltage_observed_at"] = snapshot["voltage_observed_at"]
         except Exception:
             core.logger.exception(
                 "alarm history: cannot follow the %s snapshot", source

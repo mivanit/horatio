@@ -479,3 +479,34 @@ def test_history_endpoints_survive_malformed_sensor_meta(
         {"temps": {}},
         {"temps": None},
     ]
+
+
+def test_cached_voltage_history_keeps_evidence_and_its_original_read_time() -> None:
+    from horatio import measurements
+
+    snapshot = {
+        "status": "ok",
+        "ts": 1000,
+        "voltage_status": "ok",
+        "voltage_polled": False,
+        "voltage_observed_at": 100,
+        "voltage": [
+            {"id": "ipmi:7.1:60h", "entity": "7.1", "label": "Rail", "value": 12.0}
+        ],
+    }
+    rows = measurements.collector(snapshot, "boot")
+    assert rows[0]["value"] == 12.0
+    assert rows[0]["observed_at"] == 100
+    record = measurements.record(rows, "now")
+    assert list(record["voltage"].values()) == [12.0]
+    meta = next(iter(record["sensor_meta"]["voltage"].values()))
+    assert meta["retained"] is True
+    assert meta["observed_at"] == 100
+    snapshot["voltage_polled"] = True
+    assert list(
+        measurements.record(measurements.collector(snapshot, "boot"), "now")[
+            "voltage"
+        ].values()
+    ) == [12.0]
+    snapshot["voltage_status"] = "disabled"
+    assert measurements.collector(snapshot, "boot") == []

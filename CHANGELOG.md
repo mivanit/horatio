@@ -3,6 +3,13 @@
 Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#versions-and-updates)). Add changes under
 `## [Unreleased]`; `make release V=X.Y.Z` turns that section into the release.
 
+## [Unreleased]
+
+- BMC voltage polling is configurable per host via `bmc_tables.voltage` in the
+  collector config: default every 900 seconds, or `false` to disable. Cached
+  readings retain their own timestamp, alarms remain held between checks, and
+  history labels cached values with their original read time and dashed segments.
+
 ## [0.5.1]
 
 - Plugin cards can supply optional `info` text for their Info panel. Entry-level

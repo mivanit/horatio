@@ -459,6 +459,258 @@ def snapshot(
     }
 
 
+def test_voltage_schedule_holds_faults_and_counts_only_actual_healthy_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state, alarms, system
+
+    keys = ["bmc/voltage/ipmi:10.1:60", "capture/voltage", "unparsed/voltage"]
+    world = {"sensors": snapshot(1000, [item(k) for k in keys], keys)}
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            world["sensors"] if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms,
+        "_server_findings_or_none",
+        lambda: {"alarm_items": [], "checked": []},
+    )
+
+    def run(ts: int, *, polled: bool, status: str = "ok") -> None:
+        observed = ts if polled else world["sensors"].get("voltage_observed_at", 1000)
+        world["sensors"] = snapshot(
+            ts,
+            [],
+            keys if polled and status == "ok" else [],
+            voltage_polled=polled,
+            voltage_status=status,
+            voltage_observed_at=observed,
+        )
+        asyncio.run(alarms.track_alarms_once())
+
+    asyncio.run(alarms.track_alarms_once())
+    run(1060, polled=False)
+    held = alarm_state.held_rows("sensors", world["sensors"], alarm_state._alarm_memory)
+    assert {row["key"] for row in held} == set(keys)
+    assert {row["unchecked_since"] for row in held} == {1000}
+    # Three ordinary snapshots must not clear errors from a skipped table.
+    for ts in (1120, 1180, 1240):
+        run(ts, polled=False)
+    assert set(alarm_state._alarm_memory["sensors"]["alarms"]) == set(keys)
+    run(1900, polled=True)
+    run(1960, polled=False)
+    assert all(
+        row["absent"] == 1
+        for row in alarm_state._alarm_memory["sensors"]["alarms"].values()
+    )
+    # An actual failed read breaks the recovery streak. Its scheduled skips
+    # remain held without inventing more attempts or repeating events.
+    run(2800, polled=True, status="error")
+    run(2860, polled=False, status="error")
+    assert all(
+        "absent" not in row
+        for row in alarm_state._alarm_memory["sensors"]["alarms"].values()
+    )
+    for ts in (3700, 4600):
+        run(ts, polled=True)
+        run(ts + 60, polled=False)
+        assert set(alarm_state._alarm_memory["sensors"]["alarms"]) == set(keys)
+    run(5500, polled=True)
+    assert alarm_state._alarm_memory["sensors"]["alarms"] == {}
+    events = [e for e in alarm_state._read_events() if e["source"] == "sensors"]
+    assert [e["event"] for e in events if e["event"] != "gap"] == [
+        "raised",
+        "raised",
+        "raised",
+        "cleared",
+        "cleared",
+        "cleared",
+    ]
+
+
+@pytest.mark.parametrize("status", ["disabled", "unavailable"])
+def test_voltage_disabled_or_unavailable_breaks_recovery_streak(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    from horatio import alarm_state, alarms, system
+
+    key = "bmc/voltage/ipmi:10.1:60"
+    alarm_state.observe_alarms(
+        alarm_state._alarm_memory, "sensors", [item(key)], [], 1000
+    )
+    alarm_state.observe_alarms(alarm_state._alarm_memory, "sensors", [], [key], 1900)
+    current = snapshot(
+        1960,
+        [],
+        [],
+        voltage_polled=False,
+        voltage_status=status,
+        voltage_observed_at=1900,
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms,
+        "_server_findings_or_none",
+        lambda: {"alarm_items": [], "checked": []},
+    )
+    asyncio.run(alarms.track_alarms_once())
+    held = alarm_state._alarm_memory["sensors"]["alarms"][key]
+    assert "absent" not in held
+    assert held["unchecked_since"] == 1960
+
+
+def test_cached_voltage_fault_is_discovered_after_dashboard_was_away() -> None:
+    from horatio import alarm_state
+
+    key = "bmc/voltage/ipmi:10.1:60"
+    memory: dict[str, Any] = {}
+    fault = item(key, "Voltage: critical", 100)
+
+    def cached(ts: int, observed: int) -> list[dict[str, Any]]:
+        return alarm_state.observe_alarms(
+            memory,
+            "sensors",
+            [fault],
+            [],
+            ts,
+            unchanged=("bmc/voltage/",),
+            held_since=observed,
+        )
+
+    events = cached(1060, 1000)
+    assert kinds(events) == [("raised", key)]
+    assert events[0]["timestamp"] == alarm_state._iso(1000)
+    held = memory["sensors"]["alarms"][key]
+    assert held["since"] == held["unchecked_since"] == 1000
+    assert cached(1120, 1000) == []
+    # A later changed reading can also have happened while the server was away.
+    fault = item(key, "Voltage: critical", 90)
+    events = cached(1960, 1900)
+    assert kinds(events) == [("gap", None), ("changed", key)]
+    assert events[-1]["timestamp"] == alarm_state._iso(1900)
+    assert memory["sensors"]["alarms"][key]["since"] == 1000
+    assert cached(2020, 1900) == []
+
+
+def test_cached_voltage_evidence_is_consumed_once_and_survives_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state, alarms, system
+
+    key = "bmc/voltage/ipmi:10.1:60"
+    current = snapshot(
+        1060,
+        [],
+        [],
+        voltage_polled=False,
+        voltage_status="ok",
+        voltage_observed_at=1000,
+        voltage_alarm_items=[item(key, "Voltage critical", 100)],
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms,
+        "_server_findings_or_none",
+        lambda: {"alarm_items": [], "checked": []},
+    )
+    asyncio.run(alarms.track_alarms_once())
+    projected = alarm_state.with_alarm_history(
+        "sensors", current, alarm_state._alarm_memory
+    )
+    assert projected["alarm_items"] == []
+    assert [row["key"] for row in projected["alarm_held"]] == [key]
+    assert alarm_state._load_alarm_memory()["sensors"]["voltage_observed_at"] == 1000
+    # A successful retirement removes the occurrence but retains the consumed
+    # read boundary. A restart must not resurrect it from cached evidence.
+    del alarm_state._alarm_memory["sensors"]["alarms"][key]
+    alarm_state._save_alarm_memory(alarm_state._alarm_memory)
+    alarm_state._alarm_memory = alarm_state._load_alarm_memory()
+    current["ts"] = 1120
+    asyncio.run(alarms.track_alarms_once())
+    assert alarm_state._alarm_memory["sensors"]["alarms"] == {}
+    current.update(ts=1960, voltage_observed_at=1900)
+    asyncio.run(alarms.track_alarms_once())
+    assert alarm_state._alarm_memory["sensors"]["alarms"][key]["since"] == 1900
+
+
+@pytest.mark.parametrize("latched", [False, True])
+def test_missed_identical_voltage_fault_breaks_recovery_or_reopens_latch(
+    monkeypatch: pytest.MonkeyPatch,
+    latched: bool,
+) -> None:
+    from horatio import alarm_state, alarms, core, system
+
+    key = "bmc/voltage/ipmi:10.1:60"
+    fault = item(key, "Voltage critical", 100)
+    monkeypatch.setitem(
+        core._CONFIG, "alarm_latch", [f"sensors:{key}"] if latched else []
+    )
+    current = snapshot(
+        1000,
+        [fault],
+        [key],
+        voltage_polled=True,
+        voltage_status="ok",
+        voltage_observed_at=1000,
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms,
+        "_server_findings_or_none",
+        lambda: {"alarm_items": [], "checked": []},
+    )
+    asyncio.run(alarms.track_alarms_once())
+    for ts in (1900, 2800, 3700) if latched else (1900, 2800):
+        current.update(ts=ts, alarm_items=[], alarms=[], voltage_observed_at=ts)
+        asyncio.run(alarms.track_alarms_once())
+    before = alarm_state._alarm_memory["sensors"]["alarms"][key]
+    if latched:
+        assert before["cleared_at"] == 3700
+    else:
+        assert before["absent"] == 2
+    # The same fault returned while the dashboard was away. A later scheduled
+    # skip carries that new observation even though its text/value are identical.
+    current.update(
+        ts=4660,
+        voltage_polled=False,
+        voltage_observed_at=4600,
+        checked=[],
+        voltage_alarm_items=[fault],
+    )
+    asyncio.run(alarms.track_alarms_once())
+    caught_up = alarm_state._alarm_memory["sensors"]["alarms"][key]
+    assert "absent" not in caught_up and "cleared_at" not in caught_up
+    assert caught_up["unchecked_since"] == 4600
+    reopened = [e for e in alarm_state._read_events() if e["event"] == "reopened"]
+    assert len(reopened) == int(latched)
+    if latched:
+        assert reopened[0]["timestamp"] == alarm_state._iso(4600)
+    current["ts"] = 4720
+    asyncio.run(alarms.track_alarms_once())
+    assert alarm_state._alarm_memory["sensors"]["alarms"][key] == caught_up
+
+
 def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     from horatio import alarm_state, alarms, system
 
@@ -1219,3 +1471,78 @@ def test_failed_log_preserves_transitions_and_quiet_retry(
         assert sent == pending
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("missed_status", ["ok", "error"])
+def test_missed_voltage_check_consumes_coverage_once(
+    monkeypatch: pytest.MonkeyPatch, missed_status: str
+) -> None:
+    from horatio import alarm_state, alarms, system
+
+    key = "bmc/voltage/ipmi:10.1:60"
+    capture = "capture/voltage"
+    current = snapshot(
+        1000,
+        [item(key)],
+        [key],
+        voltage_polled=True,
+        voltage_status="ok",
+        voltage_observed_at=1000,
+    )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms, "_server_findings_or_none", lambda: {"alarm_items": [], "checked": []}
+    )
+
+    def track() -> dict[str, Any]:
+        asyncio.run(alarms.track_alarms_once())
+        return alarm_state._alarm_memory["sensors"]["alarms"]
+
+    track()
+    for ts in (1900, 2800):
+        current.update(ts=ts, alarm_items=[], alarms=[], voltage_observed_at=ts)
+        track()
+    assert track()[key]["absent"] == 2
+    # A read the dashboard missed failed, or succeeded without checking this
+    # channel (removed/disabled/no reading). Both must break its recovery streak.
+    current.update(
+        ts=3760,
+        checked=[],
+        voltage_polled=False,
+        voltage_observed_at=3700,
+        voltage_status=missed_status,
+        voltage_alarm_items=[item(capture)] if missed_status == "error" else [],
+        voltage_checked=[capture, "unparsed/voltage"],
+    )
+    assert "absent" not in track()[key]
+    current.update(
+        ts=4600,
+        checked=[key, capture],
+        voltage_polled=True,
+        voltage_observed_at=4600,
+        voltage_status="ok",
+        voltage_alarm_items=[],
+    )
+    assert track()[key]["absent"] == 1
+    # A later healthy read was also missed: consume its actual checks once,
+    # then scheduled skips hold that count instead of adding further successes.
+    current.update(
+        ts=5560,
+        checked=[],
+        voltage_polled=False,
+        voltage_observed_at=5500,
+        voltage_checked=[key, capture],
+    )
+    assert track()[key]["absent"] == 2
+    current["ts"] = 5620
+    assert track()[key]["absent"] == 2
+    current.update(
+        ts=6400, checked=[key, capture], voltage_polled=True, voltage_observed_at=6400
+    )
+    assert key not in track()

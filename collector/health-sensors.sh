@@ -26,8 +26,8 @@
 #     own, so it can run past its limit while the core looks fine. A box without
 #     nvidia-smi gets no rows and no alarm.
 #
-# Like health-collect.sh it keeps no state: each alarm has a stable key and the
-# snapshot says what it really checked; the dashboard server keeps the history.
+# The previous snapshot caches voltage between scheduled reads. Each alarm has
+# a stable key; the dashboard server keeps the alarm history.
 #
 # Usage: sudo systemctl start horatio-sensors.service
 # (the timer runs it every 60 s). Optional argv: output path, for testing.
@@ -73,6 +73,49 @@ bounded_timeout() {
 # the remaining budget so the timeout sidecar is published before systemd's
 # TimeoutStartSec=2min. A missing key or a value that is not
 # a positive number means the default; malformed JSON crashes the python stage below.
+# Voltage schedule: reuse only this boot's complete snapshot. Failed attempts
+# also wait their interval, avoiding a retry storm against an overloaded BMC.
+python3 - "$tmp" "$OUT" <<'PLAN' || exit 1
+import json, math, os, sys
+from pathlib import Path
+stage, out = map(Path, sys.argv[1:])
+try:
+    config = json.loads(Path(os.environ.get("HEALTH_CONFIG", "/etc/horatio/config.json")).read_text())
+except FileNotFoundError:
+    config = {}
+tables = config.get("bmc_tables", {})
+if not isinstance(tables, dict):
+    raise ValueError("bmc_tables must be an object")
+setting = tables.get("voltage", {"every_s": 900})
+every = setting.get("every_s", 900) if isinstance(setting, dict) else None
+if setting is not False and (not isinstance(setting, dict) or isinstance(every, bool)
+        or not isinstance(every, (int, float)) or not math.isfinite(every) or every <= 0):
+    raise ValueError("bmc_tables.voltage must be false or an object with positive every_s")
+try:
+    boot = Path(os.environ.get("HEALTH_BOOT_ID", "/proc/sys/kernel/random/boot_id")).read_text().strip()
+except OSError:
+    boot = None
+try:
+    previous = json.loads(out.read_text())
+except (OSError, ValueError):
+    previous = {}
+if not isinstance(previous, dict):
+    previous = {}
+now = int((stage / "capture-start").read_text())
+observed = previous.get("voltage_observed_at")
+valid = (boot and previous.get("boot_id") == boot and previous.get("schema") == 1
+         and isinstance(observed, (int, float)) and not isinstance(observed, bool)
+         and 0 < observed <= now and previous.get("voltage_status") in ("ok", "error")
+         and isinstance(previous.get("voltage"), list)
+         and all(isinstance(row, dict) for row in previous["voltage"]))
+mode = "disabled" if setting is False else "cached" if (
+    valid and previous.get("voltage_every_s") == every and now - observed < every
+) else "poll"
+plan = {"mode": mode, "every_s": every, "previous": previous if mode == "cached" else {}}
+(stage / "voltage-plan.json").write_text(json.dumps(plan))
+(stage / "voltage-mode").write_text(mode)
+PLAN
+
 read -r IPMI_TIMEOUT GPU_TIMEOUT < <(python3 -c '
 import json, math, sys
 try:
@@ -152,8 +195,11 @@ fi
 
 # Voltage uses the remaining capture budget after the established health reads;
 # a slow optional table must not starve GPU thermal/error observations.
-if [ ! -e "$tmp/no-bmc" ]; then
+if [ ! -e "$tmp/no-bmc" ] && { [ ! -e "$tmp/voltage-mode" ] || [ "$(cat "$tmp/voltage-mode")" = poll ]; }; then
+    date +%s > "$tmp/voltage-observed-at"
     bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type voltage > "$tmp/voltage.txt" 2> "$tmp/voltage.err" || echo "exit $?" >> "$tmp/voltage.err"
+else
+    : > "$tmp/voltage.txt"; : > "$tmp/voltage.err"
 fi
 
 python3 - "$tmp" "$OUT" <<'PY'
@@ -210,8 +256,8 @@ def boot_id():
     except OSError:
         return None
 
-# Same per-machine config file as health-collect.sh; only fan_rpm_alarm_above
-# and gpu_temp_alarm_margin_c are read here. A missing file means defaults; malformed JSON crashes on purpose.
+# Same per-machine config file as health-collect.sh. The capture stage also reads
+# timeouts and voltage cadence. Missing file means defaults; malformed JSON fails.
 try:
     with open(os.environ.get("HEALTH_CONFIG", "/etc/horatio/config.json")) as f:
         config = json.load(f)
@@ -299,12 +345,36 @@ has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
 state["fans"] = sensors(read("fan.txt"), "fan")
 state["temps"] = sensors(read("temp.txt"), "temp")
 state["power"] = sensors(read("power.txt"), "power")
-state["voltage"] = sensors(read("voltage.txt"), "voltage")
-state["voltage_status"] = "unavailable" if not has_bmc else (
-    "ok" if capture_ok("voltage") and not any(a["key"] == "unparsed/voltage" for a in alarm_items) else "error"
-)
-# The BMC's own nc/cr/nr thresholds; Horatio adds no voltage limits of its own.
-sensor_alarms(state["voltage"], "voltage")
+try:
+    voltage_plan = json.loads(read("voltage-plan.json"))
+except FileNotFoundError:
+    voltage_plan = {"mode": "poll", "every_s": 900}
+voltage_mode = voltage_plan["mode"]
+state["voltage_every_s"] = voltage_plan["every_s"]
+state["voltage_polled"] = has_bmc and voltage_mode == "poll"
+state["voltage_observed_at"] = None
+state["voltage_alarm_items"] = []
+state["voltage_checked"] = []
+state["voltage"] = []
+if voltage_mode == "disabled" or not has_bmc:
+    state["voltage_status"] = "disabled" if voltage_mode == "disabled" else "unavailable"
+elif voltage_mode == "cached":
+    previous = voltage_plan["previous"]
+    for key in ("voltage", "voltage_status", "voltage_observed_at"):
+        state[key] = previous[key]
+    state["voltage_alarm_items"] = previous.get("voltage_alarm_items", [])
+    state["voltage_checked"] = previous.get("voltage_checked", [])
+else:
+    try:
+        state["voltage_observed_at"] = int(read("voltage-observed-at"))
+    except FileNotFoundError:
+        state["voltage_observed_at"] = state["ts"]
+    state["voltage"] = sensors(read("voltage.txt"), "voltage")
+    state["voltage_status"] = (
+        "ok" if capture_ok("voltage") and not any(a["key"] == "unparsed/voltage" for a in alarm_items) else "error"
+    )
+    # The BMC's own nc/cr/nr thresholds; no fresh evidence on cached minutes.
+    sensor_alarms(state["voltage"], "voltage")
 for r in state["voltage"]:
     r["unit"] = "V"
     if state["voltage_status"] != "ok" or (r["value"] is not None and not r["reading"].endswith(" Volts")):
@@ -517,7 +587,15 @@ for path in sorted(glob.glob(os.path.join(tmp, "*.err"))):
     if text:
         name = os.path.basename(path)[:-4]
         alarm(f"capture/{name}", f"collector: {name}: {text}")
-check("capture", "unparsed")     # every sidecar and every line was looked at
+# A scheduled skip must not clear a previous voltage capture/parser failure.
+for name in ("fan", "temp", "power", "gpu", "gpu-temp", "rapl"):
+    check(f"capture/{name}", f"unparsed/{name}")
+if state["voltage_polled"]:
+    check("capture/voltage", "unparsed/voltage")
+    state["voltage_alarm_items"] = [item for item in alarm_items
+        if item["key"].startswith(("bmc/voltage/", "capture/voltage", "unparsed/voltage"))]
+    state["voltage_checked"] = [key for key in checked
+        if key.startswith(("bmc/voltage/", "capture/voltage", "unparsed/voltage"))]
 
 state["alarms"] = alarms
 state["alarm_items"] = alarm_items

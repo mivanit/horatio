@@ -993,10 +993,11 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : '--';
   setHtml(content, rows.map(row => {
     const detail = [row.source, row.selector || row.id,
+      Number.isFinite(row.observed_at) ? `Read ${new Date(row.observed_at * 1000).toLocaleString()}${row.retained ? ' (cached)' : ''}` : null,
       row.identity_scope === 'observation' || row.key === false ? 'Live only: sensor identity unavailable for history' : null,
     ].filter(Boolean).join(' · ');
     return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
-      + `<dd>${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
+      + `<dd title="${escapeHtml(detail)}">${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
   }).join(''));
   updateCardNoData('voltage', rows.length ? !incomplete && valid.length > 0 : true);
 }

@@ -151,7 +151,7 @@ slowdown, and ECC. Power rows carry `unit` and `total` (true for the BMC's
 whole-machine reading).
 
 `voltage_status` is `ok` for a completed voltage capture (including an empty
-table), `unavailable` when there is no BMC, or `error` for a failed or malformed
+table), `disabled` when BMC voltage polling is switched off, `unavailable` when there is no BMC, or `error` for a failed or malformed
 capture. Partial voltage values become null on error, retaining channel
 descriptors. BMC voltage IDs include the sensor number and entity, so duplicate
 labels or reordered rows cannot join different channels in history. A BMC voltage
@@ -163,6 +163,22 @@ voltage rows can report faults but cannot establish recovery. Older name-based
 alarms cannot be safely reassigned; they follow the existing held-alarm expiry
 or manual closure rules. Voltage is captured after the existing GPU health
 reads, within the remaining capture budget.
+
+`voltage_every_s` is the configured polling interval (default 900 seconds; null
+when disabled). `voltage_observed_at` is the last attempt's Unix timestamp, null
+when disabled/unavailable; on error it is not a successful reading time.
+`voltage_polled` is true only when this snapshot attempted a voltage read.
+Scheduled snapshots reuse the last table and status without advancing its time
+or counting toward alarm recovery. `voltage_alarm_items` and `voltage_checked`
+retain findings and coverage from that attempt separately from current
+`alarm_items` and `checked`; the alarm tracker consumes each original read once
+and exposes unresolved cached findings as held.
+Normalized voltage measurements carry this
+`observed_at` and a `retained` boolean. History preserves retained values with
+those fields, drawing cached stretches dashed and showing the original read
+time on hover; a recorder need not coincide with the short-lived polled snapshot
+to retain the evidence. Failed reads remain null. Disabling BMC voltage does not
+disable hwmon.
 
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,

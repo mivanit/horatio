@@ -717,6 +717,8 @@ def observe_alarms(
     hidden: Collection[str] = (),
     log_gap: bool = True,
     unchanged: Collection[str] = (),
+    held_since: float | None = None,
+    retained_checked: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Take in one new snapshot of one source (``ts`` is when it was taken):
     update ``memory[source]`` and return the log lines for what changed.
@@ -750,9 +752,59 @@ def observe_alarms(
         unchanged,
         latch=latch_patterns(source),
     )
+    retained_events: list[dict[str, Any]] = []
+    if held_since is not None:
+        # The server may have been away when this table was read. The caller
+        # supplies retained findings and coverage once per observation timestamp.
+        # A missed failed/absent channel must break its recovery streak. Even
+        # an identical returning fault breaks recovery or reopens a latched
+        # occurrence; use its original observation time for that evidence.
+        retained = [
+            item
+            for item in items
+            if isinstance(item, dict)
+            and isinstance(item.get("key"), str)
+            and any(item["key"].startswith(prefix) for prefix in unchanged)
+        ]
+        if retained or retained_checked is not None:
+            previous = {
+                key: entry
+                for key, entry in alarms.items()
+                if any(key.startswith(prefix) for prefix in unchanged)
+            }
+            caught_up, caught_up_events = track_alarms(
+                previous if seen is not None else None,
+                retained,
+                retained_checked or [],
+                held_since,
+                clear_after,
+                boot_id,
+                latch=latch_patterns(source),
+            )
+            alarms = {
+                key: entry for key, entry in alarms.items() if key not in previous
+            }
+            alarms.update(caught_up)
+            retained_events = [
+                {"timestamp": _iso(held_since), "source": source, **event}
+                for event in caught_up_events
+            ]
+        # A deliberately slower table is neither new evidence nor a failed
+        # check. Preserve its healthy-read streak, but expose retained faults
+        # as unchecked instead of dropping them from the current alarm view.
+        for key, entry in list(alarms.items()):
+            if "cleared_at" not in entry and any(
+                key.startswith(prefix) for prefix in unchanged
+            ):
+                alarms[key] = {
+                    **entry,
+                    "unchecked_since": entry.get("unchecked_since", held_since),
+                }
     memory[source] = {"ts": ts, "boot_id": boot_id, "alarms": alarms}
     stamp: str = _iso(ts)
-    return [{"timestamp": stamp, "source": source, **e} for e in events + changes]
+    return [
+        {"timestamp": stamp, "source": source, **e} for e in events + changes
+    ] + retained_events
 
 
 # Read-loss stays visible for this process; a later save cannot recover lost evidence.
@@ -814,6 +866,11 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
                 **(
                     {"zfs_observed_at": seen["zfs_observed_at"]}
                     if _epoch(seen.get("zfs_observed_at"))
+                    else {}
+                ),
+                **(
+                    {"voltage_observed_at": seen["voltage_observed_at"]}
+                    if source == "sensors" and _epoch(seen.get("voltage_observed_at"))
                     else {}
                 ),
             }

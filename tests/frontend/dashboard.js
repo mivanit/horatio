@@ -1473,7 +1473,7 @@ function testVoltageReadings() {
   context.setHtml = (el, html) => { el.innerHTML = html; };
   context.escapeHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const rows = context.liveSensorReadings([
-    { type: 'voltage', id: 'a', label: '<input>', value: 1.234, unit: 'V' },
+    { type: 'voltage', id: 'a', label: '<input>', value: 1.234, unit: 'V', observed_at: 100, retained: true },
     { type: 'voltage', id: 'b', label: 'Negative', value: -12, unit: 'V' },
     { type: 'voltage', id: 'c', label: 'Zero', value: 0, unit: 'V' },
   ], [], {status: 'ok', voltage: [{id: 'd', label: 'BMC', value: null, unit: 'V'}]}, null, []);
@@ -1482,6 +1482,7 @@ function testVoltageReadings() {
   context.renderVoltageReadings(rows);
   const html = context.elements.get('voltage-readings').innerHTML;
   assert(html.includes('&lt;input>') && !html.includes('<input>'));
+  assert(html.includes('Read ') && html.includes('(cached)'), 'cached voltage exposes its own read time on hover');
   for (const value of ['1.234 V', '-12.000 V', '0.000 V', '-- V']) assert(html.includes(value));
   assert.equal(context.elements.get('voltage-card').style.display, '');
   context.renderVoltageReadings([], {hwmon: false, bmc: false});
@@ -1557,6 +1558,13 @@ function testVoltageSourceFreshness() {
   context.tickVoltage();
   assert.equal(context.elements.get('voltage-card').style.display, 'none');
   assert.equal(context.statuses.voltage, true);
+  context.dataCache.sensors.data = {status: 'ok', age_sec: 0, voltage_status: 'disabled', voltage: []};
+  context.sensors = {ok: true, data: [hw]};
+  context.tickVoltage();
+  assert(html().includes('1.234 V') && !html().includes('BMC input'), 'disabling BMC voltage keeps independent hwmon readings');
+  context.sensors = {ok: true, data: []};
+  context.tickVoltage();
+  assert.equal(context.elements.get('voltage-card').style.display, 'none', 'disabled BMC with no hwmon hides voltage card');
   assert.deepEqual(context.errors, []);
 }
 
@@ -3198,6 +3206,21 @@ async function testPowerHistoryPerRecord() {
   });
   evaluate(context, between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
     between(app, 'function extractHistoryValue', '// Create a history card for a metric'));
+
+  const voltageRecord = (minute, value, retained) => ({
+    timestamp: `2026-12-01T12:0${minute}:00Z`, sensor_schema: 1, voltage: {rail: value},
+    sensor_meta: {voltage: {rail: {source: 'bmc', label: 'Rail', unit: 'V',
+      observed_at: Date.parse('2026-12-01T12:00:00Z') / 1000, retained}}},
+  });
+  const vc = context.createHistoryChart('canvas', 'voltage', [
+    voltageRecord(1, 12, true), voltageRecord(2, 12, true), voltageRecord(3, null, false),
+  ]);
+  const vd = vc.data.datasets[0];
+  assert.deepEqual(plain(vd.data), [12, 12, null], 'recorder can preserve a read first seen in a cached snapshot; failures still leave gaps');
+  assert.deepEqual(plain(vd.segment.borderDash({p0DataIndex: 0, p1DataIndex: 1})), [5, 5], 'retained voltage uses dashed segments');
+  assert.equal(vd.pointStyle({dataIndex: 0}), 'triangle');
+  const voltageTip = vc.options.plugins.tooltip.callbacks.afterLabel({dataset: vd, dataIndex: 1});
+  assert(voltageTip.includes('Last known reading: ' + new Date('2026-12-01T12:00:00Z').toLocaleString()), 'tooltip uses the observation time, not the history record time');
 
   context.HISTORY_METRICS.containers = {perDevice: true, fieldSelect: [{key: 'cpu_percent', unit: '%'}, {key: 'memory_gib', unit: ' GiB'}]};
   evaluate(context, between(app, 'function containerHistoryTooLarge', 'async function loadHistoryData'));

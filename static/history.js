@@ -389,9 +389,11 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     : metricInfo.hasUnitToggle ? (unitType === 'gb' ? metricInfo.altUnit : metricInfo.unit) : metricInfo.unit;
 
   const descriptors = new Map(), pctSensors = new Set();
+  const voltageDetails = [];
   let hasIdentified = false;
   const values = records.map(record => {
     const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric) : null;
+    if (metric === 'voltage') voltageDetails.push(new Map(entries.map(row => [row.key, row])));
     for (const row of entries || []) {
       descriptors.set(row.key, row);
       hasIdentified ||= !row.legacy;
@@ -630,11 +632,20 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       datasets = sensors.map((sensor, i) => {
         const data = sensorValues.map(v => v?.[sensor] ?? null);
         const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
+        const retainedPoints = metric === 'voltage' ? voltageDetails.map(rows => rows.get(sensor)?.retained === true) : null;
         return {
           label: displayLabels[i],
           sensorKey: sensor,
           sensorDetail: descriptors.get(sensor),
-          ...(metric === 'voltage' ? { decimals: 3 } : {}),
+          ...(metric === 'voltage' ? {
+            decimals: 3, retainedPoints,
+            sensorNotes: voltageDetails.map(rows => {
+              const row = rows.get(sensor);
+              return Number.isFinite(row?.observed_at)
+                ? `${row.retained ? 'Last known reading' : 'Read'}: ${new Date(row.observed_at * 1000).toLocaleString()}` : '';
+            }),
+            pointStyle: ctx => retainedPoints[ctx.dataIndex] ? 'triangle' : 'circle',
+          } : {}),
           data: data,
           borderColor: color,
           backgroundColor: sensor === `${band} max` ? withAlpha(color, '15') : 'transparent',
@@ -804,6 +815,7 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
           afterLabel: (ctx) => {
             const notes = [];
             if (ctx.dataset.capacityNotes?.[ctx.dataIndex]) notes.push(ctx.dataset.capacityNotes[ctx.dataIndex]);
+            if (ctx.dataset.sensorNotes?.[ctx.dataIndex]) notes.push(ctx.dataset.sensorNotes[ctx.dataIndex]);
             const row = metric === 'temps' ? sensorRecordEntries(records[ctx.dataIndex], metric).find(r => r.key === ctx.dataset.sensorKey) : ctx.dataset.sensorDetail;
             if (ctx.dataset.sensorKey && datasets.some(d => d !== ctx.dataset && d.label === ctx.dataset.label)) {
               notes.push(row ? `${row.source || 'unknown'} · ${row.id} · ${row.unit || ''}` : sensorReadingDescriptor(ctx.dataset.sensorKey).filter(Boolean).join(' · '));
@@ -941,7 +953,10 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     // A dataset that decided its own joins (plugin cards) keeps them.
     if (ds.type !== 'bar' && !ds.segment) ds.segment = {
       borderColor: skipGap, backgroundColor: skipGap,
-      ...(ds.capacityNotes ? { borderDash: ctx => ds.capacityNotes[ctx.p0DataIndex] || ds.capacityNotes[ctx.p1DataIndex] ? [5, 5] : undefined } : {}),
+      ...(ds.capacityNotes || ds.retainedPoints ? { borderDash: ctx => {
+        const retained = ds.capacityNotes || ds.retainedPoints;
+        return retained[ctx.p0DataIndex] || retained[ctx.p1DataIndex] ? [5, 5] : undefined;
+      } } : {}),
     };
   });
   return new Chart(ctx, { type: 'line', data: { labels, datasets }, options });
