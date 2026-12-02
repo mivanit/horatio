@@ -1,4 +1,5 @@
 {
+  "containers": { "enabled": false, "every_s": 60 },
   "_comment": "Per-machine collector config. install.sh installs it once to /etc/horatio/config.json and never overwrites it; edit it there. Keys are documented in README.md (Config section).",
   "sel_fault_patterns": [
     "AC lost",
@@ -18,12 +19,12 @@
   "gpu_temp_alarm_margin_c": 3,
   "smart_timeout_s": 60,
   "ipmi_timeout_s": 20,
+  "gpu_timeout_s": 15,
   "bmc_tables": {
     "fan": { "every_s": 60 },
     "temperature": { "every_s": 60 },
     "current": { "every_s": 60 },
     "voltage": { "every_s": 900 }
   },
-  "gpu_timeout_s": 15,
   "backup_timer": null
 }

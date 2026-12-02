@@ -10,33 +10,59 @@
 # Usage: sudo bash install.sh              (../install.sh runs this itself once the
 #                                           collector is installed, or with --collector)
 #        sudo bash install.sh --uninstall  (units, scripts and snapshots; the config stays)
+#        sudo bash install.sh --containers (Docker only, no SMART/BMC dependency)
+#        sudo bash install.sh --hardware --containers (both groups)
+#        sudo bash install.sh --uninstall --containers (remove only Docker collector)
 set -euo pipefail
 [ "$(id --user)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 S="$(cd "$(dirname "$0")" && pwd)"
 # Stop both timers before either service so uninstall cannot restart a collector.
-UNITS="horatio-collect.timer horatio-sensors.timer horatio-collect.service horatio-sensors.service"
+HARDWARE=0
+CONTAINERS=0
+REMOVE=0
+SELECTED=0
+for arg in "$@"; do
+    case "$arg" in
+        --hardware) HARDWARE=1; SELECTED=1 ;;
+        --containers) CONTAINERS=1; SELECTED=1 ;;
+        --uninstall) REMOVE=1 ;;
+        *) echo "unknown collector option: $arg" >&2; exit 2 ;;
+    esac
+done
+if [ "$SELECTED" = 0 ]; then
+    HARDWARE=1
+    if [ "$REMOVE" = 1 ] || [ -e /etc/systemd/system/horatio-containers.service ]; then CONTAINERS=1; fi
+fi
+UNITS=""
+if [ "$HARDWARE" = 1 ]; then UNITS="horatio-collect.timer horatio-sensors.timer horatio-collect.service horatio-sensors.service"; fi
+if [ "$CONTAINERS" = 1 ]; then UNITS="$UNITS horatio-containers.service"; fi
 
-if [ "${1:-}" = "--uninstall" ]; then
-    echo "==> removing the hardware health collectors"
+if [ "$REMOVE" = 1 ]; then
+    echo "==> removing selected root collectors"
     for unit in $UNITS; do
         [ -e "/etc/systemd/system/$unit" ] || continue
         systemctl disable --now "$unit"
         rm "/etc/systemd/system/$unit"
     done
     systemctl daemon-reload
-    for f in /usr/local/bin/health-collect.sh /usr/local/bin/health-sensors.sh; do
-        [ -e "$f" ] && rm "$f"
-    done
-    [ -d /var/lib/horatio ] && rm --recursive /var/lib/horatio
+    if [ "$HARDWARE" = 1 ]; then
+        rm --force /usr/local/bin/health-collect.sh /usr/local/bin/health-sensors.sh
+        rm --force /var/lib/horatio/state.json /var/lib/horatio/sensors.json
+        install -D --mode 0644 --owner root --group root /dev/null /etc/horatio/collectors-disabled
+    fi
+    if [ "$CONTAINERS" = 1 ]; then
+        rm --force /usr/local/bin/health-containers.py
+        rm --force /var/lib/horatio/containers.json /var/lib/horatio/containers.lock
+    fi
+    rmdir /var/lib/horatio 2>/dev/null || true
     # Only a completed uninstall marks missing snapshots as intentional. The
     # dashboard keeps its alarm memory and history in the checkout's logs.
-    install -D --mode 0644 --owner root --group root /dev/null /etc/horatio/collectors-disabled
     echo "    kept /etc/horatio/config.json (this box's tuning; remove it by hand if unwanted)"
     exit 0
 fi
 
-echo "==> hardware health collectors (15 min: SEL/ECC, SMART, md, backup; 60 s: fans, temps, power)"
-if ! command -v smartctl > /dev/null; then
+echo "==> installing selected root collectors"
+if [ "$HARDWARE" = 1 ] && ! command -v smartctl > /dev/null; then
     cat >&2 <<'WARN'
 
     !!!  smartmontools is NOT installed: the collector cannot read any drive's SMART data.
@@ -46,8 +72,15 @@ if ! command -v smartctl > /dev/null; then
 WARN
 fi
 
-install -D --mode 0755 --owner root --group root "$S/health-collect.sh" /usr/local/bin/health-collect.sh
-install -D --mode 0755 --owner root --group root "$S/health-sensors.sh" /usr/local/bin/health-sensors.sh
+if [ "$HARDWARE" = 1 ]; then
+    install -D --mode 0755 --owner root --group root "$S/health-collect.sh" /usr/local/bin/health-collect.sh
+    install -D --mode 0755 --owner root --group root "$S/health-sensors.sh" /usr/local/bin/health-sensors.sh
+fi
+if [ "$CONTAINERS" = 1 ]; then
+    /usr/bin/python3 -I -c 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ is required for container collection"'
+    if [ -e /etc/systemd/system/horatio-containers.service ]; then systemctl stop horatio-containers.service; fi
+    install -D --mode 0755 --owner root --group root "$S/health-containers.py" /usr/local/bin/health-containers.py
+fi
 # Per-machine policy (SEL fault phrases, SAS defect baselines, fan ceiling,
 # backup timer). Installed only if absent so a box's own tuning survives
 # re-runs. Source: this checkout's health-config.json (gitignored, this box's)
@@ -64,6 +97,14 @@ for unit in $UNITS; do
     install --mode 0644 --owner root --group root "$S/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
+if [ "$CONTAINERS" = 1 ]; then
+    systemctl enable horatio-containers.service
+    systemctl restart horatio-containers.service
+fi
+if [ "$HARDWARE" = 0 ]; then
+    echo "    container collector installed; enable it in /etc/horatio/config.json and restart horatio-containers.service"
+    exit 0
+fi
 rm --force /etc/horatio/collectors-disabled
 # Synchronous for a oneshot; a python crash fails the job and stops the install
 # here with the traceback. Sensors first: the full run alarms on a missing

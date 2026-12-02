@@ -163,9 +163,7 @@ capture_bmc() {
         : > "$tmp/$capture.txt"; : > "$tmp/$capture.err"
     fi
 }
-if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
-    :
-else
+if ! { command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; }; then
     : > "$tmp/no-bmc"
 fi
 capture_bmc fan fan
@@ -284,8 +282,9 @@ def boot_id():
     except OSError:
         return None
 
-# Same per-machine config file as health-collect.sh. The capture stage also reads
-# timeouts and voltage cadence. Missing file means defaults; malformed JSON fails.
+# Same per-machine config file as health-collect.sh. The stages above also read
+# it (BMC table schedules, call timeouts). Missing file means defaults;
+# malformed JSON fails.
 try:
     with open(os.environ.get("HEALTH_CONFIG", "/etc/horatio/config.json")) as f:
         config = json.load(f)
@@ -329,6 +328,9 @@ def sensors(text, what):
         except (ValueError, IndexError):
             value = None
         row = {"name": name, "status": status, "entity": entity, "reading": reading, "value": value}
+        if what == "voltage":
+            # A status flag ("VCORE PG | State Deasserted") never carries a number.
+            row["kind"] = "discrete" if re.fullmatch(r"State (?:Deasserted|Asserted)", reading, re.IGNORECASE) else "sensor"
         if what == "voltage" and re.fullmatch(r"[0-9a-fA-F]{1,2}h", sensor_number):
             # Two channels can share both a name and entity. The BMC's sensor
             # number identifies the channel even when labels or row order change.
@@ -363,11 +365,11 @@ def sensor_alarms(rows, what):
         # reading column and reaches alarms through the SEL patterns, not here.
         if r["status"] not in ("ok", "ns"):
             alarm(key, f"{r['label']}: status {r['status']}")
-        # Power-good flags ("VCORE PG", "PS1 PG Fail") are discrete, so ipmitool
-        # prints ok whatever their state: the reading is the only signal. Dell
-        # reads "State Deasserted" when healthy and "State Asserted" on a fault.
-        elif (what == "voltage" and power_good_fault and re.search(r"\bPG\b", r["name"])
-                and r["reading"].strip().lower() == f"state {power_good_fault}"):
+        # ipmitool prints ok for a power-good flag ("VCORE PG", "PS1 PG Fail",
+        # "VCORE_PG") whatever its state: the reading is the only signal.
+        elif (what == "voltage" and power_good_fault and r["kind"] == "discrete"
+                and re.search(r"(?<![A-Za-z0-9])PG(?![A-Za-z0-9])", r["name"])
+                and r["reading"].lower() == f"state {power_good_fault}"):
             alarm(key, f"{r['label']}: power-good fault (State {power_good_fault.capitalize()}; "
                        "config power_good_fault_state sets which state is the fault)")
         # An unidentified or repeated voltage ID cannot establish which prior
@@ -381,7 +383,8 @@ BMC_TABLES = (("fan", "fan", "fans", 60), ("temperature", "temp", "temps", 60),
               ("current", "power", "power", 60), ("voltage", "voltage", "voltage", 900))
 state["fan_policy"] = config.get("fan_rpm_alarm_above")
 # Which state of a power-good flag is the fault is the vendor's choice: Dell
-# reads "State Deasserted" when healthy. null switches the rule off.
+# reads "State Deasserted" when healthy and "State Asserted" on a fault. null
+# switches the rule off.
 state["power_good_policy"] = config.get("power_good_fault_state", "asserted")
 power_good_fault = state["power_good_policy"]
 if power_good_fault not in ("asserted", "deasserted", None):
@@ -433,7 +436,6 @@ for table, capture, field, default in BMC_TABLES:
         sensor_alarms(state[field], capture)
 for r in state["voltage"]:
     r["unit"] = "V"
-    r["kind"] = "discrete" if re.fullmatch(r"State (?:Deasserted|Asserted)", r["reading"], re.IGNORECASE) else "sensor"
     if state["voltage_status"] != "ok" or (r["value"] is not None and not r["reading"].endswith(" Volts")):
         r["value"] = None
 # What each power row is, written here so no consumer infers it from names: `unit`
@@ -656,12 +658,14 @@ for table, capture, field, default in BMC_TABLES:
         state[f"{table}_checked"] = [key for key in checked if key.startswith(prefixes)]
 # A cached table's last read is still the current evidence: its faults are
 # listed with this minute's, so every reader (dashboard, MOTD) sees them.
+listed = {i["key"] for i in alarm_items}
 for table, *_ in BMC_TABLES:
     if state[f"{table}_polled"]:
         continue
     for item in state[f"{table}_alarm_items"]:
         if (isinstance(item, dict) and isinstance(item.get("text"), str)
-                and item.get("key") not in {i["key"] for i in alarm_items}):
+                and item.get("key") not in listed):
+            listed.add(item["key"])
             alarms.append(item["text"])
             alarm_items.append(item)
 

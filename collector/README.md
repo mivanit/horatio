@@ -14,6 +14,15 @@ itself: Linux hwmon temperatures, fans, power and voltage (`hwmon.py`, served as
 the fan alarms from config.json `fans`, served in `/api/alarms` and shown on the
 Alarms card next to the collectors' alarms.
 
+An optional third collector, `health-containers.py`, runs in its own service and
+publishes `/var/lib/horatio/containers.json`. It supplies Docker lifecycle and
+resource metrics without giving the dashboard socket access. Its interval is
+configured in `containers.every_s` (10–300 seconds, default 60); it has no fixed
+timer. `sudo bash install.sh --containers` installs only this collector, while
+`--hardware --containers` installs both groups. See the
+[container collector guide](../docs/container-collector.md) for enabling both
+sides, updates, scoped removal, snapshot fields and timing guarantees.
+
 BMC voltage is collected when due (every 900 seconds by default), last in the
 run, using the remaining capture budget so it cannot starve existing GPU health
 reads. `voltage_status` distinguishes a completed empty table from disabled
@@ -95,25 +104,27 @@ it survives re-installs. Keys:
 
 Each BMC table keeps its last rows and attempt time in `sensors.json` between reads.
 Failures also wait the configured interval before retrying. The first run, reboot,
-changed interval, re-enabling, changed fan ceiling, or a clock moving behind the last attempt forces a
-new read. An invalid table setting or an unknown table name is a
+changed interval, re-enabling, a changed `fan_rpm_alarm_above` (fan table) or
+`power_good_fault_state` (voltage table), or a clock moving behind the last
+attempt forces a new read. An invalid table setting or an unknown table name is a
 `config/bmc_tables` alarm naming the problem; that table keeps its default and
-every other sensor is still read. Malformed JSON still stops the sensors run.
+every other sensor is still read. A table object without `every_s` uses the
+default, and its other keys are ignored. `bmc_tables` itself must be an object.
 Scheduled skips preserve recovery progress, and a cached table's last-read faults
 stay in `alarms`/`alarm_items` (and `<table>_alarm_items`) as current alarms;
-only actual checks count toward recovery. Disabling leaves unresolved faults
-unchecked, subject to the normal held-alarm policy. Cards hide when no other source supplies readings; hover a reading for its read time. Cached
-values remain visible live and in history with their original read time; dashed
-history segments and hover text identify retained evidence. Failed reads leave
-gaps. Slower polling reduces BMC traffic but delays detecting changes by up to the
-configured interval plus timer alignment. Scheduling uses the collector start
-time; the observation timestamp is when that table was actually attempted.
-The default 60-second tables remain due every timer cycle, including a run that
-starts a little under 60 s after the previous one. Cached BMC current rows never cache RAPL values.
-`ipmi_timeout_s` applies to these SDR calls, not the slow collector's SEL read.
+only actual reads count toward recovery. Disabling leaves unresolved faults
+unchecked, subject to the normal held-alarm policy. Slower polling reduces BMC
+traffic but delays detecting changes by up to the configured interval plus timer
+alignment. Scheduling uses the collector start time; the observation timestamp
+is when that table was actually attempted. Cached BMC current rows never cache
+RAPL values. `ipmi_timeout_s` applies to these SDR calls, not the slow
+collector's SEL read.
 
 A missing file uses built-in defaults (the shipped fault phrases, an empty defect baseline, no
-fan ceiling, a 3 °C GPU temperature margin, no backup timer); malformed JSON is a `collector: load_config crashed` alarm, and the parts that
+fan ceiling, a 3 °C GPU temperature margin, no backup timer, BMC tables on their
+default intervals). Malformed JSON stops the 60 s sensors run, which writes no
+snapshot and so shows as `sensors-snapshot/stale`. In the 15-min run it is a
+`collector: load_config crashed` alarm, and the parts that
 need the file crash too once they reach a value from it (SEL hardware faults at the first
 hardware event line, each SAS drive as its own error row); everything else still reports.
 
@@ -196,7 +207,7 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 | `journal-more` | more distinct messages than the 128 transported (their keys are in `alarm_hidden`) |
 | `sensors-snapshot/missing`, `/stale` | the 60 s file, judged by the 15-min run |
 | `bmc/<fan\|temp\|power>/<name>@<entity>` | a BMC sensor whose status is not ok |
-| `bmc/voltage/ipmi:<entity>:<sensor-number>` | a BMC voltage sensor whose status is not ok, or a power-good flag (`PG` in its name) in its fault state (`power_good_fault_state`) |
+| `bmc/voltage/ipmi:<entity>:<sensor-number>` | a BMC voltage sensor (e.g. `bmc/voltage/ipmi:7.1:60h`) whose status is not ok, or a power-good flag (`PG` in its name) in its fault state (`power_good_fault_state`); a row without a hex sensor number uses `bmc/voltage/<name>@<entity>` |
 | `config/bmc_tables`, `config/power_good_fault_state` | an invalid setting or unknown table name; the default applies |
 | `fans/ceiling/<name>@<entity>` | `fan_rpm_alarm_above`; one key per fan, so a missing fan cannot be cleared by its neighbors |
 | `gpu/pci/<domain:bus:slot.function>/temp/<memory\|core\|tlimit>`, `/slowdown`, `/ecc`, `/retired_pages` | per GPU, by normalized PCI address; indices are display-only. Legacy index alarms remain held until retired or expired, so a surviving GPU cannot clear another GPU's fault |

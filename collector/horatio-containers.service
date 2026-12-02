@@ -1,0 +1,24 @@
+[Unit]
+Description=Horatio: container state and resource snapshot
+After=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/bin/health-containers.py
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=25s
+KillMode=control-group
+User=root
+UMask=0022
+StateDirectory=horatio
+StateDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/horatio
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
