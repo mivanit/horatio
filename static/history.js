@@ -393,7 +393,18 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
   let hasIdentified = false;
   const values = records.map(record => {
     const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric).filter(row => metric !== 'voltage' || voltageVisible(row) && row.kind !== 'discrete') : null;
-    if (entries) sensorDetails.push(new Map(entries.map(row => [row.key, row])));
+    if (entries) {
+      const details = new Map(entries.map(row => [row.key, row]));
+      if (metric === 'temps' || metric === 'fans' && mode === 'range') {
+        const contributing = entries.filter(row => Number.isFinite(row.value) && (metric !== 'fans' || row.unit !== '%'));
+        const times = contributing.map(row => row.observed_at).filter(Number.isFinite);
+        const aggregate = {aggregate: true, retained: contributing.some(row => row.retained === true),
+          observed_at: times.length ? Math.min(...times) : null};
+        const keys = metric === 'temps' ? ['Max'] : ['Fans min', 'Fans max', 'Fans median', 'Fans mean'];
+        keys.forEach(key => details.set(key, aggregate));
+      }
+      sensorDetails.push(details);
+    }
     for (const row of entries || []) {
       descriptors.set(row.key, row);
       hasIdentified ||= !row.legacy;
@@ -641,6 +652,9 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
             ...(metric === 'voltage' ? { decimals: 3 } : {}), retainedPoints,
             sensorNotes: sensorDetails.map(rows => {
               const row = rows.get(sensor);
+              if (row?.aggregate) return [row.retained ? 'Includes cached readings' : '',
+                Number.isFinite(row.observed_at) ? `Oldest contributing reading: ${new Date(row.observed_at * 1000).toLocaleString()}` : '',
+              ].filter(Boolean).join('\n');
               return Number.isFinite(row?.observed_at)
                 ? `${row.retained ? 'Last known reading' : 'Read'}: ${new Date(row.observed_at * 1000).toLocaleString()}` : '';
             }),

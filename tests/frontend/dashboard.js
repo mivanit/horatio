@@ -3398,6 +3398,24 @@ async function testPowerHistoryPerRecord() {
   const typedFans = context.createHistoryChart('canvas', 'fans', [typed], 'percent', 24, 'range');
   assert.equal(typedFans.data.datasets.find(d => d.label === 'Fans median').data[0], 1200);
   assert.equal(typedFans.data.datasets.find(d => d.yAxisID === 'y1').data[0], 25);
+  const observedAt = Date.parse(old.timestamp) / 1000 - 900;
+  const cached = JSON.parse(JSON.stringify(typed));
+  cached.fans.second = 800;
+  cached.sensor_meta.fans.second = {label: 'Second fan', unit: 'RPM', observed_at: observedAt, retained: true};
+  cached.sensor_meta.temps.b = {...cached.sensor_meta.temps.b, observed_at: observedAt, retained: true};
+  for (const [metric, seriesName, mode] of [['fans', 'Fans median', 'range'], ['temps', 'Max', '']]) {
+    const chart = context.createHistoryChart('canvas', metric, [typed, cached], 'percent', 24, mode);
+    const series = chart.data.datasets.find(d => d.label === seriesName);
+    assert.deepEqual(plain(series.retainedPoints), [false, true], 'aggregates identify cached contributors');
+    assert.deepEqual(plain(series.segment.borderDash({p0DataIndex: 0, p1DataIndex: 1})), [5, 5]);
+    const tip = chart.options.plugins.tooltip.callbacks.afterLabel({dataset: series, dataIndex: 1});
+    assert(tip.includes('Includes cached readings') && tip.includes(new Date(observedAt * 1000).toLocaleString()));
+  }
+  cached.fans.second = null;
+  cached.sensor_meta.fans.pct = {...cached.sensor_meta.fans.pct, retained: true, observed_at: observedAt};
+  const freshRange = context.createHistoryChart('canvas', 'fans', [cached], 'percent', 24, 'range');
+  assert.equal(freshRange.data.datasets.find(d => d.label === 'Fans median').retainedPoints[0], false,
+    'missing readings and percentage fans do not mark an RPM aggregate cached');
   const typedTemps = context.createHistoryChart('canvas', 'temps', [{ timestamp: old.timestamp, temps: { Board: 30 } }, typed]);
   assert.equal(typedTemps.data.datasets.filter(d => d.label === 'Board').length, 2);
   assert(typedTemps.data.datasets.some(d => d.label === 'Board (legacy)'));
