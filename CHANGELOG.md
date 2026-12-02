@@ -5,13 +5,20 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- **Single-card view:** ctrl- or middle-click a card's full-width toggle to open
+  just that card in a new tab (`/?card=<id>`), with its charts filling the window.
+  The tab saves no layout changes. See [choosing cards](docs/configuration.md#choosing-cards).
 - **Missing drives:** Python/Linux remembers reliably identified whole drives by
   default and warns when one disappears, including unmounted drives outside a
   pool. Intentional removals can be retired from the alarm controls. Uncertain
   identity and unreadable inventory never count as recovery. No extra SMART
   reads are made. Serial metadata discovered later is retained for subsequent
-  identity fallback; conflicting serials remain uncertain. See
-  [drive presence](docs/drive-presence.md).
+  identity fallback; conflicting serials remain uncertain. `include`, `exclude`
+  and `critical` take hardware IDs or `path:`/`bus:`/`model:` globs; `bays`
+  alarms when a port is empty, whichever drive was in it. USB drives and
+  removable media are ignored unless included; empty card-reader slots are
+  skipped. One unidentifiable device is reported but no longer stops checking
+  the other drives. See [drive presence](docs/drive-presence.md).
 - **Configured layout:** `card_order` sets a host-wide default, with browser
   overrides and consistent placement for late plugins and history views.
   Reset Layout restores the configured default. See [card order](docs/card-order.md).

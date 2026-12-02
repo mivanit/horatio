@@ -1,7 +1,7 @@
 {
   "alarm_latch": [],
   "alarm_held_expire_days": 30,
-  "drive_presence": { "enabled": true, "exclude": [] },
+  "drive_presence": { "enabled": true, "include": [], "exclude": [], "critical": [], "bays": [] },
   "card_order": [],
   "power_components": { "include": [], "exclude": [] },
   "filesystem_alarms": {

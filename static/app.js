@@ -87,7 +87,9 @@ function applyConfigToDom() {
   // title must not leave that on screen.
   const h1 = document.getElementById('dashboard-title');
   if (h1) h1.textContent = cfg.title_emoji || cfg.title || 'Unknown Server, no config';
-  document.title = cfg.title || cfg.title_emoji || 'Unknown Server, no config';
+  const title = cfg.title || cfg.title_emoji || 'Unknown Server, no config';
+  const solo = document.documentElement?.dataset?.soloName;
+  document.title = solo ? `${solo} — ${title}` : title;
 
   // Ping targets — build header value and legend dynamically
   const targets = cfg.ping_targets || DEFAULT_PING_TARGETS;

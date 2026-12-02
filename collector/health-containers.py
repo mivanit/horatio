@@ -538,8 +538,11 @@ def sample(
         socket_path,
         "--every-s",
         str(every_s),
+        # The worker's own deadline ends first: its stats calls then give up per
+        # container and the lifecycle rows survive. The parent's kill is only for
+        # a worker that hangs anyway (startup, or stuck past its deadline).
         "--budget",
-        str(budget),
+        str(budget - 2),
     ]
     failure = {
         "status": "error",

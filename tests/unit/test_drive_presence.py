@@ -40,12 +40,21 @@ def observed(previous: Any, current: Any, now: float = 1000, **settings: Any) ->
 def test_default_on_and_explicit_policy_validation() -> None:
     from horatio import core, drive_presence
 
-    assert core.DRIVE_PRESENCE_CONFIG == {"enabled": True, "exclude": []}
+    assert core.DRIVE_PRESENCE_CONFIG == {
+        "enabled": True,
+        "include": [],
+        "exclude": [],
+        "critical": [],
+        "bays": [],
+    }
     for value in (
         False,
         {"enabled": 1},
         {"exclude": ["sda"]},
         {"exclude": ["wwid:*"]},
+        {"exclude": ["path:"]},
+        {"include": ["size:*"]},
+        {"bays": ["pci-0\n"]},
         {"unexpected": True},
     ):
         if value == {"exclude": ["wwid:*"]}:
@@ -152,7 +161,9 @@ def test_later_duplicate_serial_is_not_adopted_as_a_fallback() -> None:
 
 
 @pytest.mark.parametrize("unknown", ["unidentified", "inventory", "identity_error"])
-def test_uncertainty_does_not_prove_absence(unknown: str) -> None:
+def test_only_an_unreadable_inventory_suspends_absence(unknown: str) -> None:
+    """Alarms are cheap: one unidentifiable device is reported, not a reason to
+    stop watching every other drive."""
     from horatio import drive_presence
 
     first, _, _ = observed(
@@ -170,11 +181,17 @@ def test_uncertainty_does_not_prove_absence(unknown: str) -> None:
         }
     result, _, learned = observed(first, current, 1030)
     assert not learned
-    assert result["drives"]["wwid:one"]["status"] == "unknown"
     assert result["drives"]["wwid:two"]["status"] == "present"
     items, checked = drive_presence.findings(result)
-    assert [item["key"] for item in items] == [drive_presence.CHECK_KEY]
-    assert drive_presence.alarm_key("wwid:one") not in checked
+    key = drive_presence.alarm_key("wwid:one")
+    if unknown == "inventory":
+        assert result["drives"]["wwid:one"]["status"] == "unknown"
+        assert [item["key"] for item in items] == [drive_presence.CHECK_KEY]
+        assert key not in checked
+    else:
+        assert result["drives"]["wwid:one"]["status"] == "missing"
+        assert [item["key"] for item in items] == [drive_presence.CHECK_KEY, key]
+        assert "sdc" in items[0]["text"]
 
 
 def test_duplicate_identity_remains_ambiguous_after_restart_and_one_disappears() -> (
@@ -611,3 +628,59 @@ def test_api_presentation_does_not_mutate_registry(
         alarm_state.server_findings(False)
         asyncio.run(alarms.alarms())
     assert alarm_state._alarm_memory == before
+
+
+def test_usb_removable_and_empty_slots_are_ignored_unless_included() -> None:
+    from horatio import drive_presence
+
+    scan = inventory(
+        ("sda", ["wwid:sata"]),
+        ("sdb", ["wwid:usb-bridge"]),
+        ("sdc", ["wwid:sd-card"]),
+        ("sdd", []),
+        ("sde", ["wwid:unknown-bus"]),
+    )
+    scan.devices["sdb"].update(bus="usb")
+    scan.devices["sdc"].update(removable=True)
+    scan.devices["sdd"].update(size_bytes=0)  # an empty card-reader slot
+    first, _, _ = observed(None, scan)
+    assert set(first["drives"]) == {"wwid:sata", "wwid:unknown-bus"}
+    assert not first["issues"], "an empty slot is not an unidentifiable drive"
+    opted, _, _ = observed(None, scan, include=["wwid:usb-bridge"])
+    assert set(opted["drives"]) == {"wwid:sata", "wwid:usb-bridge", "wwid:unknown-bus"}
+    gone, retire, _ = observed(opted, inventory(("sda", ["wwid:sata"])), 1030)
+    assert gone["drives"]["wwid:usb-bridge"]["status"] == "excluded"
+    assert drive_presence.alarm_key("wwid:usb-bridge") in retire
+    assert gone["drives"]["wwid:unknown-bus"]["status"] == "missing"
+
+
+def test_selectors_critical_and_bays() -> None:
+    from horatio import drive_presence
+
+    scan = inventory(("sda", ["wwid:boot"]), ("sdb", ["wwid:data"]))
+    scan.devices["sda"].update(path="pci-0000:00:17.0-ata-1", bus="ata")
+    scan.devices["sdb"].update(path="pci-0000:00:17.0-ata-2", bus="ata")
+    rules = {
+        "exclude": ["model:Scratch*"],
+        "critical": ["path:pci-0000:00:17.0-ata-1"],
+        "bays": ["pci-0000:00:17.0-ata-2", "pci-0000:00:17.0-ata-3"],
+    }
+    first, _, _ = observed(None, scan, 1000, **rules)
+    items, checked = drive_presence.findings(first)
+    empty_bay = drive_presence.bay_key("pci-0000:00:17.0-ata-3")
+    assert [(i["key"], i["severity"]) for i in items] == [(empty_bay, "warning")]
+    assert drive_presence.bay_key("pci-0000:00:17.0-ata-2") in checked
+    assert drive_presence.missing_key(empty_bay)
+    # The boot drive goes: critical by its remembered port. Its bay is not a
+    # watched bay, so only the drive alarms.
+    gone, _, _ = observed(first, inventory(("sdb", ["wwid:data"])), 1030, **rules)
+    severities = {i["key"]: i["severity"] for i in drive_presence.findings(gone)[0]}
+    assert severities[drive_presence.alarm_key("wwid:boot")] == "critical"
+    # Removing bays from config retires their alarms.
+    _, retire, _ = observed(first, scan, 1060)
+    assert retire == {
+        drive_presence.bay_key(path): "expectation_excluded" for path in rules["bays"]
+    }
+    scratch = inventory(("sdc", ["wwid:scratch"]))
+    scratch.devices["sdc"]["model"] = "Scratch 1TB"
+    assert not observed(None, scratch, 1000, **rules)[0]["drives"]

@@ -45,7 +45,7 @@ function applyCardWidth(card) {
   const button = card.querySelector('.card-width-btn');
   if (button) {
     button.setAttribute('aria-pressed', String(wide));
-    button.title = wide ? 'Use one column' : 'Use full width';
+    button.title = `${wide ? 'Use one column' : 'Use full width'}; ctrl- or middle-click opens this card alone`;
     button.setAttribute('aria-label', button.title);
   }
 }
@@ -57,6 +57,12 @@ function setupCardControls(card, closeAction) {
   const header = card.querySelector(':scope > .card-header');
   if (!header) return;
   const name = header.querySelector('h2')?.firstChild?.textContent.trim() || 'Card';
+  if (SOLO_CARD && cardKey(card) === SOLO_CARD) {
+    card.classList.add('solo-card');
+    // applyConfigToDom keeps the name when the dashboard title arrives.
+    document.documentElement.dataset.soloName = name;
+    document.title = `${name} — ${document.title}`;
+  }
   const toolbar = document.createElement('div');
   toolbar.className = 'card-toolbar';
   const left = document.createElement('div'), right = document.createElement('div');
@@ -107,9 +113,15 @@ function setupCardControls(card, closeAction) {
   });
   info.hidden = !panel.childElementCount;
   left.appendChild(info);
+  // Ctrl- or middle-click opens this card alone in a new tab (?card=, config.js).
+  // A button, not a link: the themes style toolbar buttons.
   const width = document.createElement('button');
   width.className = 'card-width-btn'; width.innerHTML = cardIcon('width');
-  width.addEventListener('click', () => {
+  const openAlone = () => window.open(`?card=${encodeURIComponent(cardKey(card))}`, '_blank', 'noopener');
+  width.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });  // no autoscroll
+  width.addEventListener('auxclick', e => { if (e.button === 1) openAlone(); });
+  width.addEventListener('click', e => {
+    if (e.ctrlKey || e.metaKey) { openAlone(); return; }
     cardWidthChoices[cardKey(card)] = width.getAttribute('aria-pressed') !== 'true';
     lsSet('cardWidths', JSON.stringify(cardWidthChoices));
     applyCardWidth(card);

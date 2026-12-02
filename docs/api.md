@@ -143,7 +143,8 @@ regardless of the collector's state, plus its own ZFS readings:
 where the ZFS `status` is `ok`, `error`, or `absent`.
 
 Python/Linux also exposes `drive_presence`, the scheduled tracker's remembered
-drive inventory and coverage status. Reading this endpoint does not learn drives
+drive inventory (each drive with its `path`, `bus` and `removable` facts for
+selectors), configured `bays` and coverage status. Reading this endpoint does not learn drives
 or advance recovery. Monitoring is on by default; see
 [identity, exclusions and retirement](drive-presence.md).
 

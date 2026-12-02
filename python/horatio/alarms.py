@@ -774,7 +774,8 @@ async def alarms() -> Response:
         elif row["source"] == "dashboard" and drive_presence.missing_key(
             row.get("key", "")
         ):
-            row["retirement"] = "drive"
+            if not row["key"].startswith("drive/bay/"):
+                row["retirement"] = "drive"
     for row in body["last_known"]:
         if (
             row["source"] in ("state", "sensors")

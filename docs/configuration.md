@@ -18,7 +18,7 @@ in it, including in target URLs.** The root collector has its own configuration 
 | `ping_targets` | `[{"address": "host"}]`, pinged every poll and recorded to history. |
 | `hidden_cards` | Card ids hidden by default, e.g. `["swap", "gpu-mem"]`; see [choosing cards](#choosing-cards). |
 | `card_order` | Host default card order, overridden by browser layout preferences; see [card ordering](card-order.md). |
-| `drive_presence` | Python/Linux missing-drive monitoring, enabled by default; exact hardware-ID exclusions and retirement are described in [drive presence](drive-presence.md). |
+| `drive_presence` | Python/Linux missing-drive monitoring, enabled by default; `include`/`exclude` by hardware ID, port, bus or model (USB and removable media opt-in), `critical` drives, watched `bays`, and retirement are described in [drive presence](drive-presence.md). |
 
 Phone notifications are not set in `config.json`, because their topic name is a
 secret. They go in `notify.json`; see [notifications](notifications.md).
@@ -773,6 +773,12 @@ Refresh: the page cannot make a script run sooner). Ages are coarse: "<10s ago",
 then 10-second steps ("20s ago"), then whole minutes and hours. Width choices are
 remembered per card in this browser; Reset Layout restores the defaults. Alarms
 is full width by default.
+
+Ctrl-click (cmd-click on a Mac) or middle-click the full-width toggle to open
+that card alone in a new tab, at `/?card=<id>` (history views use
+`history:<view>`). Its charts grow to fill the window and the layout controls are
+gone. That tab saves nothing to the browser, so the full dashboard keeps its
+layout. It polls the same as the full dashboard.
 
 The browser also remembers its open history cards (range, unit, mode, min/max and
 place among the cards), which ⓘ panels, drive test details and folded Alarms

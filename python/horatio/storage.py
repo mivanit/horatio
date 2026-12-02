@@ -80,25 +80,6 @@ def _identity_read(path: Path, errors: list[str], limit: int = 4096) -> str:
         return ""
 
 
-def _udev_serial(record: Path) -> str:
-    """udev's ID_SERIAL (model_serial, read from the drive itself) for one device,
-    or "". Many SATA SSDs have no WWID, and sysfs has no serial for SATA disks.
-    Not when udev took it from a USB bridge (ID_BUS=usb: the enclosure's serial,
-    which a swapped disk keeps); a USB enclosure that passes the disk's own
-    identity through is ID_BUS=ata and is used. Not without ID_SERIAL_SHORT
-    either: a drive with a blank serial gets the model alone as ID_SERIAL, which
-    a replacement of the same model would share."""
-    # Whole (records are ~2 KB): a cut record could keep ID_SERIAL but lose ID_BUS.
-    fields = dict(
-        line[2:].split("=", 1)
-        for line in _read(record, 1 << 20).splitlines()
-        if line.startswith("E:") and "=" in line
-    )
-    if fields.get("ID_BUS") == "usb" or not fields.get("ID_SERIAL_SHORT", "").strip():
-        return ""
-    return fields.get("ID_SERIAL", "").strip()
-
-
 def read_inventory(
     root: Path = Path("/sys/class/block"),
     boot_path: Path = Path("/proc/sys/kernel/random/boot_id"),
@@ -180,6 +161,13 @@ def read_inventory(
             persistent = f"udev:{udev_serial}" if udev_serial else ""
         size = _read(path / "size")
         diskseq = _read(path / "diskseq")
+        # Where it is plugged in, for drive_presence selectors. A USB enclosure that
+        # passes the disk's identity through reports ID_BUS=ata; its path still
+        # says usb. Unknown stays "" (watched: if unsure, opt in).
+        port = fields.get("ID_PATH", "").strip()[:256]
+        bus = fields.get("ID_BUS", "").strip()[:32]
+        if "-usb-" in port:
+            bus = "usb"
         devices[name] = {
             "device": name,
             "id": persistent,
@@ -187,6 +175,9 @@ def read_inventory(
             "model": model,
             "serial": serial,
             "size_bytes": int(size) * 512 if size.isdigit() else None,
+            "path": port,
+            "bus": bus,
+            "removable": _read(path / "removable") == "1",
             "diskseq": int(diskseq) if diskseq.isdigit() else None,
             "identity_candidates": candidates,
             "identity_errors": identity_errors,

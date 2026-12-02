@@ -2,8 +2,12 @@ const API_BASE = '/api/4';
 // Browsers that block site data throw on any localStorage access; settings
 // then just don't persist instead of the whole page failing to load.
 function lsGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* not persisted */ } }
-function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) { /* not persisted */ } }
+// ?card=<key> shows that one card alone (the width button is a link to it).
+// Such a tab saves nothing, so the full dashboard's layout stays as it was.
+const SOLO_CARD = new URLSearchParams(String(location.search)).get('card');
+if (SOLO_CARD) document.documentElement.classList.add('solo-view');
+function lsSet(key, value) { if (SOLO_CARD) return; try { localStorage.setItem(key, value); } catch (e) { /* not persisted */ } }
+function lsRemove(key) { if (SOLO_CARD) return; try { localStorage.removeItem(key); } catch (e) { /* not persisted */ } }
 // A card's name in the saved layout (order, widths): its card id, or
 // history:<instance> for a history view. Legacy views keep their metric as ID.
 function cardKey(card) { return card.dataset.cardId || `history:${card.dataset.historyInstance || card.dataset.historyMetric}`; }
@@ -775,6 +779,7 @@ function cardVisibilityChoices() {
   return cardChoices;
 }
 function cardShown(cardId) {
+  if (cardId === SOLO_CARD) return true;
   const choice = cardVisibilityChoices()[cardId];
   if (typeof choice === 'boolean') return choice;
   return !(Array.isArray(dashboardConfig.hidden_cards) && dashboardConfig.hidden_cards.includes(cardId));

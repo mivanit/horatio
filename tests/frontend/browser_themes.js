@@ -678,6 +678,32 @@ async function main() {
     results.push({ theme, desktop, narrow, focus, states });
     console.log(`PASS ${theme}: charts, picker, focus, layout and motion`);
   }
+
+  // Ctrl-click on the width toggle opens the card alone instead of toggling.
+  activeTheme = 'single card';
+  assert.equal(await evaluate(`(() => {
+    const button = document.querySelector('[data-card-id="cpu"] .card-width-btn'), pressed = button.getAttribute('aria-pressed');
+    let opened = null; const open = window.open; window.open = url => { opened = url; };
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    window.open = open;
+    return button.getAttribute('aria-pressed') === pressed ? opened : 'width toggled';
+  })()`), '?card=cpu', 'ctrl-click opens the card alone and leaves its width');
+  const loads = pageLoads;
+  await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?card=cpu` });
+  await waitFor(() => pageLoads > loads, 'single-card document load');
+  await waitFor("typeof charts === 'object' && !document.title.endsWith('Loading...')", 'single-card config');
+  await viewport(1280, 800);
+  const solo = await evaluate(`(() => {
+    const shown = [...document.querySelectorAll('.grid > .card')].filter(card => card.offsetParent).map(cardKey);
+    const saved = localStorage.getItem('cardWidths'); lsSet('cardWidths', '{"cpu":true}');
+    const chart = document.querySelector('.solo-card .chart-container').getBoundingClientRect().height;
+    return { shown, unsaved: localStorage.getItem('cardWidths') === saved, tall: chart > innerHeight * 0.6,
+      layoutHidden: !document.getElementById('layout-controls').offsetParent, title: document.title };
+  })()`);
+  assert.deepEqual(solo.shown, ['cpu'], 'only the chosen card is shown');
+  assert(solo.unsaved && solo.tall && solo.layoutHidden, 'single card saves nothing, fills the window, hides layout controls ' + JSON.stringify(solo));
+  assert(solo.title.startsWith('CPU Usage — '), 'tab title names the card: ' + solo.title);
+  console.log('PASS single card view');
   assert.deepEqual(errors, [], 'no browser runtime or console errors');
   console.log(`PASS all ${themes.length} themes`);
 }

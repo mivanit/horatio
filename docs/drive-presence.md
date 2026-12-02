@@ -13,24 +13,45 @@ SMART remains present; its existing health alarms are separate.
 
 ## Configuration
 
-In the dashboard's `config.json`:
+In the dashboard's `config.json` (all keys optional; restart after changes):
 
 ```json
 "drive_presence": {
   "enabled": true,
-  "exclude": ["wwid:naa.example"]
+  "include": ["serial:WD Elements:WX12345"],
+  "exclude": ["model:Scratch*", "wwid:naa.example"],
+  "critical": ["path:pci-0000:00:17.0-ata-*"],
+  "bays": ["pci-0000:00:17.0-ata-3"]
 }
 ```
 
-Both settings are optional. Exclusions match exact remembered hardware IDs, not
-device names, wildcards, or display aliases. Obtain real IDs from
-`/api/storage-health` → `drive_presence.drives`. Use an exclusion for a drive that
-is intentionally detached routinely. Restart the dashboard after changes.
+A selector is an exact remembered hardware ID (`wwid:`, `serial:` or `udev:`),
+or a glob on what udev reports: `path:` (`ID_PATH`, the port or bay), `bus:`
+(`ata`, `nvme`, `scsi`, `usb`, ...) or `model:`. Find the values in
+`/api/storage-health` → `drive_presence.drives`. Kernel names such as `sda` are
+never selectors; they change between boots.
 
-Disabling or excluding monitoring preserves expectations and closes existing
-presence alarms with a policy-change event. It does not record a recovery.
-Re-enabling resumes the saved expectations. `disk_io` display filters do not
-change presence monitoring.
+- **USB drives and removable media are ignored by default**: backup disks are
+  unplugged on purpose. A USB enclosure is recognized by its bus or its path, even
+  when it passes the disk's identity through. A drive whose bus is unknown is
+  watched.
+- `include` opts drives in, and wins over everything else: `"bus:usb"` watches
+  all USB drives; an ID watches just that one.
+- `exclude` stops watching matching drives (never learned, never missing).
+- `critical` makes a matching drive's or bay's missing alarm critical instead of
+  a warning.
+- `bays` lists exact `ID_PATH` values of ports that must always hold a drive,
+  whichever drive that is. An empty bay alarms; replacing the drive in it does
+  not. Drives in a bay are still remembered by their own identity too, so a
+  drive moved out of a watched bay raises both alarms. Bay alarms are not
+  retirable; remove the bay from `bays` instead.
+
+A device of size 0 (an empty card-reader slot, empty virtual media) is not a
+drive and is skipped. Disabling, excluding or un-baying preserves expectations
+and closes existing alarms with a policy-change event, not a recovery.
+Re-enabling resumes the saved expectations. A USB drive learned by an earlier
+version is now excluded by default; include it to keep watching it. `disk_io`
+display filters do not change presence monitoring.
 
 ## Missing, returned, and retired drives
 
@@ -52,12 +73,16 @@ drive cannot be retired. If a retired drive later returns, it is learned again.
 
 ## Uncertain identity and saved state
 
-An unreadable inventory, an unidentified device, or a duplicated identity is not
-proof of absence or recovery. Horatio shows a presence-coverage warning and keeps
-existing faults unresolved. Reliable positive matches still establish presence.
-Duplicate identity evidence survives restarts so one remaining duplicate cannot
-silently stand in for the original drive. If a complete scan shows no possible
-matching device, intentional removal can still be retired.
+Alarms are cheap and configurable, so doubt stays local. A device that cannot be
+identified uniquely raises the presence-coverage warning naming it (exclude it to
+silence that), but other drives are still checked, and a remembered drive it
+might be can alarm as missing. A drive whose own identity is duplicated by
+another device or conflicts with what was recorded (a different WWID or serial)
+is held unknown with that warning instead: neither missing nor recovered.
+Duplicate identity evidence survives restarts, so one remaining duplicate cannot
+silently stand in for the original drive; exclude or retire that drive to clear
+it. Only an unreadable inventory holds every drive. If a complete scan shows no
+possible matching device, intentional removal can still be retired.
 
 Drive expectations share `logs/alarms-state.json` with alarm memory. Learning a
 new expectation forces a save. A save failure appears in the alarm persistence

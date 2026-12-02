@@ -2249,6 +2249,15 @@ a.svc-label:hover { text-decoration: underline; }
 .card-toolbar .cache-time { line-height: 26px; }
 .card-width-wide { grid-column: 1 / -1; }
 .card-width-normal { grid-column: auto; }
+
+/* One card alone (?card=<key>, config.js): every other card and the layout
+   controls go, and the card's charts grow to fill the window. */
+.solo-view .grid { grid-template-columns: minmax(0, 1fr); width: 100%; }
+.solo-view .grid > .card:not(.solo-card),
+.solo-view :is(#layout-controls, .history-controls-group, #cards-select),
+.solo-view .solo-card .card-toolbar :is(.drag-handle, .card-hide-btn, .history-close-btn, .card-width-btn, .history-btn) { display: none !important; }
+.solo-view .solo-card .chart-container:not(.history-grid-container) { height: 70vh; }
+.solo-view .grid:not(:has(.solo-card))::before { content: "This card is not on this dashboard."; color: var(--text-muted); }
 .drive-test-toggle { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .drive-test-toggle .hw-pill { border-bottom: 1px dotted currentColor; }
 .drive-test-panel[hidden] { display: none; }

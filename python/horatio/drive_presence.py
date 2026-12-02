@@ -7,6 +7,7 @@ request cannot learn a drive, recover an alarm, or retire an expectation.
 from __future__ import annotations
 
 import copy
+import fnmatch
 import hashlib
 import math
 import re
@@ -18,7 +19,7 @@ from horatio.storage import Inventory
 
 MAX_DRIVES = 4096
 CHECK_KEY = "drive/presence-check"
-MISSING_KEY = re.compile(r"drive/[0-9a-f]{64}/missing")
+MISSING_KEY = re.compile(r"drive/(?:bay/)?[0-9a-f]{64}/missing")
 
 
 def identity(value: Any) -> bool:
@@ -30,19 +31,67 @@ def identity(value: Any) -> bool:
     )
 
 
+# Selectors: an exact hardware ID (wwid:/serial:/udev:), or a glob on where and
+# what the drive is: path: (udev ID_PATH, the port or bay), bus:, model:.
+FACTS = ("path", "bus", "model")
+
+
+def selector(value: Any) -> bool:
+    if identity(value):
+        return True
+    kind, _, pattern = value.partition(":") if isinstance(value, str) else ("", "", "")
+    return (
+        kind in FACTS
+        and 0 < len(pattern) <= 1024
+        and not any(ord(c) < 32 or ord(c) == 127 for c in pattern)
+    )
+
+
 def settings(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) - {"enabled", "exclude"}:
-        raise ValueError("drive_presence accepts enabled and exclude only")
-    enabled, exclude = value.get("enabled", True), value.get("exclude", [])
-    if not isinstance(enabled, bool):
+    keys = {"enabled", "include", "exclude", "critical", "bays"}
+    if not isinstance(value, dict) or set(value) - keys:
+        raise ValueError(f"drive_presence accepts {', '.join(sorted(keys))} only")
+    if not isinstance(value.get("enabled", True), bool):
         raise ValueError("drive_presence.enabled must be boolean")
-    if (
-        not isinstance(exclude, list)
-        or len(exclude) > MAX_DRIVES
-        or any(not identity(key) for key in exclude)
-    ):
-        raise ValueError("drive_presence.exclude must list exact hardware IDs")
-    return {"enabled": enabled, "exclude": list(dict.fromkeys(exclude))}
+    result: dict[str, Any] = {"enabled": value.get("enabled", True)}
+    for key in ("include", "exclude", "critical", "bays"):
+        items = value.get(key, [])
+        valid = selector if key != "bays" else lambda v: selector(f"path:{v}")
+        if (
+            not isinstance(items, list)
+            or len(items) > MAX_DRIVES
+            or not all(isinstance(item, str) and valid(item) for item in items)
+        ):
+            raise ValueError(
+                f"drive_presence.{key} must list "
+                + (
+                    "udev ID_PATH values"
+                    if key == "bays"
+                    else "hardware IDs or path:/bus:/model: globs"
+                )
+            )
+        result[key] = list(dict.fromkeys(items))
+    return result
+
+
+def selected(selectors: list[str], ids: Any, facts: dict[str, Any]) -> bool:
+    for item in selectors:
+        kind, _, pattern = item.partition(":")
+        if kind in FACTS:
+            if facts.get(kind) and fnmatch.fnmatchcase(str(facts[kind]), pattern):
+                return True
+        elif item in ids:
+            return True
+    return False
+
+
+def watched(config: dict[str, Any], ids: Any, facts: dict[str, Any]) -> bool:
+    """include wins; otherwise exclude, then USB and removable media are ignored
+    by default (unplugged on purpose). Unknown bus is watched."""
+    if selected(config["include"], ids, facts):
+        return True
+    removable = facts.get("bus") == "usb" or facts.get("removable") is True
+    return not removable and not selected(config["exclude"], ids, facts)
 
 
 def alarm_key(key: str) -> str:
@@ -91,6 +140,13 @@ def load(value: Any) -> dict[str, Any]:
         and isinstance(value.get("issues"), list)
         and all(isinstance(issue, str) for issue in value["issues"])
         and ("observed_at" not in value or _epoch(value["observed_at"]))
+        and isinstance(value.get("bays", {}), dict)
+        and all(
+            isinstance(bay, dict)
+            and bay.get("status") in {"present", "missing", "unknown"}
+            and isinstance(bay.get("critical"), bool)
+            for bay in value.get("bays", {}).values()
+        )
     )
     if valid:
         for key, row in drives.items():
@@ -110,6 +166,10 @@ def load(value: Any) -> dict[str, Any]:
                 and len(row["aliases"]) <= 16
                 and key in row["aliases"]
                 and all(identity(alias) for alias in row["aliases"])
+                and isinstance(row.get("path", ""), str)
+                and isinstance(row.get("bus", ""), str)
+                and isinstance(row.get("removable", False), bool)
+                and isinstance(row.get("critical", False), bool)
             ):
                 valid = False
                 break
@@ -118,6 +178,11 @@ def load(value: Any) -> dict[str, Any]:
         if valid
         else blocked(value, "Saved drive registry is invalid; repair saved state")
     )
+
+
+def bay_key(path: str) -> str:
+    """Bays are config, not learned: their alarms are not retirable."""
+    return f"drive/bay/{hashlib.sha256(path.encode()).hexdigest()}/missing"
 
 
 def findings(registry: dict[str, Any] | None) -> tuple[list[dict[str, Any]], list[str]]:
@@ -139,10 +204,9 @@ def findings(registry: dict[str, Any] | None) -> tuple[list[dict[str, Any]], lis
     if registry.get("blocked"):
         return items, checked
     for key, row in registry.get("drives", {}).items():
-        status = row["status"]
-        if status in {"missing", "present"}:
+        if row["status"] in {"missing", "present"}:
             checked.append(alarm_key(key))
-        if status == "missing":
+        if row["status"] == "missing":
             last = datetime.fromtimestamp(row["last_seen"], timezone.utc).isoformat(
                 timespec="seconds"
             )
@@ -150,10 +214,29 @@ def findings(registry: dict[str, Any] | None) -> tuple[list[dict[str, Any]], lis
                 {
                     "key": alarm_key(key),
                     "text": f"Drive {key} ({row['model'] or 'unknown model'}) not seen since {last}",
-                    "severity": "warning",
+                    "severity": "critical" if row.get("critical") else "warning",
+                }
+            )
+    for path, bay in registry.get("bays", {}).items():
+        if bay["status"] in {"missing", "present"}:
+            checked.append(bay_key(path))
+        if bay["status"] == "missing":
+            items.append(
+                {
+                    "key": bay_key(path),
+                    "text": f"Drive bay {path} is empty",
+                    "severity": "critical" if bay["critical"] else "warning",
                 }
             )
     return items, checked
+
+
+def _facts(device: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "path": str(device.get("path") or "")[:256],
+        "bus": str(device.get("bus") or "")[:32],
+        "removable": device.get("removable") is True,
+    }
 
 
 def observe(
@@ -162,7 +245,13 @@ def observe(
     config: dict[str, Any],
     now: float,
 ) -> tuple[dict[str, Any], dict[str, str], bool]:
-    """New registry, policy retirements, and whether new expectations need saving."""
+    """New registry, policy retirements, and whether new expectations need saving.
+
+    Alarms are cheap and config can silence them, so doubt is local: a device
+    that cannot be identified is reported, and only a drive whose own identity is
+    duplicated or conflicting is held unknown. Only an unreadable inventory
+    holds every drive.
+    """
     registry = empty() if previous is None else load(previous)
     if registry.get("blocked"):
         return registry, {}, False
@@ -170,19 +259,24 @@ def observe(
     registry["observed_at"] = now
     registry["issues"] = []
     drives = registry["drives"]
-    excluded = set(config["exclude"])
-    retired = {
-        alarm_key(key): "monitoring_disabled"
-        if not config["enabled"]
-        else "expectation_excluded"
-        for key in drives
-        if not config["enabled"] or key in excluded
-    }
-    for key, row in drives.items():
-        row["status"] = "excluded" if alarm_key(key) in retired else "unknown"
+    old_bays = registry.get("bays", {})
     if not config["enabled"]:
+        for row in drives.values():
+            row["status"] = "excluded"
+        registry["bays"] = {}
+        retired = {alarm_key(key): "monitoring_disabled" for key in drives} | {
+            bay_key(path): "monitoring_disabled" for path in old_bays
+        }
         return registry, retired, False
 
+    def row_watched(key: str, row: dict[str, Any]) -> bool:
+        return watched(config, row["aliases"], row)
+
+    for key, row in drives.items():
+        row["status"] = "unknown" if row_watched(key, row) else "excluded"
+
+    # Size 0: an empty card-reader slot or virtual media drive, not a drive.
+    devices = [d for d in inventory.devices.values() if d.get("size_bytes") != 0]
     # Keep all candidates, including duplicate values that display IDs replaced
     # with a boot-scoped fallback. Never match an enclosure's USB serial.
     candidates = [
@@ -193,28 +287,36 @@ def observe(
                 if identity(key)
             )
         )
-        for device in inventory.devices.values()
+        for device in devices
     ]
     counts = Counter(key for keys in candidates for key in keys)
-    serial_counts = Counter(
-        device.get("serial")
-        for device in inventory.devices.values()
-        if device.get("serial")
-    )
+    serial_counts = Counter(d.get("serial") for d in devices if d.get("serial"))
     known_serial_counts = Counter(
         row.get("serial") for row in drives.values() if row.get("serial")
     )
+    # Remembered across restarts: one remaining copy of a duplicated ID must not
+    # silently stand in for the original drive. Only that drive is held.
     ambiguous = set(registry["ambiguous"]) | {
         key for key, count in counts.items() if count > 1
     }
     if len(ambiguous) > MAX_DRIVES * 3:
         return blocked(registry, "Drive identity ambiguity limit exceeded"), {}, False
     registry["ambiguous"] = sorted(ambiguous)
-    uncertain = bool(inventory.errors)
     issues = list(inventory.errors[:10])
+    held: set[str] = set()
     assigned: set[str] = set()
     learned = False
-    for device, keys in zip(inventory.devices.values(), candidates):
+    for device, keys in zip(devices, candidates):
+        name = (
+            f"{device.get('device') or '?'} ({device.get('model') or 'unknown model'})"
+        )
+        facts = {**_facts(device), "model": str(device.get("model") or "")}
+        if not watched(config, keys, facts):
+            # An ignored device's remembered expectation is excluded, not missing.
+            for key, row in drives.items():
+                if set(keys) & set(row["aliases"]):
+                    row["status"] = "excluded"
+            continue
         safe = [key for key in keys if key not in ambiguous]
         matches = [
             key for key, row in drives.items() if set(safe) & set(row["aliases"])
@@ -247,15 +349,18 @@ def observe(
                 and serial
                 and row["serial"] != serial
             ):
-                uncertain = True
+                held.add(key)
                 issues.append(
-                    "Previously recorded drive identity is ambiguous or conflicting"
+                    f"Drive {key} matches {name} only by an ambiguous or"
+                    " conflicting identity; exclude it if it was replaced"
                 )
                 continue
             assigned.add(key)
-            row["status"] = "excluded" if key in excluded else "present"
+            if row["status"] != "excluded":
+                row["status"] = "present"
             row["last_seen"] = max(row["last_seen"], now)
             row["aliases"] = list(dict.fromkeys([*row["aliases"], *safe]))[:16]
+            row.update(_facts(device))
             # A strong identity may arrive before serial metadata. Remember the
             # serial once corroborated so a later loss of WWID/model can still
             # match this expectation without inventing another drive.
@@ -270,15 +375,20 @@ def observe(
             if not row["model"]:
                 row["model"] = str(device.get("model") or "")[:256]
             continue
-        if matches or not safe or device.get("identity_errors"):
-            uncertain = True
-            issues.append("Some whole drives could not be identified uniquely")
+        if matches:
+            held.update(matches)
+            issues.append(f"{name} matches more than one remembered drive")
+            continue
+        if not safe or device.get("identity_errors"):
+            issues.append(
+                f"{name} has no unique hardware identity and is not tracked;"
+                " exclude it by path:, bus: or model: to silence this"
+            )
             continue
         # A candidate with a stronger ID but the same aliases matched above, so
         # the original expectation and history identity remain unchanged.
         key = safe[0]
         if len(drives) >= MAX_DRIVES:
-            uncertain = True
             issues.append(
                 "Drive expectation limit reached; new drives are not remembered"
             )
@@ -289,16 +399,41 @@ def observe(
             "aliases": safe[:16],
             "first_seen": now,
             "last_seen": now,
-            "status": "excluded" if key in excluded else "present",
+            "status": "present",
+            **_facts(device),
         }
         assigned.add(key)
         learned = True
     for key, row in drives.items():
-        if row["status"] == "unknown":
-            if not uncertain:
-                row["status"] = "missing"
-            elif key in ambiguous:
-                issues.append("Previously recorded drive identity is ambiguous")
+        row["critical"] = selected(config["critical"], row["aliases"], row)
+        if row["status"] != "unknown":
+            continue
+        if set(row["aliases"]) & ambiguous:
+            held.add(key)
+            issues.append(f"Drive {key} has an identity another device shares")
+        if key not in held and not inventory.errors:
+            row["status"] = "missing"
+    paths = {d.get("path") for d in devices if d.get("path")}
+    registry["bays"] = {
+        path: {
+            "status": "unknown"
+            if inventory.errors
+            else "present"
+            if path in paths
+            else "missing",
+            "critical": selected(config["critical"], [], {"path": path}),
+        }
+        for path in config["bays"]
+    }
+    retired = {
+        alarm_key(key): "expectation_excluded"
+        for key, row in drives.items()
+        if row["status"] == "excluded"
+    } | {
+        bay_key(path): "expectation_excluded"
+        for path in old_bays
+        if path not in registry["bays"]
+    }
     registry["issues"] = list(dict.fromkeys(issues))[:10]
     return registry, retired, learned
 
@@ -321,17 +456,17 @@ def summary(registry: dict[str, Any] | None) -> dict[str, Any]:
     if registry.get("blocked"):
         return {"status": "error", "error": registry["blocked"], "drives": []}
     return {
-        "status": "error"
-        if registry.get("blocked")
-        else "disabled"
+        "status": "disabled"
         if not registry.get("enabled")
         else "partial"
         if registry.get("issues")
         else "ok",
         "observed_at": registry.get("observed_at"),
-        "error": registry.get("blocked"),
         "issues": registry.get("issues", []),
         "drives": [
             {"id": key, **row} for key, row in registry.get("drives", {}).items()
+        ],
+        "bays": [
+            {"path": path, **bay} for path, bay in registry.get("bays", {}).items()
         ],
     }
