@@ -95,6 +95,25 @@ async function main() {
     await settle();
   };
   const media = features => command('Emulation.setEmulatedMedia', { features });
+  const checkProcesses = async label => {
+    await waitFor("document.querySelector('#processes-table tbody tr')", 'process rows');
+    const result = await evaluate(`(() => {
+      const box = document.getElementById('processes-table'), row = box.querySelector('tbody tr');
+      row.cells[3].textContent = '1023.9 MiB'; row.cells[4].textContent = '1023.9 GiB';
+      row.cells[2].textContent = '6400.0%';
+      const bad = [...row.querySelectorAll('.num-cell')].filter(cell => {
+        const style = getComputedStyle(cell), range = document.createRange();
+        range.selectNodeContents(cell);
+        return style.whiteSpace !== 'nowrap' || range.getBoundingClientRect().width > cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 1;
+      }).map(cell => cell.textContent);
+      box.scrollLeft = box.scrollWidth;
+      const reachable = row.lastElementChild.getBoundingClientRect().right <= box.getBoundingClientRect().right + 1;
+      box.scrollLeft = 0;
+      return {bad, reachable, pathWidth: row.cells[1].clientWidth, page: document.documentElement.scrollWidth, viewport: innerWidth};
+    })()`);
+    assert.deepEqual(result.bad, [], label + ': process numbers fit without wrapping');
+    assert(result.reachable && result.pathWidth >= 120 && result.page <= result.viewport, label + ': process columns stay usable inside card scrolling');
+  };
   const closePicker = () => evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))");
   const press = async key => {
     // Native button activation needs Chromium's Enter key code, not only the
@@ -551,6 +570,7 @@ async function main() {
     await evaluate("document.activeElement.blur(); document.querySelector('.grid').prepend(historyCards.get('cpu').card); window.scrollTo(0, 0)");
     await settle();
     const desktop = await layout();
+    await checkProcesses(theme + ' desktop');
     checkLayout(desktop, theme + ' desktop');
     await capture(theme + '-desktop');
     await viewport(420, 900);
@@ -560,6 +580,7 @@ async function main() {
     // Cover a small phone and the tablet grid, not just a generous phone width.
     for (const [width, height] of [[360, 740], [768, 1024], [1024, 900]]) {
       await viewport(width, height);
+      await checkProcesses(`${theme} ${width}px`);
       checkLayout(await layout(), `${theme} ${width}px`);
       if (width === 1024) {
         assert.equal(await evaluate("getComputedStyle(document.querySelector('.grid')).gridTemplateColumns.split(' ').length"), 2, theme + ': tablet caps columns at two');

@@ -273,6 +273,36 @@ Reload the dashboard after changing `power_components`.
 
 ## Sensors
 
+### Voltage display
+
+Dashboard `config.json` supports display-only voltage selection and labels:
+
+```json
+"voltage": {
+  "include": ["ipmi:*", "hwmon:*"],
+  "exclude": ["Aux input"],
+  "labels": {"ipmi:10.1:60h": "PSU input"}
+}
+```
+
+Rules match the normalized ID, `selector`, or original label, case-sensitively.
+`*` matches any text and `?` one character; other characters are literal.
+Omitting `include` shows all channels; `include: []` shows none. Exclusions win.
+The first matching label wins and overrides `sensor_labels` for voltage. These
+rules apply to the live card and history charts after a page reload; they do not
+change recorded data, polling, or alarms. Use actual selectors from the API or
+reading hover details instead of the illustrative selector above.
+
+Explicit discrete status flags are grouped into one count. A numeric sensor
+without a reading still appears individually as unavailable. Grouping flags does
+not add new alarm rules: BMC status and SEL checks continue independently.
+IPMI's generic digital state (event/reading type `03h`) distinguishes asserted
+from deasserted, not healthy from faulty. A model-specific meaning is needed
+before treating a power-good flag as an alarm; see the
+[IPMI generic event table](https://www.intel.com/content/dam/www/public/us/en/documents/product-briefs/platform-event-trap.pdf#page=11).
+Per-table polling settings belong in the separate collector config
+`/etc/horatio/config.json`; see [collector configuration](../collector/README.md#config-etchoratioconfigjson).
+
 ### Labels and temperature limits
 
 `sensor_labels` gives display names to temperature, fan, and power sensors, for

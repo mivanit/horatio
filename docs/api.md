@@ -180,6 +180,16 @@ time on hover; a recorder need not coincide with the short-lived polled snapshot
 to retain the evidence. Failed reads remain null. Disabling BMC voltage does not
 disable hwmon.
 
+The same fields are provided with `fan_`, `temperature_`, and `current_`
+prefixes, each defaulting to 60 seconds. Their row arrays remain `fans`, `temps`,
+and `power`. `<table>_scheduled_at` is the collector start time used to schedule
+the next read; `<table>_observed_at` is the actual table attempt time. All BMC
+normalized readings carry their own `observed_at` and `retained` fields. RAPL
+power remains fresh and independent when BMC current polling is cached or off.
+Voltage rows with explicit `State Asserted`/`State Deasserted` text have
+`kind: "discrete"`; grouping them in the UI changes neither alarms nor storage.
+Voltage descriptors also expose `selector` for display configuration.
+
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,
 respectively). Stale snapshots provide no normalized readings. Compatibility

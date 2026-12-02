@@ -1496,6 +1496,23 @@ function testVoltageReadings() {
   assert.equal(context.statuses.voltage, true);
   context.renderVoltageReadings([], {hwmon: false, bmc: false});
   assert.equal(context.statuses.voltage, true, 'an unobserved unavailable source does not fail a hidden card');
+  const configured = [
+    {id: 'rail', selector: 'ipmi:7.1:60h', metric: 'voltage', source: 'bmc', label: 'Rail', value: null},
+    {id: 'flag', metric: 'voltage', source: 'bmc', label: 'VCORE PG', kind: 'discrete', value: null},
+    {id: 'hidden', metric: 'voltage', source: 'bmc', label: 'Aux', value: 3.3},
+  ];
+  context.dashboardConfig.voltage = {exclude: ['Aux'], labels: {'ipmi:*': 'PSU input'}};
+  context.renderVoltageReadings(configured, {hwmon: true, bmc: true});
+  let configuredHtml = context.elements.get('voltage-readings').innerHTML;
+  assert(configuredHtml.includes('PSU input') && configuredHtml.includes('-- V'), 'unreadable numeric rail remains individually visible');
+  assert(configuredHtml.includes('Status flags') && !configuredHtml.includes('3.300 V'), 'flags are grouped and excludes are display-only');
+  assert.equal(configured[0].label, 'Rail', 'display configuration never rewrites input evidence');
+  context.dashboardConfig.voltage.include = [];
+  context.renderVoltageReadings(configured, {hwmon: true, bmc: true});
+  assert.equal(context.elements.get('voltage-card').style.display, 'none');
+  delete context.dashboardConfig.voltage;
+  assert(context.voltagePatternMatches('[channel]*', {id: '[channel]123'}), 'literal bracket identities are not regex syntax');
+  assert(!context.voltagePatternMatches('[channel]*', {id: 'c123'}));
   for (const identity of [{id: 'duplicate'}, {key: false}, {id: 'observation', identity_scope: 'observation'}]) {
     const duplicate = [1, 5].map(value => ({...identity, source: 'hwmon', label: 'Input', value, unit: 'V'}));
     context.renderVoltageReadings(duplicate, {hwmon: true});
@@ -1584,6 +1601,13 @@ function testPowerFromHwmonAndTotals() {
   evaluate(context,
     between(config, 'const CORE_TEMP_LABEL', 'function formatTimeAgo') +
     'function tickTemps() {' + between(app, "  guard('temps',", "  guard('load',") + '}');
+  const retainedTotal = {source: 'bmc', label: 'Total', role: 'total', value: 300, retained: true};
+  const freshCpu = {source: 'rapl', label: 'CPU 0', role: 'reading', value: 100};
+  context.renderPowerReadings([retainedTotal, freshCpu]);
+  assert(!context.elements.get('power-bar').innerHTML.includes('Other / unattributed'), 'cached total cannot form a current breakdown with fresh CPU readings');
+  retainedTotal.retained = false;
+  context.renderPowerReadings([retainedTotal, freshCpu]);
+  assert(context.elements.get('power-bar').innerHTML.includes('Other / unattributed'), 'fresh total and components still form a breakdown');
   context.sensors = { ok: true, data: [
     { type: 'power', label: 'CPU (est.)', value: 64, total: false },
     { type: 'fan_speed', label: 'f71889ed fan1', value: 1600 },
@@ -3221,6 +3245,12 @@ async function testPowerHistoryPerRecord() {
   assert.equal(vd.pointStyle({dataIndex: 0}), 'triangle');
   const voltageTip = vc.options.plugins.tooltip.callbacks.afterLabel({dataset: vd, dataIndex: 1});
   assert(voltageTip.includes('Last known reading: ' + new Date('2026-12-01T12:00:00Z').toLocaleString()), 'tooltip uses the observation time, not the history record time');
+  context.dashboardConfig.voltage = {include: ['rail'], labels: {rail: 'PSU input'}};
+  const filteredVoltage = context.createHistoryChart('canvas', 'voltage', [voltageRecord(1, 12, true)]);
+  assert.equal(filteredVoltage.data.datasets[0].label, 'PSU input');
+  context.dashboardConfig.voltage.exclude = ['rail'];
+  assert.deepEqual(plain(context.extractHistoryValue(voltageRecord(1, 12, true), 'voltage')), {});
+  delete context.dashboardConfig.voltage;
 
   context.HISTORY_METRICS.containers = {perDevice: true, fieldSelect: [{key: 'cpu_percent', unit: '%'}, {key: 'memory_gib', unit: ' GiB'}]};
   evaluate(context, between(app, 'function containerHistoryTooLarge', 'async function loadHistoryData'));

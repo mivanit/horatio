@@ -950,7 +950,7 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     if (!grouped.has(source)) grouped.set(source, []);
     grouped.get(source).push(row);
   }
-  const rows = [];
+  let rows = [];
   let incomplete = false;
   for (const source of new Set([...Object.keys(sourceStatus), ...lastVoltageRows.keys(), ...grouped.keys()])) {
     if (sourceStatus[source] === false) {
@@ -987,19 +987,23 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     }
   }
   const content = document.getElementById('voltage-readings');
-  card.style.display = rows.length ? '' : 'none';
+  rows = rows.filter(voltageVisible);
+  incomplete = rows.some(row => sourceStatus[row.source || 'hwmon'] === false);
+  const flags = rows.filter(row => row.kind === 'discrete' && !Number.isFinite(row.value));
+  rows = rows.filter(row => !flags.includes(row));
+  card.style.display = rows.length || flags.length ? '' : 'none';
   const valid = rows.filter(row => Number.isFinite(row.value));
   document.getElementById('voltage-value').textContent = rows.length
-    ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : '--';
+    ? `${valid.length === rows.length ? rows.length : `${valid.length} / ${rows.length}`} sensor${rows.length === 1 ? '' : 's'}` : flags.length ? `${flags.length} status flags` : '--';
   setHtml(content, rows.map(row => {
     const detail = [row.source, row.selector || row.id,
-      Number.isFinite(row.observed_at) ? `Read ${new Date(row.observed_at * 1000).toLocaleString()}${row.retained ? ' (cached)' : ''}` : null,
+      measurementReadNote(row),
       row.identity_scope === 'observation' || row.key === false ? 'Live only: sensor identity unavailable for history' : null,
     ].filter(Boolean).join(' · ');
     return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
       + `<dd title="${escapeHtml(detail)}">${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
-  }).join(''));
-  updateCardNoData('voltage', rows.length ? !incomplete && valid.length > 0 : true);
+  }).join('') + (flags.length ? `<div><dt title="${escapeHtml(flags.map(measurementDisplayLabel).join(', '))}">Status flags</dt><dd>${flags.length}</dd></div>` : ''));
+  updateCardNoData('voltage', rows.length || flags.length ? !incomplete && (valid.length > 0 || flags.length > 0) : true);
 }
 
 function renderPowerReadings(rows) {
@@ -1013,7 +1017,7 @@ function renderPowerReadings(rows) {
   let parts = powerComponents(rows);
   const componentWatts = parts.reduce((sum, row) => sum + row.value, 0);
   // Inconsistent/overlapping samples cannot be shown as a measured breakdown.
-  if (total) parts = componentWatts > total.value ? [total]
+  if (total) parts = total.retained || parts.some(row => row.retained) || componentWatts > total.value ? [total]
     : [...parts, { label: 'Other / unattributed', value: total.value - componentWatts }];
   const shownWatts = total ? total.value : componentWatts;
   const max = Math.max(thresholds.power_max_watts || Math.max(psu || 0, shownWatts, 50) * 1.1, shownWatts);
@@ -1027,7 +1031,7 @@ function renderPowerReadings(rows) {
     `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
   ).join('') + '</div>');
   setHtml(document.getElementById('power-readings'), rows.map(row => {
-    const detail = [powerComponentSelector(row), row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading'].filter(Boolean).join(' · ');
+    const detail = [powerComponentSelector(row), row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading', measurementReadNote(row)].filter(Boolean).join(' · ');
     return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(measurementDisplayLabel(row))}</span><span>${Number.isFinite(row.value) ? row.value.toFixed(0) : '--'} W</span></div><div class="mail-muted">${escapeHtml(detail)}</div></div>`;
   }).join('') + (total && componentWatts > total.value ? '<p>Component readings exceed the whole-machine meter; showing that meter alone.</p>' : ''));
   const value = document.getElementById('power-value');
@@ -1035,7 +1039,7 @@ function renderPowerReadings(rows) {
     : parts.length ? `≥ ${Math.floor(componentWatts)} W` : 'Total unavailable';
   const warningWatts = powerWarningWatts(rows, total);
   const over = psu && warningWatts >= psu * warning;
-  value.title = !total && psu && parts.length ? `PSU warning uses selected components: at least ${Math.floor(warningWatts)} W` : '';
+  value.title = total ? measurementReadNote(total) : psu && parts.length ? `PSU warning uses selected components: at least ${Math.floor(warningWatts)} W` : '';
   value.className = 'value' + (over ? ' text-warning' : '');
   updateCardWarning('power', over ? 1 : 0, 0);
   updateCardNoData('power', rows.some(row => Number.isFinite(row.value)));

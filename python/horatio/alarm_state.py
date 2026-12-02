@@ -719,6 +719,7 @@ def observe_alarms(
     unchanged: Collection[str] = (),
     held_since: float | None = None,
     retained_checked: Sequence[str] | None = None,
+    retained_observations: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Take in one new snapshot of one source (``ts`` is when it was taken):
     update ``memory[source]`` and return the log lines for what changed.
@@ -753,7 +754,20 @@ def observe_alarms(
         latch=latch_patterns(source),
     )
     retained_events: list[dict[str, Any]] = []
+    observations = list(retained_observations)
     if held_since is not None:
+        observations.append(
+            {
+                "ts": held_since,
+                "prefixes": unchanged,
+                "items": items,
+                "checked": retained_checked,
+            }
+        )
+    for observation in observations:
+        held_since = observation["ts"]
+        prefixes = observation["prefixes"]
+        retained_checked = observation["checked"]
         # The server may have been away when this table was read. The caller
         # supplies retained findings and coverage once per observation timestamp.
         # A missed failed/absent channel must break its recovery streak. Even
@@ -761,16 +775,16 @@ def observe_alarms(
         # occurrence; use its original observation time for that evidence.
         retained = [
             item
-            for item in items
+            for item in observation["items"]
             if isinstance(item, dict)
             and isinstance(item.get("key"), str)
-            and any(item["key"].startswith(prefix) for prefix in unchanged)
+            and any(item["key"].startswith(prefix) for prefix in prefixes)
         ]
         if retained or retained_checked is not None:
             previous = {
                 key: entry
                 for key, entry in alarms.items()
-                if any(key.startswith(prefix) for prefix in unchanged)
+                if any(key.startswith(prefix) for prefix in prefixes)
             }
             caught_up, caught_up_events = track_alarms(
                 previous if seen is not None else None,
@@ -785,7 +799,7 @@ def observe_alarms(
                 key: entry for key, entry in alarms.items() if key not in previous
             }
             alarms.update(caught_up)
-            retained_events = [
+            retained_events += [
                 {"timestamp": _iso(held_since), "source": source, **event}
                 for event in caught_up_events
             ]
@@ -794,7 +808,7 @@ def observe_alarms(
         # as unchecked instead of dropping them from the current alarm view.
         for key, entry in list(alarms.items()):
             if "cleared_at" not in entry and any(
-                key.startswith(prefix) for prefix in unchanged
+                key.startswith(prefix) for prefix in prefixes
             ):
                 alarms[key] = {
                     **entry,
@@ -869,8 +883,12 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
                     else {}
                 ),
                 **(
-                    {"voltage_observed_at": seen["voltage_observed_at"]}
-                    if source == "sensors" and _epoch(seen.get("voltage_observed_at"))
+                    {
+                        f"{table}_observed_at": seen[f"{table}_observed_at"]
+                        for table in ("fan", "temperature", "current", "voltage")
+                        if _epoch(seen.get(f"{table}_observed_at"))
+                    }
+                    if source == "sensors"
                     else {}
                 ),
             }

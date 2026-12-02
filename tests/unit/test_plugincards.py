@@ -611,10 +611,12 @@ def test_run_script_stops_reading_a_stderr_flood(tmp_path: Path) -> None:
     assert got.kind == "timeout"
     assert len(got.stderr) == 2048
     assert time.process_time() - cpu < 0.5
+    # Stay below the 64 KiB read budget. A larger write only completed when
+    # spare kernel pipe capacity held the remainder after reads were paused.
     noisy = write_script(
         tmp_path,
         "noisy.py",
-        "import sys\nsys.stderr.write('e' * 100_000)\nsys.stderr.flush()\nprint('{}')\n",
+        "import sys\nsys.stderr.write('e' * 32_768)\nsys.stderr.flush()\nprint('{}')\n",
     )
     got = run([sys.executable, "-I", str(noisy)], tmp_path)
     assert (got.kind, got.exit_code, got.stdout) == (None, 0, b"{}\n")

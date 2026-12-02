@@ -74,6 +74,7 @@
     "ping_ms": 100
   },
   "sensor_labels": {},
+  "voltage": { "exclude": [], "labels": {} },
   "temp_thresholds": {},
   "fans": {},
   "zfs_pools": []

@@ -795,7 +795,7 @@ async function fetchDataOnce() {
     }
     charts.temps._cores = cores;
     charts.temps._coreBandIndex = temps.findIndex(t => t.coreBand);
-    charts.temps._sensorDetails = temps.map(t => [t.source, t.id || t.label].filter(Boolean).join(' · '));
+    charts.temps._sensorDetails = temps.map(t => [t.source, t.id || t.label, measurementReadNote(t)].filter(Boolean).join(' · '));
     const hi = t => Array.isArray(t.value) ? t.value[1] : (t.value || 0);   // the reading that colours and warns
 
     // Temperatures chart
@@ -836,7 +836,7 @@ async function fetchDataOnce() {
       // exactly one, measured against its own axis.
       const pct = f => f.unit === '%';
       charts.fans.data.labels = fans.map(measurementDisplayLabel);
-      charts.fans._sensorDetails = fans.map(f => `${f.id || f.label} · ${f.unit === '%' ? '%' : 'RPM'}`);
+      charts.fans._sensorDetails = fans.map(f => [f.id || f.label, f.unit === '%' ? '%' : 'RPM', measurementReadNote(f)].filter(Boolean).join(' · '));
       charts.fans.data.datasets[0].data = fans.map(f => pct(f) ? null : f.value || 0);
       charts.fans.data.datasets[1].data = fans.map(f => pct(f) ? f.value : null);
       charts.fans.options.scales.y1.display = fans.some(pct);

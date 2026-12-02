@@ -87,24 +87,26 @@ it survives re-installs. Keys:
 | `journal_ignore` | list of regexes; an error-level journal line matching one (anywhere in the line, unit name included) is not counted. For noise particular to this box, e.g. `"NVRM: loading NVIDIA UNIX"`, which that driver logs at error level on every boot. An invalid pattern is skipped with an `info` note |
 | `smart_timeout_s` | seconds each drive's `smartctl` may take in the 15-min run (default 60). Drives are read one at a time; each timeout is also bounded by the remaining capture budget (see below) |
 | `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Each call also shares the sensors capture budget, leaving time to publish failures |
-| `bmc_tables.voltage` | `{"every_s": 900}` by default; any positive number of seconds, or `false` to disable BMC voltage reads. Checked on the next 60-second timer run; no restart needed. Only voltage currently supports this setting. This does not disable independent hwmon voltage reads or alarms |
+| `bmc_tables` | Per-table interval objects or `false` to disable: `fan`, `temperature`, `current` default to `{"every_s": 60}`; `voltage` defaults to `{"every_s": 900}`. Intervals must be positive seconds; the 60-second timer determines actual read opportunities. Changes apply on the next run without a restart. Independent hwmon, RAPL and GPU reads/alarms remain enabled |
 | `fan_rpm_alarm_above` | alarm when any fan exceeds this RPM; `null` = off |
 | `gpu_temp_alarm_margin_c` | alarm when a GPU's core or memory temperature is within this many °C of the driver's max operating temperature for it (including the relative GPU T.Limit reading on newer cards). If neither core limit is usable, use the reported core slowdown temperature with the same margin; never substitute a core limit for memory. Absent = 3, `null` = off (the slowdown, ECC and retired-page GPU alarms stay on) |
 | `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; grace starts when Horatio observes the configured timer, not when the host boots. Trigger age uses the observation completion clock; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
 
-Voltage keeps its last table and attempt time in `sensors.json` between reads.
+Each BMC table keeps its last rows and attempt time in `sensors.json` between reads.
 Failures also wait the configured interval before retrying. The first run, reboot,
-changed interval, re-enabling, or a clock moving behind the last attempt forces a
-new read. Invalid voltage settings stop the sensors run before hardware reads;
+changed interval, re-enabling, changed fan ceiling, or a clock moving behind the last attempt forces a
+new read. Invalid BMC table settings stop the sensors run before hardware reads;
 the journal records the configuration error and the previous snapshot ages out.
-Scheduled skips hold existing voltage alarms and preserve recovery progress;
+Scheduled skips hold existing table alarms and preserve recovery progress;
 only actual checks count toward recovery. Disabling leaves unresolved faults
-unchecked, subject to the normal held-alarm policy. The Voltage card hides when
-there are no other voltage sources; hover a reading for its read time. Cached
+unchecked, subject to the normal held-alarm policy. Cards hide when no other source supplies readings; hover a reading for its read time. Cached
 values remain visible live and in history with their original read time; dashed
 history segments and hover text identify retained evidence. Failed reads leave
-gaps. The slower default reduces BMC traffic; it also delays
-detecting voltage changes by up to the configured interval plus timer alignment.
+gaps. Slower polling reduces BMC traffic but delays detecting changes by up to the
+configured interval plus timer alignment. Scheduling uses the collector start
+time; the observation timestamp is when that table was actually attempted.
+The default 60-second tables remain due every timer cycle even when earlier
+reads take several seconds. Cached BMC current rows never cache RAPL values.
 `ipmi_timeout_s` applies to these SDR calls, not the slow collector's SEL read.
 
 A missing file uses built-in defaults (the shipped fault phrases, an empty defect baseline, no

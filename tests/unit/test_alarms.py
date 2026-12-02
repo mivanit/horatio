@@ -1546,3 +1546,64 @@ def test_missed_voltage_check_consumes_coverage_once(
         ts=6400, checked=[key, capture], voltage_polled=True, voltage_observed_at=6400
     )
     assert key not in track()
+
+
+def test_bmc_tables_track_independent_observations_and_hold_fan_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from horatio import alarm_state, alarms, system
+
+    keys = {
+        "fan": ["bmc/fan/Fan@7.1", "fans/ceiling/Fan@7.1"],
+        "temperature": ["bmc/temp/Temp@3.1"],
+        "current": ["bmc/power/Pwr@7.1"],
+        "voltage": ["bmc/voltage/ipmi:7.1:60h"],
+    }
+    current = snapshot(1300, [], [])
+    for index, (table, table_keys) in enumerate(keys.items()):
+        current.update(
+            {
+                f"{table}_status": "ok",
+                f"{table}_polled": False,
+                f"{table}_observed_at": 1000 + index * 60,
+                f"{table}_alarm_items": [item(k) for k in table_keys],
+                f"{table}_checked": table_keys,
+            }
+        )
+    monkeypatch.setattr(
+        system,
+        "_get_storage_health",
+        lambda path=system.STATE_PATH, stale=0: (
+            current if path == system.SENSORS_PATH else {"status": "missing"}
+        ),
+    )
+    monkeypatch.setattr(
+        alarms, "_server_findings_or_none", lambda: {"alarm_items": [], "checked": []}
+    )
+    asyncio.run(alarms.track_alarms_once())
+    for index, (table, table_keys) in enumerate(keys.items()):
+        for key in table_keys:
+            assert (
+                alarm_state._alarm_memory["sensors"]["alarms"][key]["unchecked_since"]
+                == 1000 + index * 60
+            )
+    saved = alarm_state._load_alarm_memory()["sensors"]
+    assert all(
+        saved[f"{table}_observed_at"] == current[f"{table}_observed_at"]
+        for table in keys
+    )
+    # Fresh fan checks clear only fan alarms; all three other tables are held.
+    for ts in (1400, 1460, 1520):
+        current.update(ts=ts, checked=keys["fan"], fan_polled=True, fan_observed_at=ts)
+        asyncio.run(alarms.track_alarms_once())
+    held = alarm_state._alarm_memory["sensors"]["alarms"]
+    assert set(held) == {
+        key for table, group in keys.items() if table != "fan" for key in group
+    }
+    assert all(
+        row["unchecked_since"] == current[f"{table}_observed_at"]
+        for table, group in keys.items()
+        if table != "fan"
+        for key in group
+        for row in [held[key]]
+    )

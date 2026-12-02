@@ -510,3 +510,25 @@ def test_cached_voltage_history_keeps_evidence_and_its_original_read_time() -> N
     ) == [12.0]
     snapshot["voltage_status"] = "disabled"
     assert measurements.collector(snapshot, "boot") == []
+
+
+def test_bmc_table_metadata_does_not_age_or_disable_rapl() -> None:
+    from horatio import measurements
+
+    snapshot = {
+        "status": "ok",
+        "ts": 1000,
+        "current_status": "ok",
+        "current_polled": False,
+        "current_observed_at": 100,
+        "power": [
+            {"name": "Pwr Consumption", "entity": "7.1", "value": 300, "unit": "W"},
+            {"name": "CPU 0", "entity": "rapl", "value": 10, "unit": "W"},
+        ],
+    }
+    rows = measurements.collector(snapshot, "boot")
+    assert [
+        (r["source"], r["observed_at"], r.get("retained", False)) for r in rows
+    ] == [("bmc", 100, True), ("rapl", 1000, False)]
+    snapshot["current_status"] = "disabled"
+    assert [r["source"] for r in measurements.collector(snapshot, "boot")] == ["rapl"]

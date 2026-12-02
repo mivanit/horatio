@@ -445,8 +445,7 @@ function tempsChartConfig() {
       const c = ctx.chart._cores;
       if (c && ctx.dataIndex === ctx.chart._coreBandIndex) return `min ${c.min} · median ${c.median} · mean ${c.mean} · max ${c.max} °C (${c.n} cores)`;
       return ctx.parsed.y.toFixed(0) + '°C';
-    }, afterLabel: ctx => ctx.chart.data.labels.filter(label => label === ctx.label).length > 1
-      ? ctx.chart._sensorDetails?.[ctx.dataIndex] || '' : '' } },
+    }, afterLabel: ctx => ctx.chart._sensorDetails?.[ctx.dataIndex] || '' } },
     xAxis: CHART_X_AXIS_BAR,
     yAxis: makeYAxis({ max: 100, stepSize: 25, tickFormat: (v) => v + '°C' })
   });
@@ -466,8 +465,7 @@ function fansChartConfig() {
     ] },
     tooltip: { displayColors: false, filter: (item) => item.parsed.y != null, callbacks: {
       label: (ctx) => ctx.parsed.y.toFixed(0) + (ctx.datasetIndex === 1 ? '% of max' : ' RPM'),
-      afterLabel: (ctx) => ctx.chart.data.labels.filter(label => label === ctx.label).length > 1
-        ? ctx.chart._sensorDetails?.[ctx.dataIndex] || '' : '' } },
+      afterLabel: (ctx) => ctx.chart._sensorDetails?.[ctx.dataIndex] || '' } },
     xAxis: CHART_X_AXIS_BAR,
     // Not axisNumber: fans run in the low thousands, where it writes "1,500".
     yAxis: makeYAxis({ tickFormat: (v) => v >= 1000 ? (v/1000).toFixed(1) + 'k' : v })
@@ -516,11 +514,11 @@ function sensorReadingDescriptor(key) {
 // Normalized history keys occupy a separate namespace from every legacy label.
 function sensorRecordEntries(record, metric) {
   if (record.sensor_schema === 1) return Object.entries(record[metric] || {}).map(([id, value]) => ({
-    kind: 'sensor', ...record.sensor_meta?.[metric]?.[id], id, key: '\0reading:' + JSON.stringify(id), value,
+    kind: 'sensor', ...record.sensor_meta?.[metric]?.[id], id, metric, key: '\0reading:' + JSON.stringify(id), value,
     label: record.sensor_meta?.[metric]?.[id]?.label || 'Unknown sensor',
   }));
   const entries = Object.entries(record[metric] || {}).map(([id, value]) => ({
-    id, key: sensorReadingKey(id), label: id, value, source: 'legacy',
+    id, metric, key: sensorReadingKey(id), label: id, value, source: 'legacy',
     unit: metric === 'temps' ? 'C' : metric === 'power' ? 'W' : metric === 'voltage' ? 'V' : 'RPM', legacy: true,
   }));
   if (metric === 'fans') entries.push(...Object.entries(record.gpu_fans || {}).map(([id, value]) => ({
@@ -528,10 +526,31 @@ function sensorRecordEntries(record, metric) {
   })));
   return entries;
 }
+// Display rules never change collection, history storage, or alarm coverage.
+function voltagePatternMatches(pattern, row) {
+  if (typeof pattern !== 'string') return false;
+  const re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+  return [row.id, row.selector, row.label].some(value => typeof value === 'string' && re.test(value));
+}
+function voltageVisible(row) {
+  const rules = dashboardConfig.voltage || {};
+  const matches = list => Array.isArray(list) && list.some(pattern => voltagePatternMatches(pattern, row));
+  return (!Array.isArray(rules.include) || matches(rules.include)) && !matches(rules.exclude);
+}
 function measurementDisplayLabel(row) {
+  if (row.metric === 'voltage') {
+    const labels = dashboardConfig.voltage?.labels;
+    const label = labels && Object.entries(labels).find(([pattern, label]) =>
+      typeof label === 'string' && voltagePatternMatches(pattern, row))?.[1];
+    if (label) return label;
+  }
   const alias = [row.id, row.selector, row.label].filter(Boolean).flatMap(key =>
     [dashboardConfig.sensor_labels?.[key], dashboardConfig.temp_labels?.[key]]).find(v => typeof v === 'string' && v);
   return alias || row.label;
+}
+function measurementReadNote(row) {
+  return Number.isFinite(row.observed_at)
+    ? `Read ${new Date(row.observed_at * 1000).toLocaleString()}${row.retained ? ' (cached)' : ''}` : '';
 }
 function measurementTempLimit(row) {
   const limits = dashboardConfig.temp_thresholds;

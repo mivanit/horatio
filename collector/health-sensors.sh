@@ -73,7 +73,7 @@ bounded_timeout() {
 # the remaining budget so the timeout sidecar is published before systemd's
 # TimeoutStartSec=2min. A missing key or a value that is not
 # a positive number means the default; malformed JSON crashes the python stage below.
-# Voltage schedule: reuse only this boot's complete snapshot. Failed attempts
+# BMC table schedules: reuse only this boot's complete snapshot. Failed attempts
 # also wait their interval, avoiding a retry storm against an overloaded BMC.
 python3 - "$tmp" "$OUT" <<'PLAN' || exit 1
 import json, math, os, sys
@@ -86,11 +86,6 @@ except FileNotFoundError:
 tables = config.get("bmc_tables", {})
 if not isinstance(tables, dict):
     raise ValueError("bmc_tables must be an object")
-setting = tables.get("voltage", {"every_s": 900})
-every = setting.get("every_s", 900) if isinstance(setting, dict) else None
-if setting is not False and (not isinstance(setting, dict) or isinstance(every, bool)
-        or not isinstance(every, (int, float)) or not math.isfinite(every) or every <= 0):
-    raise ValueError("bmc_tables.voltage must be false or an object with positive every_s")
 try:
     boot = Path(os.environ.get("HEALTH_BOOT_ID", "/proc/sys/kernel/random/boot_id")).read_text().strip()
 except OSError:
@@ -102,18 +97,29 @@ except (OSError, ValueError):
 if not isinstance(previous, dict):
     previous = {}
 now = int((stage / "capture-start").read_text())
-observed = previous.get("voltage_observed_at")
-valid = (boot and previous.get("boot_id") == boot and previous.get("schema") == 1
-         and isinstance(observed, (int, float)) and not isinstance(observed, bool)
-         and 0 < observed <= now and previous.get("voltage_status") in ("ok", "error")
-         and isinstance(previous.get("voltage"), list)
-         and all(isinstance(row, dict) for row in previous["voltage"]))
-mode = "disabled" if setting is False else "cached" if (
-    valid and previous.get("voltage_every_s") == every and now - observed < every
-) else "poll"
-plan = {"mode": mode, "every_s": every, "previous": previous if mode == "cached" else {}}
-(stage / "voltage-plan.json").write_text(json.dumps(plan))
-(stage / "voltage-mode").write_text(mode)
+for table, field, default in (("fan", "fans", 60), ("temperature", "temps", 60),
+                              ("current", "power", 60), ("voltage", "voltage", 900)):
+    setting = tables.get(table, {"every_s": default})
+    every = setting.get("every_s", default) if isinstance(setting, dict) else None
+    if setting is not False and (not isinstance(setting, dict) or isinstance(every, bool)
+            or not isinstance(every, (int, float)) or not math.isfinite(every) or every <= 0):
+        raise ValueError(f"bmc_tables.{table} must be false or an object with positive every_s")
+    observed = previous.get(f"{table}_observed_at")
+    scheduled = previous.get(f"{table}_scheduled_at", observed)
+    valid = (boot and previous.get("boot_id") == boot and previous.get("schema") == 1
+             and isinstance(observed, (int, float)) and not isinstance(observed, bool)
+             and isinstance(scheduled, (int, float)) and not isinstance(scheduled, bool)
+             and 0 < scheduled <= observed <= now and previous.get(f"{table}_status") in ("ok", "error")
+             and isinstance(previous.get(field), list)
+             and all(isinstance(row, dict) for row in previous[field]))
+    policy_same = table != "fan" or previous.get("fan_policy") == config.get("fan_rpm_alarm_above")
+    mode = "disabled" if setting is False else "cached" if (
+        valid and policy_same and previous.get(f"{table}_every_s") == every and now - scheduled < every
+    ) else "poll"
+    plan = {"mode": mode, "every_s": every, "previous": previous if mode == "cached" else {}}
+    (stage / f"{table}-plan.json").write_text(json.dumps(plan))
+    (stage / f"{table}-mode").write_text(mode)
+
 PLAN
 
 read -r IPMI_TIMEOUT GPU_TIMEOUT < <(python3 -c '
@@ -130,14 +136,23 @@ print(limit("ipmi_timeout_s", 20), limit("gpu_timeout_s", 15))
 ' "${HEALTH_CONFIG:-/etc/horatio/config.json}")
 : "${IPMI_TIMEOUT:=20}" "${GPU_TIMEOUT:=15}"
 
+capture_bmc() {
+    local table="$1" capture="$2"
+    if [ ! -e "$tmp/no-bmc" ] && { [ ! -e "$tmp/$table-mode" ] || [ "$(cat "$tmp/$table-mode")" = poll ]; }; then
+        date +%s > "$tmp/$table-observed-at"
+        bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type "$table" > "$tmp/$capture.txt" 2> "$tmp/$capture.err" || echo "exit $?" >> "$tmp/$capture.err"
+    else
+        : > "$tmp/$capture.txt"; : > "$tmp/$capture.err"
+    fi
+}
 if command -v ipmitool > /dev/null && [ -e /dev/ipmi0 ]; then
-    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type fan          > "$tmp/fan.txt"   2> "$tmp/fan.err"   || echo "exit $?" >> "$tmp/fan.err"
-    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type temperature  > "$tmp/temp.txt"  2> "$tmp/temp.err"  || echo "exit $?" >> "$tmp/temp.err"
-    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type current      > "$tmp/power.txt" 2> "$tmp/power.err" || echo "exit $?" >> "$tmp/power.err"
+    :
 else
-    for f in fan temp power voltage; do : > "$tmp/$f.txt"; : > "$tmp/$f.err"; done
     : > "$tmp/no-bmc"
 fi
+capture_bmc fan fan
+capture_bmc temperature temp
+capture_bmc current power
 
 # RAPL. First line: the read time (seconds, fractional); then one line per
 # domain: "<path> <name> <energy_uj> <max_energy_range_uj>". package-N is CPU
@@ -195,12 +210,7 @@ fi
 
 # Voltage uses the remaining capture budget after the established health reads;
 # a slow optional table must not starve GPU thermal/error observations.
-if [ ! -e "$tmp/no-bmc" ] && { [ ! -e "$tmp/voltage-mode" ] || [ "$(cat "$tmp/voltage-mode")" = poll ]; }; then
-    date +%s > "$tmp/voltage-observed-at"
-    bounded_timeout "$IPMI_TIMEOUT" ipmitool sdr type voltage > "$tmp/voltage.txt" 2> "$tmp/voltage.err" || echo "exit $?" >> "$tmp/voltage.err"
-else
-    : > "$tmp/voltage.txt"; : > "$tmp/voltage.err"
-fi
+capture_bmc voltage voltage
 
 python3 - "$tmp" "$OUT" <<'PY'
 import glob, json, math, os, re, sys, time, traceback
@@ -342,41 +352,44 @@ def sensor_alarms(rows, what):
             check(key)
 
 has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
-state["fans"] = sensors(read("fan.txt"), "fan")
-state["temps"] = sensors(read("temp.txt"), "temp")
-state["power"] = sensors(read("power.txt"), "power")
-try:
-    voltage_plan = json.loads(read("voltage-plan.json"))
-except FileNotFoundError:
-    voltage_plan = {"mode": "poll", "every_s": 900}
-voltage_mode = voltage_plan["mode"]
-state["voltage_every_s"] = voltage_plan["every_s"]
-state["voltage_polled"] = has_bmc and voltage_mode == "poll"
-state["voltage_observed_at"] = None
-state["voltage_alarm_items"] = []
-state["voltage_checked"] = []
-state["voltage"] = []
-if voltage_mode == "disabled" or not has_bmc:
-    state["voltage_status"] = "disabled" if voltage_mode == "disabled" else "unavailable"
-elif voltage_mode == "cached":
-    previous = voltage_plan["previous"]
-    for key in ("voltage", "voltage_status", "voltage_observed_at"):
-        state[key] = previous[key]
-    state["voltage_alarm_items"] = previous.get("voltage_alarm_items", [])
-    state["voltage_checked"] = previous.get("voltage_checked", [])
-else:
+BMC_TABLES = (("fan", "fan", "fans", 60), ("temperature", "temp", "temps", 60),
+              ("current", "power", "power", 60), ("voltage", "voltage", "voltage", 900))
+state["fan_policy"] = config.get("fan_rpm_alarm_above")
+for table, capture, field, default in BMC_TABLES:
     try:
-        state["voltage_observed_at"] = int(read("voltage-observed-at"))
+        plan = json.loads(read(f"{table}-plan.json"))
     except FileNotFoundError:
-        state["voltage_observed_at"] = state["ts"]
-    state["voltage"] = sensors(read("voltage.txt"), "voltage")
-    state["voltage_status"] = (
-        "ok" if capture_ok("voltage") and not any(a["key"] == "unparsed/voltage" for a in alarm_items) else "error"
-    )
-    # The BMC's own nc/cr/nr thresholds; no fresh evidence on cached minutes.
-    sensor_alarms(state["voltage"], "voltage")
+        plan = {"mode": "poll", "every_s": default}
+    mode = plan["mode"]
+    state[f"{table}_every_s"] = plan["every_s"]
+    state[f"{table}_polled"] = has_bmc and mode == "poll"
+    state[f"{table}_observed_at"] = None
+    state[f"{table}_scheduled_at"] = None
+    state[f"{table}_alarm_items"] = []
+    state[f"{table}_checked"] = []
+    state[field] = []
+    if mode == "disabled" or not has_bmc:
+        state[f"{table}_status"] = "disabled" if mode == "disabled" else "unavailable"
+    elif mode == "cached":
+        previous = plan["previous"]
+        state[field] = [r for r in previous[field] if r.get("entity") != "rapl"]
+        for suffix in ("status", "observed_at", "scheduled_at", "alarm_items", "checked"):
+            key = f"{table}_{suffix}"
+            state[key] = previous.get(key, previous.get(f"{table}_observed_at") if suffix == "scheduled_at" else [])
+    else:
+        try:
+            state[f"{table}_observed_at"] = int(read(f"{table}-observed-at"))
+        except FileNotFoundError:
+            state[f"{table}_observed_at"] = state["ts"]
+        state[f"{table}_scheduled_at"] = state["ts"]
+        state[field] = sensors(read(f"{capture}.txt"), capture)
+        state[f"{table}_status"] = (
+            "ok" if capture_ok(capture) and not any(a["key"] == f"unparsed/{capture}" for a in alarm_items) else "error"
+        )
+        sensor_alarms(state[field], capture)
 for r in state["voltage"]:
     r["unit"] = "V"
+    r["kind"] = "discrete" if re.fullmatch(r"State (?:Deasserted|Asserted)", r["reading"], re.IGNORECASE) else "sensor"
     if state["voltage_status"] != "ok" or (r["value"] is not None and not r["reading"].endswith(" Volts")):
         r["value"] = None
 # What each power row is, written here so no consumer infers it from names: `unit`
@@ -396,9 +409,6 @@ for r in state["power"]:
     r["psu_input"] = not r["total"] and bool(PSU_INPUT.search(r["name"])) and (
         r["unit"] == "W" or (r["unit"] is None and bool(re.search(r"\bpower\b", r["name"], re.IGNORECASE)))
     )
-sensor_alarms(state["fans"], "fan")
-sensor_alarms(state["temps"], "temp")
-sensor_alarms(state["power"], "power")
 
 # `fan_rpm_alarm_above` in the config, for a BMC fan profile changed by hand
 # (e.g. Dell's third-party PCIe fan boost turned off): the setting may not
@@ -406,7 +416,9 @@ sensor_alarms(state["power"], "power")
 # It also fires while the fans are held at a manual speed above the ceiling, or
 # when the BMC spins them up because the box is hot. Absent/null = off.
 ceiling = config.get("fan_rpm_alarm_above")
-if ceiling is None:
+if not state["fan_polled"]:
+    pass                         # cached/disabled is not fresh fan evidence
+elif ceiling is None:
     check("fans/ceiling")       # explicitly disabled, including older aggregate keys
 else:
     for r in state["fans"]:
@@ -587,15 +599,17 @@ for path in sorted(glob.glob(os.path.join(tmp, "*.err"))):
     if text:
         name = os.path.basename(path)[:-4]
         alarm(f"capture/{name}", f"collector: {name}: {text}")
-# A scheduled skip must not clear a previous voltage capture/parser failure.
-for name in ("fan", "temp", "power", "gpu", "gpu-temp", "rapl"):
+# A scheduled skip must not clear an earlier table capture/parser failure.
+for name in ("gpu", "gpu-temp", "rapl"):
     check(f"capture/{name}", f"unparsed/{name}")
-if state["voltage_polled"]:
-    check("capture/voltage", "unparsed/voltage")
-    state["voltage_alarm_items"] = [item for item in alarm_items
-        if item["key"].startswith(("bmc/voltage/", "capture/voltage", "unparsed/voltage"))]
-    state["voltage_checked"] = [key for key in checked
-        if key.startswith(("bmc/voltage/", "capture/voltage", "unparsed/voltage"))]
+for table, capture, field, default in BMC_TABLES:
+    if state[f"{table}_polled"]:
+        check(f"capture/{capture}", f"unparsed/{capture}")
+        prefixes = (f"bmc/{capture}/", f"capture/{capture}", f"unparsed/{capture}")
+        if table == "fan":
+            prefixes += ("fans/ceiling",)
+        state[f"{table}_alarm_items"] = [item for item in alarm_items if item["key"].startswith(prefixes)]
+        state[f"{table}_checked"] = [key for key in checked if key.startswith(prefixes)]
 
 state["alarms"] = alarms
 state["alarm_items"] = alarm_items

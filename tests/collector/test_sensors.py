@@ -35,7 +35,10 @@ GPU_CAPTURE: str = (
     + LIMITS
     + SHELL[SHELL.index("if command -v nvidia-smi") : SHELL.index("# Voltage uses")]
 )
-VOLTAGE_CAPTURE: str = SHELL[SHELL.index("# Voltage uses") :]
+BMC_CAPTURE: str = SHELL[
+    SHELL.index("capture_bmc() {") : SHELL.index("if command -v ipmitool")
+]
+VOLTAGE_CAPTURE: str = BMC_CAPTURE + SHELL[SHELL.index("# Voltage uses") :]
 PYTHON = PYTHON.rsplit("\nPY", 1)[0]
 
 FAKE_SMI: str = """import json, os, sys
@@ -751,7 +754,7 @@ def test_voltage_capture_cannot_starve_existing_gpu_reads(tmp_path: Path) -> Non
     # Advance Bash's SECONDS instead of sleeping: each command needs less than
     # its configured timeout, but all four BMC reads plus GPU retries exceed the
     # overall budget. Established health observations must finish first.
-    bmc = SHELL[SHELL.index("if command -v ipmitool") : SHELL.index("# RAPL.")]
+    bmc = SHELL[SHELL.index("capture_bmc() {") : SHELL.index("# RAPL.")]
     bmc = bmc.replace("[ -e /dev/ipmi0 ]", "true")
     script = (
         BOUNDS
@@ -967,3 +970,103 @@ def test_skipped_voltage_never_calls_ipmitool(tmp_path: Path, mode: str) -> None
         capture_output=True,
     )
     assert (tmp_path / "voltage.err").read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "table,field,default",
+    [
+        ("fan", "fans", 60),
+        ("temperature", "temps", 60),
+        ("current", "power", 60),
+        ("voltage", "voltage", 900),
+    ],
+)
+def test_each_bmc_table_has_independent_schedule(
+    tmp_path: Path, table: str, field: str, default: int
+) -> None:
+    previous = {
+        "schema": 1,
+        "boot_id": "boot-a",
+        field: [],
+        f"{table}_status": "ok",
+        f"{table}_every_s": default,
+        f"{table}_observed_at": 110,
+        f"{table}_scheduled_at": 100,
+    }
+    voltage_plan(tmp_path, {}, previous, 159)
+    assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "cached"
+    voltage_plan(tmp_path, {}, previous, 100 + default)
+    assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "poll"
+    voltage_plan(tmp_path, {"bmc_tables": {table: False}}, previous, 159)
+    assert (
+        json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "disabled"
+    )
+    voltage_plan(tmp_path, {}, {**previous, f"{table}_status": "disabled"}, 159)
+    assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "poll"
+    with pytest.raises(subprocess.CalledProcessError):
+        voltage_plan(tmp_path, {"bmc_tables": {table: {"every_s": -1}}}, previous)
+
+
+def test_cached_bmc_tables_preserve_evidence_without_caching_rapl() -> None:
+    fixture = TestGPUSensors()
+    config = {"fan_rpm_alarm_above": 1000}
+    rapl = {
+        "rapl1.txt": "100\n/sys/class/powercap/intel-rapl:0 package-0 0 1000000000\n",
+        "rapl2.txt": "101\n/sys/class/powercap/intel-rapl:0 package-0 10000000 1000000000\n",
+    }
+    initial, _ = fixture.collect(
+        config=config,
+        capture_start=100,
+        files={
+            **rapl,
+            "fan.txt": "Fan | 30h | cr | 7.1 | 1200 RPM\n",
+            "temp.txt": "Temp | 0Eh | cr | 3.1 | 80 degrees C\n",
+            "power.txt": "Pwr Consumption | 77h | cr | 7.1 | 300 Watts\n",
+            "voltage.txt": "Rail | 60h | cr | 7.1 | 12 Volts\n",
+        },
+    )
+    plans = {
+        f"{table}-plan.json": json.dumps(
+            {"mode": "cached", "every_s": 900, "previous": initial}
+        )
+        for table in ("fan", "temperature", "current", "voltage")
+    }
+    cached, _ = fixture.collect(
+        config=config, capture_start=160, files={**rapl, **plans}
+    )
+    assert cached["alarm_items"] == []
+    assert not any(
+        key.startswith(
+            ("bmc/", "fans/ceiling", "capture/fan", "capture/temp", "capture/power")
+        )
+        for key in cached["checked"]
+    )
+    for table in ("fan", "temperature", "current", "voltage"):
+        assert cached[f"{table}_observed_at"] == 100
+        assert cached[f"{table}_alarm_items"] == initial[f"{table}_alarm_items"]
+        assert cached[f"{table}_alarm_items"]
+    assert len([r for r in cached["power"] if r["entity"] == "rapl"]) == 1
+    disabled = {
+        name: json.dumps({"mode": "disabled", "every_s": None}) for name in plans
+    }
+    off, _ = fixture.collect(config=config, files={**rapl, **disabled})
+    assert off["fans"] == off["temps"] == off["voltage"] == []
+    assert len(off["power"]) == 1 and off["power"][0]["entity"] == "rapl"
+    for table in ("fan", "temperature", "current", "voltage"):
+        assert off[f"{table}_status"] == "disabled"
+        assert off[f"{table}_observed_at"] is None
+
+
+def test_fan_rule_change_forces_new_evidence(tmp_path: Path) -> None:
+    prior = {
+        "schema": 1,
+        "boot_id": "boot-a",
+        "fans": [],
+        "fan_status": "ok",
+        "fan_every_s": 900,
+        "fan_observed_at": 100,
+        "fan_policy": 1000,
+    }
+    config = {"bmc_tables": {"fan": {"every_s": 900}}, "fan_rpm_alarm_above": 2000}
+    voltage_plan(tmp_path, config, prior, 160)
+    assert json.loads((tmp_path / "fan-plan.json").read_text())["mode"] == "poll"

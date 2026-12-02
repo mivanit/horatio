@@ -177,7 +177,7 @@ const PROCESS_COLUMNS = [
     label: 'Process',
     group: null,
     sortable: true,
-    width: '150px',
+    width: '20ch',
     getValue: (p) => p.display_name || p.name || '',
     render: (p) => {
       const name = p.display_name || p.name || '';
@@ -190,7 +190,7 @@ const PROCESS_COLUMNS = [
     label: 'Path',
     group: null,
     sortable: false,
-    width: 'auto',
+    width: '28ch',
     getValue: (p) => p.display_path || p.path || '',
     render: (p) => {
       const path = p.display_path || p.path || '';
@@ -203,7 +203,7 @@ const PROCESS_COLUMNS = [
     label: 'CPU',
     group: null,
     sortable: true,
-    width: '70px',
+    width: '11ch',
     getValue: (p) => p.cpu_percent || 0,
     render: (p) => (p.cpu_percent || 0).toFixed(1) + '%',
     color: (p) => getCoreColor(Math.min(p.cpu_percent || 0, 100)),
@@ -214,7 +214,7 @@ const PROCESS_COLUMNS = [
     label: 'Mem',
     group: null,
     sortable: true,
-    width: '80px',
+    width: '14ch',
     getValue: (p) => p.memory_info?.rss || 0,
     render: (p) => {
       const rss = p.memory_info?.rss;
@@ -229,7 +229,7 @@ const PROCESS_COLUMNS = [
     label: 'GPU',
     group: null,
     sortable: true,
-    width: '90px',
+    width: '14ch',
     getValue: (p) => p.gpu_memory_mib || 0,
     render: (p) => {
       if (!p.gpu_memory_mib) return '';
@@ -247,7 +247,7 @@ const PROCESS_COLUMNS = [
     label: 'GPU %',
     group: null,
     sortable: true,
-    width: '60px',
+    width: '10ch',
     getValue: (p) => p.gpu_util_percent ?? -1,
     // SM utilization from nvidia-smi pmon, summed over the process's GPUs; the
     // hover lists each GPU's own figure. Empty when the driver had no sample for
@@ -260,16 +260,16 @@ const PROCESS_COLUMNS = [
     color: (p) => p.gpu_util_percent == null ? null : getCoreColor(Math.min(p.gpu_util_percent, 100)),
     cssClass: 'num-cell'
   },
-  createRateColumn('net_up', 'Up', 'net_up', '98px', 'network'),
-  createRateColumn('net_down', 'Down', 'net_down', '98px', 'network'),
-  createRateColumn('disk_read', 'Read', 'disk_read', '93px', 'disk'),
-  createRateColumn('disk_write', 'Write', 'disk_write', '93px', 'disk'),
+  createRateColumn('net_up', 'Up', 'net_up', '15ch', 'network'),
+  createRateColumn('net_down', 'Down', 'net_down', '15ch', 'network'),
+  createRateColumn('disk_read', 'Read', 'disk_read', '15ch', 'disk'),
+  createRateColumn('disk_write', 'Write', 'disk_write', '15ch', 'disk'),
   {
     key: 'cpu_time_user',
     label: 'User',
     group: 'cpu_time',
     sortable: true,
-    width: '70px',
+    width: '15ch',
     getValue: (p) => p.cpu_times?.user || 0,
     render: (p) => {
       const val = p.cpu_times?.user;
@@ -285,7 +285,7 @@ const PROCESS_COLUMNS = [
     label: 'Sys',
     group: 'cpu_time',
     sortable: true,
-    width: '70px',
+    width: '15ch',
     getValue: (p) => p.cpu_times?.system || 0,
     render: (p) => {
       const val = p.cpu_times?.system;
@@ -301,7 +301,7 @@ const PROCESS_COLUMNS = [
     label: 'Thr',
     group: 'process_info',
     sortable: true,
-    width: '40px',
+    width: '8ch',
     getValue: (p) => p.num_threads || 0,
     render: (p) => p.num_threads || '',
     color: (p) => getInfoColor(p.num_threads, 100),
@@ -312,7 +312,7 @@ const PROCESS_COLUMNS = [
     label: 'State',
     group: 'process_info',
     sortable: true,
-    width: '45px',
+    width: '11ch',
     getValue: (p) => p.status || '',
     render: (p) => {
       const s = p.status || '';
@@ -332,7 +332,7 @@ const PROCESS_COLUMNS = [
     label: 'Owner',
     group: 'process_info',
     sortable: true,
-    width: '60px',
+    width: '10ch',
     getValue: (p) => p.username || '',
     render: (p) => {
       const user = p.username || '';
@@ -724,7 +724,7 @@ function buildProcessTableShell() {
     return `<col style="width: ${col.width || 'auto'}">`;
   }).join('');
 
-  return `<table class="data-table"><colgroup>${colgroup}</colgroup><thead><tr>${headerRow1}</tr><tr>${headerRow2}</tr></thead><tbody></tbody></table>`;
+  return `<table class="data-table process-table"><colgroup>${colgroup}</colgroup><thead><tr>${headerRow1}</tr><tr>${headerRow2}</tr></thead><tbody></tbody></table>`;
 }
 
 // Bring a kept header up to date in place: sort indicators, the capture groups'

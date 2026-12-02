@@ -5,6 +5,14 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- Fan, temperature and current BMC tables now support independent polling
+  intervals and disabling, with 60-second defaults and separate cached evidence.
+  RAPL, hwmon and GPU sources remain independent.
+- Voltage display supports include/exclude patterns and labels; explicit status
+  flags are grouped without suppressing alarms or unavailable numeric channels.
+- Process-table values and units stay on one line, with wider text-aware columns
+  and scrolling contained inside the card on mobile and resized layouts.
+
 - BMC voltage polling is configurable per host via `bmc_tables.voltage` in the
   collector config: default every 900 seconds, or `false` to disable. Cached
   readings retain their own timestamp, alarms remain held between checks, and

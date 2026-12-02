@@ -107,16 +107,22 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
         ("power", "W"),
         ("voltage", "V"),
     ):
-        if metric == "voltage" and snapshot.get("voltage_status") in (
-            "disabled",
-            "unavailable",
-        ):
-            continue
+        table = {
+            "temps": "temperature",
+            "fans": "fan",
+            "power": "current",
+            "voltage": "voltage",
+        }[metric]
         for row in snapshot.get(metric) or []:
             if not isinstance(row, dict):
                 continue
             label = str(row.get("label") or row.get("name") or "Unknown")
             source = "rapl" if row.get("entity") == "rapl" else "bmc"
+            if source == "bmc" and snapshot.get(f"{table}_status") in (
+                "disabled",
+                "unavailable",
+            ):
+                continue
             if metric == "power" and not (
                 row.get("unit") == "W"
                 or ("unit" not in row and str(row.get("reading", "")).endswith("Watts"))
@@ -140,7 +146,7 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
                     identity,
                     label,
                     None
-                    if metric == "voltage" and snapshot.get("voltage_status") == "error"
+                    if source == "bmc" and snapshot.get(f"{table}_status") == "error"
                     else row.get("value"),
                     unit,
                     scope="observation"
@@ -152,13 +158,20 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
                     ),
                     boot=boot,
                     role=role,
-                    kind="sensor",
-                    observed_at=snapshot.get("voltage_observed_at", snapshot.get("ts"))
-                    if metric == "voltage"
+                    **(
+                        {"selector": row.get("id") or label}
+                        if metric == "voltage"
+                        else {}
+                    ),
+                    kind="discrete"
+                    if metric == "voltage" and row.get("kind") == "discrete"
+                    else "sensor",
+                    observed_at=snapshot.get(f"{table}_observed_at", snapshot.get("ts"))
+                    if source == "bmc"
                     else snapshot.get("ts"),
                     **(
-                        {"retained": snapshot.get("voltage_polled") is False}
-                        if metric == "voltage"
+                        {"retained": snapshot.get(f"{table}_polled") is False}
+                        if source == "bmc"
                         else {}
                     ),
                 )

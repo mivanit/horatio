@@ -1091,6 +1091,13 @@ a.svc-label:hover { text-decoration: underline; }
   min-width: var(--table-min-width);
 }
 
+/* Processes can be resized to a narrow card: keep scrolling inside the card.
+   Character-based widths also accommodate the retro monospace themes. */
+#processes-table { overflow: auto; max-width: 100%; }
+#processes-table .process-table { table-layout: fixed; min-width: 216ch; }
+#processes-table .process-table .num-cell { white-space: nowrap; }
+#processes-table .process-table th { white-space: nowrap; }
+
 .data-table th {
   text-align: left;
   padding: 6px 8px;

@@ -255,7 +255,7 @@ function extractHistoryValue(record, metric, rangeType = 'avg', sensorEntries = 
     case 'voltage':
     case 'power':
       return record[metric] || (metric === 'fans' && record.gpu_fans)
-        ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).map(row => [row.key, row.value])) : null;
+        ? Object.fromEntries((sensorEntries || sensorRecordEntries(record, metric)).filter(row => metric !== 'voltage' || voltageVisible(row) && row.kind !== 'discrete').map(row => [row.key, row.value])) : null;
     case 'load':
       return record.load ? {
         min1: record.load.min1,
@@ -389,11 +389,11 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
     : metricInfo.hasUnitToggle ? (unitType === 'gb' ? metricInfo.altUnit : metricInfo.unit) : metricInfo.unit;
 
   const descriptors = new Map(), pctSensors = new Set();
-  const voltageDetails = [];
+  const sensorDetails = [];
   let hasIdentified = false;
   const values = records.map(record => {
-    const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric) : null;
-    if (metric === 'voltage') voltageDetails.push(new Map(entries.map(row => [row.key, row])));
+    const entries = ['temps', 'fans', 'power', 'voltage'].includes(metric) ? sensorRecordEntries(record, metric).filter(row => metric !== 'voltage' || voltageVisible(row) && row.kind !== 'discrete') : null;
+    if (entries) sensorDetails.push(new Map(entries.map(row => [row.key, row])));
     for (const row of entries || []) {
       descriptors.set(row.key, row);
       hasIdentified ||= !row.legacy;
@@ -632,14 +632,14 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
       datasets = sensors.map((sensor, i) => {
         const data = sensorValues.map(v => v?.[sensor] ?? null);
         const color = band && sensor.startsWith(band + ' ') ? colors[0] : colors[i % colors.length];
-        const retainedPoints = metric === 'voltage' ? voltageDetails.map(rows => rows.get(sensor)?.retained === true) : null;
+        const retainedPoints = sensorDetails.length ? sensorDetails.map(rows => rows.get(sensor)?.retained === true) : null;
         return {
           label: displayLabels[i],
           sensorKey: sensor,
           sensorDetail: descriptors.get(sensor),
-          ...(metric === 'voltage' ? {
-            decimals: 3, retainedPoints,
-            sensorNotes: voltageDetails.map(rows => {
+          ...(sensorDetails.length ? {
+            ...(metric === 'voltage' ? { decimals: 3 } : {}), retainedPoints,
+            sensorNotes: sensorDetails.map(rows => {
               const row = rows.get(sensor);
               return Number.isFinite(row?.observed_at)
                 ? `${row.retained ? 'Last known reading' : 'Read'}: ${new Date(row.observed_at * 1000).toLocaleString()}` : '';
