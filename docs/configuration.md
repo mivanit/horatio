@@ -17,6 +17,8 @@ in it, including in target URLs.** The root collector has its own configuration 
 | `title`, `title_emoji` | Page title and heading. |
 | `ping_targets` | `[{"address": "host"}]`, pinged every poll and recorded to history. |
 | `hidden_cards` | Card ids hidden by default, e.g. `["swap", "gpu-mem"]`; see [choosing cards](#choosing-cards). |
+| `card_order` | Host default card order, overridden by browser layout preferences; see [card ordering](card-order.md). |
+| `drive_presence` | Python/Linux missing-drive monitoring, enabled by default; exact hardware-ID exclusions and retirement are described in [drive presence](drive-presence.md). |
 
 Phone notifications are not set in `config.json`, because their topic name is a
 secret. They go in `notify.json`; see [notifications](notifications.md).
@@ -69,6 +71,7 @@ Glances plugins.
 | `id` | Entry name: `[a-z0-9][a-z0-9_-]{0,31}`, unique. | required | |
 | `plugin` | File name in `plugins/`, or `examples/<name>`. | required | |
 | `title` | Title of a card that sets none. | the `id` | |
+| `info` | Public Info-panel text for every card of this entry; overrides the script's (`""` hides help, omitted/`null` uses the script's). Plain text, cut to 600 characters. | none | |
 | `interval` | Seconds between runs. | 60 | 10–86400 |
 | `timeout` | Seconds a run may take. | 10 | 1–60 |
 | `history` | Store the cards' values in the history file. | `false` | |
@@ -285,32 +288,30 @@ Dashboard `config.json` supports display-only voltage selection and labels:
 }
 ```
 
-Rules match the normalized ID, `selector`, or original label, case-sensitively.
-BMC channel IDs start with `ipmi:`; hwmon channels have no such prefix, so match
-them by label or selector.
+Rules match a channel's `selector` or original label (or its normalized ID),
+case-sensitively. BMC selectors are `ipmi:<entity>:<sensor-number>` (for
+example `ipmi:10.1:60h`); hwmon selectors are the hwmon `id`, so hwmon channels
+are usually easiest to match by label.
 `*` matches any text and `?` one character; other characters are literal.
 Omitting `include` shows all channels; `include: []` shows none. Exclusions win.
-The first matching label wins and overrides `sensor_labels` for voltage. These
-rules apply to the live card and history charts after a page reload; they do not
+The first matching label wins and overrides `sensor_labels` for voltage; labels
+do not rename legacy history series (including OpenWrt history), though include
+and exclude still apply. The section is checked at startup like `filesystems`: a
+wrong type or unknown key stops the server with a message naming it. Rule changes
+apply to the live card and history charts after a page reload; they do not
 change recorded data, polling, or alarms. Use actual selectors from the API or
 reading hover details instead of the illustrative selector above.
 
-Explicit discrete status flags are grouped into one count and are not written
-to history, since they never carry a number. A numeric sensor without a reading
-still appears individually as unavailable. Grouping flags does not change alarm
-rules: BMC status and SEL checks continue independently.
-IPMI's generic digital state (event/reading type `03h`) distinguishes asserted
-from deasserted, not healthy from faulty; see the
-[IPMI generic event table](https://www.intel.com/content/dam/www/public/us/en/documents/product-briefs/platform-event-trap.pdf#page=11).
-ipmitool prints status `ok` for every such flag whatever its state. A flag with
-`PG` as a word in its name ("VCORE PG", "PS1 PG Fail") raises a power-good
-fault alarm in the state the collector setting `power_good_fault_state` names:
-`"asserted"` by default, Dell's convention (healthy flags read "State
-Deasserted"). On a BMC whose healthy flags read "State Asserted", set it to
-`"deasserted"`, or `null` to switch the rule off. Other flags are counted but
-not judged.
-Per-table polling settings belong in the separate collector config
-`/etc/horatio/config.json`; see [collector configuration](../collector/README.md#config-etchoratioconfigjson).
+Discrete status flags (power-good and similar, reading "State Asserted" or
+"State Deasserted") are grouped into one count and are not written to history,
+since they never carry a number. A numeric sensor without a reading still
+appears individually as unavailable. IPMI's generic digital state distinguishes
+asserted from deasserted, not healthy from faulty (see the
+[IPMI generic event table](https://www.intel.com/content/dam/www/public/us/en/documents/product-briefs/platform-event-trap.pdf#page=11)),
+so only power-good flags are judged, by the collector setting
+`power_good_fault_state`. Per-table polling and that setting belong in the
+separate collector config `/etc/horatio/config.json`; see
+[collector configuration](../collector/README.md#config-etchoratioconfigjson).
 
 ### Labels and temperature limits
 
@@ -821,12 +822,19 @@ must rerun their installer after adding or updating themes.
 
 ## Docker containers (Python backend)
 
-Container monitoring is opt-in. After checking access to the Docker daemon from
-Horatio's service account, add a `containers` block to `config.json` and restart:
+Container monitoring is opt-in. There are two sources: `docker` (the default,
+direct state checks with Glances resource metrics) and `collector` (a root-owned
+snapshot containing state and resource metrics). Collector mode requires no
+Docker socket access for the dashboard or Glances; see
+[installation, cadence and failure behavior](container-collector.md).
+
+For direct mode, after checking access to the Docker daemon from Horatio's
+service account, add a `containers` block to `config.json` and restart:
 
 ```json
 "containers": {
   "enabled": true,
+  "source": "docker",
   "check_interval": 15,
   "docker_host": "unix:///var/run/docker.sock",
   "expected": [

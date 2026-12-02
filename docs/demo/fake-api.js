@@ -740,6 +740,7 @@
     const queue = Math.round(14 * noise('nasq', t, 1800) ** 3);
     const level = queue >= 10 ? 'warning' : 'ok';
     return { id: 'nas.main', title: 'NAS', level, summary: level === 'warning' ? `Queue ${queue} jobs ≥ 10` : null,
+      info: 'Queued jobs waiting for a worker on the NAS. The card warns when 10 or more are queued.',
       series: { queue: { value: queue, label: 'Queue', unit: 'jobs' },
                 disk: { value: r1(62 + 0.4 * ((t / 86400) % 10)), label: 'Disk', unit: '%' },
                 rx: { value: r2(40 * noise('nasrx', t, 600)), label: 'In', unit: 'MB/s' },
@@ -753,6 +754,7 @@
     const s = state(t);
     const one = r2(s.load.min1), level = one >= 6 ? 'warning' : 'ok';
     return { id: 'load.load', title: 'Load average', level, summary: `1 min load ${one}`,
+      info: 'Runnable and waiting processes, averaged over 1, 5 and 15 minutes. The card warns at a 1-minute load of 6.',
       series: { '1m': { value: one, label: '1 min', unit: '' }, '5m': { value: r2(s.load.min5), label: '5 min', unit: '' },
                 '15m': { value: r2(s.load.min15), label: '15 min', unit: '' } },
       widgets: [{ type: 'stat', series: '1m' }, { type: 'stat', series: '5m' }, { type: 'stat', series: '15m' },

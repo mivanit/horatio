@@ -55,8 +55,14 @@ For a host running Immich or OpenCloud:
    are placeholders. Choose stable expectation IDs and include the components
    that must run, such as the application and its database. Leave disposable
    jobs out of `expected`.
-2. Confirm the configured endpoint is readable by the Horatio service account.
-   The access options and required read endpoints are in the container guide.
+2. Choose a collection source. For an unprivileged dashboard, use the
+   [root container collector](container-collector.md): install with
+   `--container-collector`, enable its root configuration, and set dashboard
+   `containers.source` to `collector`. The dashboard needs only the snapshot,
+   with no Docker socket access. Its actual cadence is root `containers.every_s`
+   (10–300 seconds, default 60); restart `horatio-containers` after changing it.
+   In direct mode, confirm the configured Docker endpoint is readable by the
+   Horatio service account. Access options are in the container guide.
 3. Configure application URL checks separately in `http_targets`; a running
    container does not establish that the application answers correctly.
 4. After deployment and restart, inspect `/api/containers`, `/api/services`,
@@ -64,9 +70,10 @@ For a host running Immich or OpenCloud:
    metrics availability and history. This is host verification, not something
    fixture tests establish.
 
-Use `hidden_cards`, labels and thresholds for supported dashboard defaults.
-Card order, widths and open history views are saved per browser, not in the
-server's config. Docker health classification, restart-loop thresholds and
+Use `hidden_cards`, labels, thresholds and [card_order](card-order.md) for
+dashboard defaults. Browser layout overrides take precedence; Reset Layout
+restores the configured order. Widths and open history views remain per-browser.
+Docker health classification, restart-loop thresholds and
 alarm confirmation rules are documented policy, not extra config switches.
 
 ### Storage host
@@ -353,6 +360,11 @@ must be checked and absent under the current rules three times in a row to clear
 The 15-minute snapshot's alarms clear after one checked observation without the
 alarm; they do not use the three-observation rule.
 An unchecked snapshot or another observation of the fault resets the count.
+BMC tables read less often than every minute (`bmc_tables` in the collector
+config) count only their actual reads: a scheduled skip neither advances nor
+resets the count. Between reads, a fault the last read reported stays active;
+one the last read found clean is clearing and, like any clearing alarm, is not
+listed. A 900-second voltage table therefore takes about 30 minutes to clear.
 Raising is immediate on the
 first bad reading, with no debounce, so a real fault is not delayed. A value fluctuating
 across its limit can still raise an alarm, clear after three checks without it, and

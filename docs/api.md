@@ -142,6 +142,11 @@ regardless of the collector's state, plus its own ZFS readings:
 `zfs: {status, error?, pools: [{name, state, errors, data_errors, scan}]}`,
 where the ZFS `status` is `ok`, `error`, or `absent`.
 
+Python/Linux also exposes `drive_presence`, the scheduled tracker's remembered
+drive inventory and coverage status. Reading this endpoint does not learn drives
+or advance recovery. Monitoring is on by default; see
+[identity, exclusions and retirement](drive-presence.md).
+
 ### `GET /api/sensors`
 
 The root collector's 60-second snapshot: `fans`, `temps`, `power`, `voltage`, `gpus`, and
@@ -158,8 +163,8 @@ labels or reordered rows cannot join different channels in history. A BMC voltag
 sensor whose status is `nc`, `cr` or `nr`, or a power-good flag (`PG` as a word
 in its name, `kind` `discrete`) in the fault state the collector's
 `power_good_fault_state` names ("State Asserted" by default), raises a
-`bmc/voltage/ipmi:<entity>:<sensor-number>` alarm. Discrete flags are not
-written to history. Recovery checks use the same
+`bmc/voltage/ipmi:<entity>:<sensor-number>` alarm (for example
+`bmc/voltage/ipmi:3.1:61h`). Discrete flags are not written to history. Recovery checks use the same
 channel identity, so renaming a label preserves the occurrence and a healthy
 channel cannot clear a different channel's alarm. Unidentified or duplicate-ID
 voltage rows can report faults but cannot establish recovery. Older name-based
@@ -175,8 +180,9 @@ Scheduled snapshots reuse the last table and status without advancing its time
 or counting toward alarm recovery. `voltage_alarm_items` and `voltage_checked`
 retain findings and coverage from that attempt. Its findings are also listed in
 the current `alarms`/`alarm_items`: still active, not held, and not retirable
-until a read no longer reports them. Its coverage is not repeated in `checked`.
-The alarm tracker consumes each original read once.
+while the last read reports them. Its coverage is not repeated in `checked`.
+The alarm tracker consumes each original read once, so clearing needs three
+actual clean reads.
 Normalized voltage measurements carry this
 `observed_at` and a `retained` boolean. History preserves retained values with
 those fields, drawing cached stretches dashed and showing the original read
@@ -185,14 +191,19 @@ to retain the evidence. Failed reads remain null. Disabling BMC voltage does not
 disable hwmon.
 
 The same fields are provided with `fan_`, `temperature_`, and `current_`
-prefixes, each defaulting to 60 seconds. Their row arrays remain `fans`, `temps`,
-and `power`. `<table>_scheduled_at` is the collector start time used to schedule
+prefixes, each defaulting to 60 seconds; `<table>_status` takes the same values
+as `voltage_status`. Their row arrays remain `fans`, `temps`, and `power`. A
+fan, temperature or current table in `error` keeps the values of the lines it
+parsed; only voltage values become null. `<table>_scheduled_at` is the collector start time used to schedule
 the next read; `<table>_observed_at` is the actual table attempt time. All BMC
 normalized readings carry their own `observed_at` and `retained` fields. RAPL
 power remains fresh and independent when BMC current polling is cached or off.
 Voltage rows with explicit `State Asserted`/`State Deasserted` text have
-`kind: "discrete"`; grouping them in the UI changes neither alarms nor storage.
-Voltage descriptors also expose `selector` for display configuration.
+`kind: "discrete"`; the UI groups them into one count. Voltage descriptors also
+expose `selector` (`ipmi:<entity>:<sensor-number>` for BMC channels, the hwmon
+`id` otherwise) for display configuration. `fan_policy` and `power_good_policy`
+record the `fan_rpm_alarm_above` and `power_good_fault_state` rules the cached
+fan and voltage tables were judged with; a change forces a fresh read.
 
 Python `/api/sensors` and `/api/storage-health` also expose `measurements` lists
 using the same descriptors as recording (collector sensors and SMART temperatures,
@@ -414,11 +425,6 @@ Always 200 and read-only: it answers from memory and never starts a run.
 | `entries` | Per entry id: `{status, detail, ts, duration_ms, failure}` for its latest run. |
 | `cards` | Every card, in config order and then the script's order. |
 
-Each card's `info` is the effective public Info text (string or `null`): an entry's
-configured string overrides script text, including an empty string to hide help.
-Omitted/null config falls back to the last successful script text. Before any
-successful run, the placeholder exposes configured text or `null`.
-
 An entry's `status` is `pending` (no run has finished since the server started),
 `ok`, or `error` with `detail`. A loop that misses its own deadline reads as
 `error` with `detail: "runner stalled"`. `failure` is `null` after a good run;
@@ -438,7 +444,7 @@ not print secrets to either.
 
 Each card has `id` (`<entry>.<card>`; a placeholder for an entry with no good run
 yet has the bare entry id), `entry`, `title`, `plugin`, `interval`, `history`,
-`wide`, `status`, `detail` and `ts` (when the entry's latest run started). A card
+`wide`, `info`, `status`, `detail` and `ts` (when the entry's latest run started). A card
 whose `status` is `ok` also has `level` (`ok`, `warning` or `critical`),
 `level_since`, `summary`, `series` (`{<key>: {value, label, unit}}`), `widgets`
 (the layout, with defaults filled in), and `points`: its live chart window, up to
@@ -447,6 +453,11 @@ series, with one all-null series row at the start of each outage. Changing a
 series' unit starts a fresh live trace for that series; stored history is unchanged.
 A failing entry's cards keep their title but have `level: null` and no values:
 a failed run is never shown with old values.
+
+Each card's `info` is the effective public Info text (string or `null`): an entry's
+configured string overrides script text, including an empty string to hide help.
+Omitted/null config falls back to the last successful script text. Before any
+successful run, the placeholder exposes configured text or `null`.
 
 ## History and recording settings
 
@@ -668,6 +679,16 @@ Returns the scheduled observer's sanitized snapshot; reading it does not inspect
 Docker, advance alarm counters or refresh observation age. Disabled monitoring
 returns `enabled: false`, `status: "disabled"`, empty rows and expectations.
 
+With `containers.source: "collector"`, the observer reads the root snapshot
+instead of Docker/Glances. `source`, `every_s`, `sample_id` and `source_cursor`
+identify its source and effective sampling interval. Collector rows include
+`observed_at`, `metrics_observed_at`, boot-bound monotonic observation times,
+`started_at`, and per-row `metrics_status`. Partial resource failures leave valid
+numeric fields intact; `metrics_status: "partial"` does not invalidate all rows.
+Repeated samples retain the original resource times. Stale/missing collection
+leaves expected states unknown and resource values null. Full producer and
+consumer timing details are in the [collector contract](container-collector.md).
+
 ```json
 {
   "enabled": true,
@@ -697,8 +718,10 @@ returns `enabled: false`, `status: "disabled"`, empty rows and expectations.
 
 State status is `pending`, `ok`, `error`, `stale`, or `disabled`; metrics have their
 own status. More than three check intervals without a fresh observation is stale.
-Age advances independently of API reads. `fetched_at` marks the completed fetch,
-not the generation time of Glances stats. `health` is `none`, `starting`,
+Age advances independently of API reads. In direct mode `fetched_at` marks the
+completed fetch, not the generation time of Glances stats. In collector mode it
+marks the source attempt, or the local availability check when source data cannot
+be used; resource observation times remain separate. `health` is `none`, `starting`,
 `healthy`, `unhealthy`, or `unknown`. Docker lifecycle is separate from health.
 `restart_count` is Docker's RestartCount (restart policy restarts);
 `recent_restarts` is its growth over the last 10 minutes seen by this server.
