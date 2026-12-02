@@ -64,9 +64,11 @@ systemd timer interval or dashboard polling interval to keep synchronized.
 
 The service reads immediately, then schedules from each round's monotonic start
 time. It does not overlap rounds or replay missed slots. A round runs in an
-isolated child with a deadline of 75% of the interval, capped at 20 seconds.
-Requests have a maximum three-second socket timeout and at most eight concurrent
-requests. Deadline failures are published as collection errors. An exceptional
+isolated child with a deadline of 75% of the interval, capped at 20 seconds. The
+child stops its own Docker requests 2 seconds before that, so a normal overrun
+is reported by the child itself; the parent kills a child that is still running
+at the deadline. Requests have a maximum three-second socket timeout and at most
+eight concurrent requests. Deadline failures are published as collection errors. An exceptional
 OS delay that overruns the interval causes a full-interval wait, not a catch-up
 burst.
 

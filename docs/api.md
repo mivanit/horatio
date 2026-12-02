@@ -242,8 +242,12 @@ tokens. Both capability objects contain `supported` and `password_configured`
 booleans. Availability does not guarantee an individual row is actionable.
 
 The sources are `state` (the 15-minute snapshot), `sensors` (the 60-second
-snapshot), `dashboard` (fan rules, host checks, filesystem capacity, and
-`collector/state` / `collector/sensors` when a root collector stops reporting),
+snapshot), `dashboard` (fan rules, host checks, filesystem capacity,
+`collector/state` / `collector/sensors` when a root collector stops reporting,
+and the server's own faults: `hwmon/read` when a hwmon sensor read hangs for
+over 10 seconds, `glances/stuck` when Glances survives SIGKILL (a hung kernel
+call) and `filesystem/checks` when the filesystem checks fail, all critical,
+and the warning `log/rollover` when `server.log` cannot be renamed),
 `services` (a down target
 unless it has `"alarm": false`, counted while the checks are fresh),
 `containers` (confirmed expected-container faults and Docker collection failures), and
