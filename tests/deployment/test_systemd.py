@@ -542,7 +542,8 @@ def test_python_container_collector_without_dashboard_socket(
         assert result["enabled"] and result["status"] != "ok", result
         assert all(e["outcome"] == "unknown" for e in result["expected"]), result
         assert alarm_present("collection"), api("/api/alarms")
-        assert alarm_present("expected/server", "held"), api("/api/alarms")
+        # Unverifiable, not cleared: shown as last known while collection is down.
+        assert alarm_present("expected/server", "last_known"), api("/api/alarms")
         return True
 
     try:
