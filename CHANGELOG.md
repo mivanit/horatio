@@ -16,8 +16,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   [collector configuration](collector/README.md#config-etchoratioconfigjson).
 - **Cached sensor readings:** each BMC table retains its observation time and
   alarm evidence between reads. Faults from a table's last read stay active
-  (red, not retirable) until a read no longer reports them. Scheduled skips do not count as healthy checks;
-  disabled tables and failed reads have distinct statuses. History identifies
+  (red, not retirable) until a read no longer reports them. Scheduled skips do
+  not count as healthy checks; disabled tables and failed reads have distinct
+  statuses. History identifies
   cached readings with dashed segments and read-time details, including fan
   ranges and temperature maxima that contain cached readings. Power breakdowns
   avoid calculating a remainder from a mixture of fresh and cached readings.

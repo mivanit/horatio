@@ -1044,9 +1044,11 @@ def test_each_bmc_table_has_independent_schedule(
     )
     voltage_plan(tmp_path, {}, {**previous, f"{table}_status": "disabled"}, 159)
     assert json.loads((tmp_path / f"{table}-plan.json").read_text())["mode"] == "poll"
+    # An invalid setting falls back to the default interval, so the cache taken
+    # at that interval is still valid.
     voltage_plan(tmp_path, {"bmc_tables": {table: {"every_s": -1}}}, previous, 129)
     plan = json.loads((tmp_path / f"{table}-plan.json").read_text())
-    assert plan["mode"] == "poll" and plan["every_s"] == default
+    assert plan["mode"] == "cached" and plan["every_s"] == default
 
 
 def test_cached_bmc_tables_preserve_evidence_without_caching_rapl() -> None:
