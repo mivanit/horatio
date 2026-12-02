@@ -330,6 +330,14 @@ PY
 NO_DOCKER=()
 if [ "$CONTAINER_SOURCE" = collector ]; then
     NO_DOCKER=(-e '/^ProtectControlGroups=/a InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock')
+    # InaccessiblePaths= covers only the socket that exists when the service
+    # starts; one Docker creates later is open to the docker group. Group
+    # membership is what grants Docker (root-equivalent) access.
+    SERVICE_GROUPS=" $(id -nG "$SERVICE_USER") "
+    if [[ $SERVICE_GROUPS == *" docker "* ]]; then
+        echo "Warning: $SERVICE_USER is in the docker group, which can control Docker (as good as root)." >&2
+        echo "  Collector mode does not need it. Remove it with: sudo gpasswd -d $SERVICE_USER docker" >&2
+    fi
 fi
 sed -e "s|/opt/horatio|$SCRIPT_DIR|g" \
     -e "s|^User=horatio|User=$SERVICE_USER|" \

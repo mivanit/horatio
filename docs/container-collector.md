@@ -3,9 +3,14 @@
 The Python dashboard can read container state and resource measurements from a
 root-owned collector. Only that collector connects to Docker. The dashboard and
 its Glances child do not require Docker socket access in collector mode, and
-the installer denies it to them when `containers.source` is `"collector"`
-(`InaccessiblePaths=` for /run/docker.sock in horatio.service), even when the
-installing user is in the `docker` group. Direct `source: "docker"` mode retains
+the installer hides the socket from them when `containers.source` is
+`"collector"` (`InaccessiblePaths=` for /run/docker.sock in horatio.service).
+That covers only the socket present when the dashboard starts: one Docker
+creates later (Docker started after Horatio, or restarted without socket
+activation) is visible again. What actually keeps the dashboard out of Docker is
+its user (the one that ran `install.sh`) not being in the `docker` group; the
+installer warns if it is. Remove it with `sudo gpasswd -d <user> docker`, then
+rerun `./install.sh`, which restarts the dashboard without the group. Direct `source: "docker"` mode retains
 local socket access even when the root collector is installed. After changing
 `containers.source`, rerun `./install.sh --no-optional` to update the service's
 socket permissions and restart it. Installing the collector alone does not
