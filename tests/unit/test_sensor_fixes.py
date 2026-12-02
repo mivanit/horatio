@@ -446,3 +446,41 @@ def test_recorded_fan_labels_are_self_contained() -> None:
     assert renamed["fans"] == record["fans"]
     assert renamed["sensor_meta"]["fans"][key]["label"] == "Renamed by kernel"
     assert record["sensor_meta"]["fans"][key]["label"] == "Processor Fan"
+
+
+# ---- a sensor read that hangs in the kernel -------------------------------------
+def test_hung_hwmon_read_times_out_once_then_fails_fast(monkeypatch: Any) -> None:
+    import threading
+    import time
+
+    from horatio import alarm_state, core
+
+    release = threading.Event()
+    starts: list[int] = []
+
+    def hung() -> list[dict[str, Any]]:
+        starts.append(1)
+        release.wait(10)
+        return [fan("f71889ed fan1", 1200)]
+
+    monkeypatch.setattr(alarm_state.hwmon, "read_sensors", hung)
+    monkeypatch.setattr(alarm_state.hwmon, "setup_notes", lambda rows: [])
+    monkeypatch.setattr(alarm_state, "HWMON_READ_TIMEOUT", 0.2)
+    monkeypatch.setattr(alarm_state, "_hwmon_work", None)
+    monkeypatch.setitem(core._CONFIG, "fans", {})
+    alarm_state._hwmon_cache["at"] = -1e18
+    try:
+        with pytest.raises(TimeoutError, match="hung"):
+            alarm_state.get_hw_sensors()
+        # Still stuck: fail at once, never a second reader thread.
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            alarm_state.get_hw_sensors()
+        assert time.monotonic() - began < 0.1 and len(starts) == 1
+    finally:
+        release.set()
+    work = alarm_state._hwmon_work
+    assert work is not None
+    work.result(5)
+    rows = alarm_state.get_hw_sensors()["rows"]
+    assert [r["label"] for r in rows] == ["f71889ed fan1"] and len(starts) == 2

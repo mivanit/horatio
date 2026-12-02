@@ -309,9 +309,17 @@ echo "Installing $SERVICE_FILE..."
 # this checkout, the invoking user (never root: refused at the top) and the venv's
 # interpreter prefix.
 SERVICE_USER="$(id --user --name)"
+# With the root container collector the dashboard reads its snapshot, never Docker:
+# hide the socket so membership in the docker group (root-equivalent) does not
+# reach the web process or Glances.
+NO_DOCKER=()
+if [ "$WITH_CONTAINER_COLLECTOR" = 1 ]; then
+    NO_DOCKER=(-e '/^ProtectControlGroups=/a InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock')
+fi
 sed -e "s|/opt/horatio|$SCRIPT_DIR|g" \
     -e "s|^User=horatio|User=$SERVICE_USER|" \
     -e "/^BindReadOnlyPaths=/s|@PYTHON_PREFIX@|$PYTHON_PREFIX|" \
+    ${NO_DOCKER[@]+"${NO_DOCKER[@]}"} \
     "$SCRIPT_DIR/$SERVICE_FILE" | sudo tee "/etc/systemd/system/$SERVICE_FILE" > /dev/null
 
 sudo systemctl daemon-reload

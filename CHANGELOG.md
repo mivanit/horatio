@@ -25,7 +25,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   Crash-loop restoration preserves container IDs across dashboard restarts and
   source changes, so replacements do not inherit another instance's fault and
   an existing fault still requires an observed quiet period before recovery.
-
+  `install.sh --container-collector` also hides the Docker socket from the
+  dashboard and Glances (`InaccessiblePaths=`), even for a user in the `docker`
+  group; direct mode on such a host needs a TCP or proxy `docker_host`.
 - **BMC polling:** each table supports its own `{"every_s": ...}` interval or
   `false` to disable, under `bmc_tables` in `/etc/horatio/config.json`. Voltage
   defaults to 900 seconds; fan, temperature and current default to 60 seconds.
@@ -78,6 +80,16 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   sources are public plain text, limited to 600 characters and cleaned like
   summaries. Script changes take effect on the next run; config changes require
   a restart.
+- **Stuck sensor driver:** a hwmon read that hangs in the kernel no longer
+  freezes the whole server. It is given 10 seconds in its own thread; after
+  that the critical alarm `hwmon/read` is raised, fan alarms are held, and
+  sensor requests fail at once until the read returns.
+- **Alarm state that cannot be saved** (a full disk) is logged and sent to ntfy
+  once per outage instead of a traceback every pass, and no longer stops
+  retire/review requests from being answered.
+- **Journal errors:** the root collector keeps at most the newest 20000 error
+  lines of the last day, each cut to 4 KiB, so a log flood cannot exhaust its
+  memory.
 
 ## [0.5.0] - 2026-12-01
 

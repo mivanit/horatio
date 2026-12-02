@@ -532,13 +532,20 @@ function sensorRecordEntries(record, metric) {
 }
 // History recorded before rows carried `selector` still has it as the locator
 // inside the normalized ID: ["sensor-v1", source, metric, locator, ...].
+// Parsed once per ID: history matches every rule against every row.
+const voltageSelectors = new Map();
 function voltageSelector(row) {
   if (typeof row.selector === 'string') return row.selector;
-  try {
-    const id = JSON.parse(row.id);
-    if (Array.isArray(id) && id[0] === 'sensor-v1' && typeof id[3] === 'string') return id[3];
-  } catch (_) { /* a live or legacy ID is not JSON */ }
-  return null;
+  if (typeof row.id !== 'string' || row.id[0] !== '[') return null;  // live or legacy ID
+  if (!voltageSelectors.has(row.id)) {
+    let selector = null;
+    try {
+      const id = JSON.parse(row.id);
+      if (Array.isArray(id) && id[0] === 'sensor-v1' && typeof id[3] === 'string') selector = id[3];
+    } catch (_) { /* not a normalized ID */ }
+    voltageSelectors.set(row.id, selector);
+  }
+  return voltageSelectors.get(row.id);
 }
 // Display rules never change collection, history storage, or alarm coverage.
 // History tests every rule against every row of every record: compile once.

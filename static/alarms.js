@@ -1004,7 +1004,8 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
     return `<div><dt title="${escapeHtml(detail)}">${escapeHtml(measurementDisplayLabel(row))}</dt>`
       + `<dd title="${escapeHtml(detail)}">${Number.isFinite(row.value) ? row.value.toFixed(3) : '--'} V</dd></div>`;
   }).join('') + (flags.length ? `<div><dt title="${escapeHtml(flags.map(measurementDisplayLabel).join(', '))}">Status flags</dt><dd>${flags.length}</dd></div>` : ''));
-  updateCardNoData('voltage', rows.length || flags.length ? !incomplete && (valid.length > 0 || flags.length > 0) : true);
+  // Flags count as data only on a card without numeric channels.
+  updateCardNoData('voltage', rows.length || flags.length ? !incomplete && (!rows.length || valid.length > 0) : true);
 }
 
 function renderPowerReadings(rows) {

@@ -602,15 +602,9 @@ done
             "-m",
             "0755",
             "/etc/horatio",
-            "/etc/systemd/system/horatio.service.d",
         )
         write_collector(True, 10)
-        run(
-            "sudo",
-            "tee",
-            "/etc/systemd/system/horatio.service.d/deny-docker.conf",
-            input="[Service]\nInaccessiblePaths=/run/docker.sock /var/run/docker.sock\n",
-        )
+        # No drop-in here: install.sh --container-collector must hide the socket.
         run("bash", "install.sh", "--no-optional", "--container-collector", cwd=app)
         python_ready(app)
         for name in ("collect", "sensors"):

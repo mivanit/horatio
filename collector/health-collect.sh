@@ -91,9 +91,11 @@ fi
 bounded_timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS,FSTYPE,LABEL > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
 # --plain drops the bullet column, --no-legend the header/footer: one unit per line.
 bounded_timeout 60  systemctl --failed --plain --no-legend > "$tmp/failed.txt" 2> "$tmp/failed.err" || echo "exit $?" >> "$tmp/failed.err"
-# error-and-worse from every unit and the kernel in the last day.
-bounded_timeout 60  journalctl --priority err --since -24hours --quiet --no-pager --output short-iso-precise \
-                                             > "$tmp/journal-err.txt" 2> "$tmp/journal-err.err" || echo "exit $?" >> "$tmp/journal-err.err"
+# error-and-worse from every unit and the kernel in the last day. Bounded: the
+# newest 20000 lines, each cut to 4 KiB, so a flood (any local user or container
+# can log at err) cannot exhaust memory here; 20000 is then a lower bound.
+{ bounded_timeout 60 journalctl --priority err --since -24hours --lines 20000 --quiet --no-pager --output short-iso-precise \
+      2> "$tmp/journal-err.err" || echo "exit $?" >> "$tmp/journal-err.err"; } | cut -b 1-4096 > "$tmp/journal-err.txt"
 # The previous boot: its last journal lines (a clean shutdown ends with journald's
 # own "Journal stopped"; a power cut or a hang ends mid-sentence) and its kernel.
 # Reads from the end / the start of that boot, so it costs nothing however long
@@ -265,7 +267,8 @@ def check(*prefixes):
 def read(name):
     # Every file read here was written by a redirection in the bash stage above,
     # so a missing one is a bug in this script: it crashes that section (part()).
-    with open(os.path.join(tmp, name)) as f:
+    # errors="replace": cut(1) can split a UTF-8 character at its byte limit.
+    with open(os.path.join(tmp, name), errors="replace") as f:
         return f.read()
 
 def sysread(*parts):

@@ -794,10 +794,11 @@ def test_the_tracker_follows_all_three_sources(monkeypatch: pytest.MonkeyPatch) 
         raise OSError("No space left on device")
 
     monkeypatch.setattr(alarm_state, "_save_alarm_memory", cannot_save)
-    with pytest.raises(OSError):
-        run()
+    run()  # logged and notified once, not raised: actions still run this pass
+    assert alarms._alarm_save_failed
     monkeypatch.setattr(alarm_state, "_save_alarm_memory", real_save)
     run()
+    assert not alarms._alarm_save_failed
     assert log()[4:] == [("state", "raised", "smart/S1/reallocated")]
     world["state"] = snapshot(4600, [], ["smart/S1"], boot_id="b1")
     run()

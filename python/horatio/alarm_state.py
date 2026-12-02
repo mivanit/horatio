@@ -20,6 +20,8 @@ import stat
 import threading
 import time
 from collections.abc import Collection, Sequence
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Final
@@ -157,6 +159,11 @@ async def sensors_snapshot() -> Response:
 HWMON_CACHE_SEC: Final[float] = 5.0  # several cards and the recorder read per poll
 _hwmon_lock: _thread.LockType = threading.Lock()
 _hwmon_cache: dict[str, Any] = {"at": -math.inf, "data": None}
+HWMON_READ_TIMEOUT: Final[float] = 10.0
+HWMON_READ_KEY: Final[str] = "hwmon/read"
+# Set by the Glances watchdog (app.py) while Glances ignores SIGKILL.
+glances_stuck: str | None = None
+_hwmon_work: Future[list[dict[str, Any]]] | None = None
 # Fans seen above 0 RPM since the server started: one of these at 0 has stopped,
 # it is not an empty header, so hide_if_zero no longer hides it.
 _fans_spun: set[str] = set()
@@ -194,6 +201,37 @@ def _sensor_hidden(label: str) -> bool:
     return any(p.match(n) for p in _SENSOR_HIDE for n in names)
 
 
+def _read_hwmon() -> list[dict[str, Any]]:
+    """hwmon.read_sensors() in one daemon thread, outside the shared executor.
+
+    A hung sensor driver blocks a sysfs read in the kernel; it cannot be
+    cancelled. Wait at most HWMON_READ_TIMEOUT for it, and while it stays stuck
+    fail at once instead of starting another, so no request piles up behind it
+    (call with _hwmon_lock held).
+    """
+    global _hwmon_work
+    stuck = TimeoutError(
+        f"hwmon sensor read exceeded {HWMON_READ_TIMEOUT:g}s; a sensor driver "
+        "may be hung. Fans and temperatures are not being watched."
+    )
+    if _hwmon_work is not None and not _hwmon_work.done():
+        raise stuck
+    work: Future[list[dict[str, Any]]] = Future()
+
+    def read() -> None:
+        try:
+            work.set_result(hwmon.read_sensors())
+        except BaseException as error:
+            work.set_exception(error)
+
+    _hwmon_work = work
+    threading.Thread(target=read, name="hwmon-read", daemon=True).start()
+    try:
+        return work.result(HWMON_READ_TIMEOUT)
+    except FutureTimeout:  # distinct from TimeoutError before 3.11
+        raise stuck from None
+
+
 def get_hw_sensors() -> dict[str, Any]:
     """``rows`` (Glances-shaped, fan rules applied), ``alarms`` and ``notes`` (sync).
 
@@ -205,7 +243,7 @@ def get_hw_sensors() -> dict[str, Any]:
             return _hwmon_cache["data"]
         raw: list[dict[str, Any]] = []
         hidden: set[str] = set()
-        for r in hwmon.read_sensors():
+        for r in _read_hwmon():
             identity: str = r.get("id") or r["label"]
             if _sensor_hidden(identity) or _sensor_hidden(r["label"]):
                 hidden.update((identity, r["label"]))
@@ -337,7 +375,18 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
     (hostcheck: a pending reboot, an NVIDIA driver/library mismatch; zfs: pool
     health and scrubs). The same
     shape as get_hw_sensors without ``rows`` (sync)."""
-    hw: dict[str, Any] = get_hw_sensors()
+    hw: dict[str, Any]
+    try:
+        hw = get_hw_sensors()
+        hw_checked = [*hw["checked"], HWMON_READ_KEY]
+    except TimeoutError as error:
+        # Nothing checked: remembered fan alarms stay held, none clear.
+        hw = {
+            "alarm_items": [
+                {"key": HWMON_READ_KEY, "text": str(error), "severity": "critical"}
+            ],
+        }
+        hw_checked = []
     host: hostcheck.Findings
     if refresh:
         host = _host_findings()
@@ -348,7 +397,13 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
         host, summary, status = _cached_host_checks()
     host = host.merge(system.filesystem_capacity_findings())
     items: list[dict[str, Any]] = [*hw["alarm_items"], *host.alarms]
-    checked: list[str] = [*hw["checked"], *host.checked]
+    checked: list[str] = [*hw_checked, *host.checked]
+    if glances_stuck is None:
+        checked.append("glances/stuck")
+    else:
+        items.append(
+            {"key": "glances/stuck", "text": glances_stuck, "severity": "critical"}
+        )
     # A stopped or broken root collector means SMART, RAID, failed units and the
     # BMC log are no longer watched: an alarm, not just a yellow card.
     for source, path, stale_sec, unit in (

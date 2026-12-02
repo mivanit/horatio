@@ -217,17 +217,10 @@ async def _observe_containers_locked(
         alarm_state._alarm_memory = memory
         if not await _send_and_record(events):
             return
-        try:
-            await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
-        except OSError:
-            # Already applied in memory: retrying this observation would block
-            # the next collection (and startup reconciliation). A later round
-            # retries the save; _save_alarm_memory exposes the persistence error.
-            core.logger.exception(
-                "Alarm state cannot be saved; continuing observations"
-            )
-            return
-        _alarm_memory_saved = snapshot["fetched_at"]
+        # Already applied in memory: retrying this observation would block the
+        # next collection (and startup reconciliation). A later round retries.
+        if await _save_memory(memory):
+            _alarm_memory_saved = snapshot["fetched_at"]
 
 
 def _append_container_presentation(body: dict[str, Any]) -> None:
@@ -336,6 +329,30 @@ async def _send_and_record(events: list[dict[str, Any]]) -> bool:
             notify.warn(f"Alarm history cannot be written: {error}")
         _alarm_log_failed = True
         return False
+    return True
+
+
+_alarm_save_failed = False
+
+
+async def _save_memory(memory: dict[str, Any]) -> bool:
+    """Save alarm memory; on failure log and notify once per outage, never raise.
+
+    Memory was already applied, so observations go on and a later pass retries.
+    /api/alarms shows the error (persistence.memory_write) the whole time.
+    """
+    global _alarm_save_failed
+    try:
+        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+    except OSError as error:
+        if not _alarm_save_failed:
+            core.logger.exception("Alarm state cannot be saved; retrying each pass")
+            notify.warn(f"Alarm state cannot be saved (disk full?): {error}")
+        _alarm_save_failed = True
+        return False
+    if _alarm_save_failed:
+        core.logger.info("Alarm state saved again")
+    _alarm_save_failed = False
     return True
 
 
@@ -450,8 +467,8 @@ async def _observe_plugins_locked(
         alarm_state._alarm_memory = memory
         if not await _send_and_record(events):
             return
-        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
-        _alarm_memory_saved = now
+        if await _save_memory(memory):
+            _alarm_memory_saved = now
 
 
 async def _track_alarms_once() -> None:
@@ -650,8 +667,7 @@ async def _track_alarms_once() -> None:
         or collectors_moved
         or learned_drives
         or now - _alarm_memory_saved >= 60
-    ):
-        await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
+    ) and await _save_memory(memory):
         _alarm_memory_saved = now
 
 
@@ -676,9 +692,13 @@ async def alarm_tracker() -> None:
                 )
                 reconcile = False
             await track_alarms_once()
-            await process_alarm_actions()
         except Exception:
             core.logger.exception("alarm history: a pass failed")
+        # Separately: a failing pass must not leave operator requests unanswered.
+        try:
+            await process_alarm_actions()
+        except Exception:
+            core.logger.exception("alarm actions: a pass failed")
         await asyncio.sleep(alarm_state.ALARM_TRACK_INTERVAL)
 
 

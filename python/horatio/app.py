@@ -179,13 +179,36 @@ async def check_disconnected_clients() -> None:
                 if APP.state.glances_misses >= GLANCES_MAX_MISSES:
                     why = f"has not answered for {APP.state.glances_misses} checks"
             if why and time.time() - APP.state.glances_started_at >= 60:
-                core.logger.error("Glances %s; restarting (see logs/glances.log)", why)
+                if alarm_state.glances_stuck is None:
+                    core.logger.error(
+                        "Glances %s; restarting (see logs/glances.log)", why
+                    )
                 if glances.poll() is None:
                     glances.kill()
-                    await asyncio.to_thread(glances.wait, 5)
-                APP.state.glances_process = start_glances(APP.state.glances_port)
-                APP.state.glances_started_at = time.time()
-                APP.state.glances_misses = 0
+                    try:
+                        await asyncio.to_thread(glances.wait, 5)
+                    except subprocess.TimeoutExpired:
+                        # SIGKILL waits for an uninterruptible kernel call (a
+                        # dead NFS mount, a hung driver); until it returns the
+                        # process keeps its port, so no replacement can start.
+                        if alarm_state.glances_stuck is None:
+                            alarm_state.glances_stuck = (
+                                f"Glances (pid {glances.pid}) is stuck in the kernel"
+                                " and ignores SIGKILL, likely on a dead mount; cards"
+                                " that use it are unavailable until it exits"
+                            )
+                            core.logger.error(
+                                "%s (see /proc/%d/stack)",
+                                alarm_state.glances_stuck,
+                                glances.pid,
+                            )
+                            notify.warn(alarm_state.glances_stuck)
+                        why = None
+                if why:
+                    alarm_state.glances_stuck = None
+                    APP.state.glances_process = start_glances(APP.state.glances_port)
+                    APP.state.glances_started_at = time.time()
+                    APP.state.glances_misses = 0
             now: float = time.time()
             disconnected: list[str] = [
                 ip for ip, ts in client_last_seen.items() if now - ts > CLIENT_TIMEOUT

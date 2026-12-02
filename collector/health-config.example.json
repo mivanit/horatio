@@ -1,5 +1,4 @@
 {
-  "containers": { "enabled": false, "every_s": 60 },
   "_comment": "Per-machine collector config. install.sh installs it once to /etc/horatio/config.json and never overwrites it; edit it there. Keys are documented in README.md (Config section).",
   "sel_fault_patterns": [
     "AC lost",
@@ -26,5 +25,6 @@
     "current": { "every_s": 60 },
     "voltage": { "every_s": 900 }
   },
+  "containers": { "enabled": false, "every_s": 60 },
   "backup_timer": null
 }
