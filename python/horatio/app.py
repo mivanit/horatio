@@ -41,6 +41,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from horatio import (
     alarm_state,
     alarms,
+    container_snapshot,
     containers,
     core,
     history,
@@ -126,6 +127,17 @@ def stop_glances(process: subprocess.Popen[bytes]) -> None:
 GLANCES_MAX_MISSES: Final[int] = (
     3  # failed 5 s probes in a row (~30 s) before a restart
 )
+
+
+async def _container_observer() -> None:
+    if containers.SETTINGS.source == "collector":
+        await alarms._alarm_ready.wait()
+        await container_snapshot.run_collector_reader(
+            alarms.observe_container_alarms,
+            saved=alarm_state._alarm_memory.get("containers", {}),
+        )
+    else:
+        await containers.runner(alarms.observe_container_alarms)
 
 
 async def _glances_answers() -> bool:
@@ -258,11 +270,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
             tasks.append(alarm_task)
             if containers.SETTINGS.enabled:
-                tasks.append(
-                    asyncio.create_task(
-                        containers.runner(alarms.observe_container_alarms)
-                    )
-                )
+                tasks.append(asyncio.create_task(_container_observer()))
 
             services_task: asyncio.Task[None] | None = None
             if services.HTTP_TARGETS:

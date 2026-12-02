@@ -25,6 +25,7 @@ from horatio import (
     alarm_state,
     containers,
     core,
+    drive_presence,
     notify,
     plugincards,
     services,
@@ -50,6 +51,9 @@ def _apply_container_observation(
     seen = memory.get("containers", {})
     if seen.get("sequence", -1) >= sequence:
         return []
+    source_cursor = snapshot.get("source_cursor")
+    if source_cursor is not None and source_cursor == seen.get("source_cursor"):
+        return []
     ts = snapshot["fetched_at"]
     previous = dict(seen.get("alarms", {}))
     matchers = (
@@ -74,7 +78,22 @@ def _apply_container_observation(
                 }
             )
             del previous[key]
-    gap = not seen or ts - seen.get("ts", ts) > 3 * containers.SETTINGS.check_interval
+    cadence = snapshot.get(
+        "every_s",
+        seen.get("every_s", 60)
+        if containers.SETTINGS.source == "collector"
+        else containers.SETTINGS.check_interval,
+    )
+    gap = (
+        not seen
+        or bool(snapshot.get("source_gap"))
+        or seen.get("source_mode", containers.SETTINGS.source)
+        != containers.SETTINGS.source
+        or (
+            containers.SETTINGS.source != "collector"
+            and ts - seen.get("ts", ts) > 3 * cadence
+        )
+    )
     failures = dict(seen.get("failures", {})) if not gap else {}
     # A successful retirement supersedes already captured evidence for that
     # key, including a callback retry whose earlier append failed. Newer rounds
@@ -154,8 +173,18 @@ def _apply_container_observation(
         "sequence": sequence,
         "failures": failures,
         "matchers": matchers,
+        "source_mode": containers.SETTINGS.source,
+        "looping_ids": snapshot.get("looping_ids", seen.get("looping_ids", [])),
         # Runtime only: the loader discards this with sequence/failure counters.
         "retired_through": retired_through,
+        **(
+            {
+                "source_cursor": source_cursor or seen.get("source_cursor"),
+                "every_s": cadence,
+            }
+            if containers.SETTINGS.source == "collector"
+            else {}
+        ),
     }
     return [
         {"timestamp": alarm_state._iso(ts), "source": "containers", **event}
@@ -447,6 +476,35 @@ async def _track_alarms_once() -> None:
     own: dict[str, Any] | None = memory.get("dashboard")
     away: bool = own is None or now - own["ts"] > alarm_state.ALARM_TRACKER_GAP_SEC
     events: list[dict[str, Any]] = []
+    previous_registry = (own or {}).get("drive_registry")
+    try:
+        inventory = await asyncio.to_thread(system._disk_inventory)
+        registry, policy_retirements, learned_drives = drive_presence.observe(
+            previous_registry, inventory, core.DRIVE_PRESENCE_CONFIG, now
+        )
+    except Exception as error:
+        # A failed inventory cannot clear a missing drive or erase its identity.
+        from horatio.storage import Inventory
+
+        registry, policy_retirements, learned_drives = drive_presence.observe(
+            previous_registry,
+            Inventory({}, set(), [str(error)[:200]]),
+            core.DRIVE_PRESENCE_CONFIG,
+            now,
+        )
+    drive_items, drive_checked = drive_presence.findings(registry)
+    for key, reason in policy_retirements.items():
+        old = (own or {}).get("alarms", {}).pop(key, None)
+        if old:
+            events.append(
+                {
+                    "timestamp": alarm_state._iso(now),
+                    "source": "dashboard",
+                    "event": "retired",
+                    **{k: old[k] for k in alarm_state._ALARM_FIELDS if k in old},
+                    "reason": reason,
+                }
+            )
     source: str
     snapshot: dict[str, Any]
     for source, snapshot in (("state", state), ("sensors", sensors)):
@@ -528,21 +586,41 @@ async def _track_alarms_once() -> None:
             )
     # The server's own findings: when they cannot be read the pass goes on without
     # them (nothing of theirs is cleared), so they never cost the collectors' events.
-    if hw is not None:
+    if hw is not None or drive_items or registry:
         try:
-            capture = hw.get("zfs", {}).get("observed_at")
+            capture = (hw or {}).get("zfs", {}).get("observed_at")
             previous = memory.get("dashboard", {}).get("zfs_observed_at")
+            unchanged_dashboard = (
+                tuple(
+                    key
+                    for key in (own or {}).get("alarms", {})
+                    if not key.startswith("drive/")
+                )
+                if hw is None
+                else ("zfs/",)
+                if capture is not None and capture == previous
+                else ()
+            )
             events += alarm_state.observe_alarms(
                 memory,
                 "dashboard",
-                hw["alarm_items"],
-                hw["checked"],
+                [
+                    item
+                    for item in (hw or {}).get("alarm_items", [])
+                    if not item.get("key", "").startswith("drive/")
+                ]
+                + drive_items,
+                [
+                    key
+                    for key in (hw or {}).get("checked", [])
+                    if not key.startswith("drive/")
+                ]
+                + drive_checked,
                 now,
                 core._BOOT_ID,
-                unchanged=("zfs/",)
-                if capture is not None and capture == previous
-                else (),
+                unchanged=unchanged_dashboard,
             )
+            memory["dashboard"]["drive_registry"] = registry
             if capture is not None:
                 memory["dashboard"]["zfs_observed_at"] = capture
         except Exception:
@@ -560,7 +638,13 @@ async def _track_alarms_once() -> None:
         return
     # The file also says when the tracker last ran, which is how a restart knows
     # how long it was away: so it is refreshed about once a minute regardless.
-    if events or pending or collectors_moved or now - _alarm_memory_saved >= 60:
+    if (
+        events
+        or pending
+        or collectors_moved
+        or learned_drives
+        or now - _alarm_memory_saved >= 60
+    ):
         await asyncio.to_thread(alarm_state._save_alarm_memory, memory)
         _alarm_memory_saved = now
 
@@ -661,6 +745,10 @@ async def alarms() -> Response:
     for row in [*body["active"], *body["held"]]:
         if row["source"] == "dashboard" and _missing_pool_name(row.get("key", "")):
             row["retirement"] = "pool"
+        elif row["source"] == "dashboard" and drive_presence.missing_key(
+            row.get("key", "")
+        ):
+            row["retirement"] = "drive"
     for row in body["last_known"]:
         if (
             row["source"] in ("state", "sensors")
@@ -800,6 +888,60 @@ async def _retire_pool_alarm(
             return _result(409, error=str(error))
         except OSError as error:
             return _result(503, error=str(error))
+        alarm_state._alarm_memory = memory
+        _alarm_memory_saved = now
+        return _result(status="retired", source="dashboard", key=key)
+
+
+async def _retire_drive_alarm(
+    key: str, since: float, note: str, action_id: str | None
+) -> ActionResult:
+    """Remove a proved-absent expectation and its occurrence in one state save."""
+    global _alarm_memory_saved
+    async with _alarm_update_lock:
+        memory = copy.deepcopy(alarm_state._alarm_memory)
+        dashboard = memory.get("dashboard", {})
+        entry = dashboard.get("alarms", {}).get(key, {})
+        if entry.get("since") != since or "cleared_at" in entry:
+            return _result(409, error="Alarm changed or cleared; refresh and try again")
+        registry = drive_presence.load(dashboard.get("drive_registry"))
+        if registry.get("blocked"):
+            return _result(
+                503, error="Drive registry needs repair; retirement was not applied"
+            )
+        identity = drive_presence.retirement_id(registry, key)
+        if identity is None:
+            return _result(409, error="Drive expectation is no longer present")
+        try:
+            inventory = await asyncio.to_thread(system._disk_inventory)
+            current, _, _ = drive_presence.observe(
+                registry, inventory, core.DRIVE_PRESENCE_CONFIG, time.time()
+            )
+            if (
+                current.get("blocked")
+                or current["drives"][identity]["status"] != "missing"
+            ):
+                return _result(
+                    409,
+                    error="Drive is present, excluded, or absence cannot be verified",
+                )
+            # Do not learn other drives through an action: only the tracker learns.
+            del registry["drives"][identity]
+            dashboard["drive_registry"] = registry
+            del dashboard["alarms"][key]
+            now = time.time()
+            event = {
+                "timestamp": alarm_state._iso(now),
+                "source": "dashboard",
+                "event": "retired",
+                **{k: entry[k] for k in alarm_state._ALARM_FIELDS if k in entry},
+                "reason": "drive_removed",
+                **({"note": note} if note else {}),
+                **({"action_id": action_id} if action_id else {}),
+            }
+            await asyncio.to_thread(_persist_alarm_action, memory, event)
+        except (OSError, ValueError) as error:
+            return _result(503, error=f"Could not verify or save retirement: {error}")
         alarm_state._alarm_memory = memory
         _alarm_memory_saved = now
         return _result(status="retired", source="dashboard", key=key)
@@ -1036,6 +1178,8 @@ async def _apply_alarm_action(
             )
         if source == "dashboard" and _missing_pool_name(key):
             return await _retire_pool_alarm(key, since, note, action_id)
+        if source == "dashboard" and drive_presence.missing_key(key):
+            return await _retire_drive_alarm(key, since, note, action_id)
         unchecked_since = body.get("unchecked_since")
         if body.get("retirement") == "collector" and source in ("state", "sensors"):
             return await _retire_held_alarm(

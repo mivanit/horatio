@@ -145,28 +145,33 @@ def read_inventory(
             path / "device/wwid", identity_errors
         )
         # virtio_blk keeps its serial on the disk itself, not under device/.
-        serial = _identity_read(path / "device/serial", identity_errors) or _identity_read(
-            path / "serial", identity_errors
-        )
+        serial = _identity_read(
+            path / "device/serial", identity_errors
+        ) or _identity_read(path / "serial", identity_errors)
         model = _identity_read(path / "device/model", identity_errors)
         number = _read(path / "dev")
         record = udev_data / f"b{number}"
         fields = dict(
             line[2:].split("=", 1)
-            for line in (_identity_read(record, identity_errors, 1 << 20) if number else "").splitlines()
+            for line in (
+                _identity_read(record, identity_errors, 1 << 20) if number else ""
+            ).splitlines()
             if line.startswith("E:") and "=" in line
         )
         udev_serial = (
             fields.get("ID_SERIAL", "").strip()
-            if fields.get("ID_BUS") != "usb" and fields.get("ID_SERIAL_SHORT", "").strip()
+            if fields.get("ID_BUS") != "usb"
+            and fields.get("ID_SERIAL_SHORT", "").strip()
             else ""
         )
         candidates = [
-            value for value in (
+            value
+            for value in (
                 f"wwid:{wwid}" if wwid else "",
                 f"serial:{model}:{serial}" if serial else "",
                 f"udev:{udev_serial}" if udev_serial else "",
-            ) if value
+            )
+            if value
         ]
         persistent = (
             f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")

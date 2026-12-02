@@ -27,7 +27,15 @@ from typing import Any, BinaryIO, Final
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from horatio import core, hostcheck, hwmon, measurements, storage, system
+from horatio import (
+    core,
+    drive_presence,
+    hostcheck,
+    hwmon,
+    measurements,
+    storage,
+    system,
+)
 
 router: APIRouter = APIRouter()
 
@@ -117,6 +125,9 @@ async def storage_health() -> Response:
         )
     )
     result["measurements"] = measurements.drives(result["physical_drives"], boot)
+    result["drive_presence"] = drive_presence.summary(
+        memory.get("dashboard", {}).get("drive_registry")
+    )
     return core.json_response(result)
 
 
@@ -366,6 +377,22 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
                     "severity": "critical",
                 }
             )
+    drive_items, drive_checked = drive_presence.findings(
+        _alarm_memory.get("dashboard", {}).get("drive_registry")
+    )
+    # The kernel has seen a return, but the alarm needs consecutive confirmed
+    # observations before clearing. Keep that occurrence visible meanwhile.
+    current_drive_keys = {item["key"] for item in drive_items}
+    drive_items.extend(
+        {field: entry[field] for field in ("key", "text", "severity") if field in entry}
+        for key, entry in _alarm_memory.get("dashboard", {}).get("alarms", {}).items()
+        if drive_presence.missing_key(key)
+        and key not in current_drive_keys
+        and entry.get("absent", 0) > 0
+        and "cleared_at" not in entry
+    )
+    items.extend(drive_items)
+    checked.extend(drive_checked)
     return {
         "status": status,
         "zfs": summary,
@@ -688,6 +715,7 @@ def track_alarms(
             unchecked: int = int(old.get("unchecked", 0)) + 1
             if (
                 held_expire_sec is not None
+                and not drive_presence.missing_key(key)
                 and now - unchecked_since > held_expire_sec
                 and unchecked >= ALARM_HELD_EXPIRE_SNAPSHOTS
             ):
@@ -806,11 +834,13 @@ def observe_alarms(
             ]
         # A deliberately slower table is neither new evidence nor a failed
         # check. Preserve its healthy-read streak. Faults its last read still
-        # reports are current (the collector lists them); any other open entry
-        # is shown as unchecked instead of dropped from the alarm view.
+        # reports are current (the collector lists them); one that read clean
+        # (`absent`) is clearing, hidden like any source's; any other open
+        # entry is shown as unchecked instead of dropped from the alarm view.
         for key, entry in list(alarms.items()):
             if (
                 "cleared_at" not in entry
+                and "absent" not in entry
                 and key not in current
                 and any(key.startswith(prefix) for prefix in prefixes)
             ):
@@ -819,6 +849,8 @@ def observe_alarms(
                     "unchecked_since": entry.get("unchecked_since", held_since),
                 }
     memory[source] = {"ts": ts, "boot_id": boot_id, "alarms": alarms}
+    if source == "dashboard" and seen and "drive_registry" in seen:
+        memory[source]["drive_registry"] = seen["drive_registry"]
     stamp: str = _iso(ts)
     return [
         {"timestamp": stamp, "source": source, **e} for e in events + changes
@@ -827,23 +859,44 @@ def observe_alarms(
 
 # Read-loss stays visible for this process; a later save cannot recover lost evidence.
 _alarm_io_errors: dict[str, str] = {}
+_unreadable_memory_paths: set[Path] = set()
 
 
 def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
-    """What the tracker knew when it last ran (sync). A missing or unreadable file
-    is an empty memory: every current alarm is then ``initial`` again."""
+    """Load observations; unreadable state blocks drive re-baselining.
+
+    First-install absence is empty memory. Invalid evidence is retained in the
+    blocked registry while independently valid alarm sources keep working.
+    """
     path = path or ALARM_MEMORY_FILE
     e: OSError | ValueError
+    raw: str | None = None
     try:
-        memory: Any = json.loads(path.read_text())
+        raw = path.read_text()
+        memory: Any = json.loads(raw)
+        _unreadable_memory_paths.discard(path)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
         _alarm_io_errors["memory_read"] = (
             f"Alarm memory could not be read; previous evidence may be lost: {e}"
         )
-        core.logger.error("Alarm history: cannot read %s (%s); starting over", path, e)
-        return {}
+        core.logger.error(
+            "Alarm history: cannot read %s (%s); drive monitoring blocked", path, e
+        )
+        if raw is None:
+            _unreadable_memory_paths.add(path)
+        return {
+            "dashboard": {
+                "ts": time.time(),
+                "boot_id": core._BOOT_ID,
+                "alarms": {},
+                "drive_registry": drive_presence.blocked(
+                    raw,
+                    "Alarm memory could not be read; repair saved state before monitoring drives",
+                ),
+            }
+        }
 
     # Only what the tracker itself could have written is taken back, entry by
     # entry: one bad value must not stop every later pass.
@@ -896,13 +949,42 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
                     else {}
                 ),
             }
+            if source == "dashboard" and "drive_registry" in seen:
+                out[source]["drive_registry"] = drive_presence.load(
+                    seen["drive_registry"]
+                )
             if source == "containers":
+                if seen.get("source_mode") in ("docker", "collector"):
+                    out[source]["source_mode"] = seen["source_mode"]
                 # Require new observations after restart, never replay a partial
                 # recovery streak or a runtime sequence from the previous process.
                 for entry in out[source]["alarms"].values():
                     entry.pop("absent", None)
                 if isinstance(seen.get("matchers"), dict):
                     out[source]["matchers"] = seen["matchers"]
+                cursor = seen.get("source_cursor")
+                if (
+                    isinstance(cursor, dict)
+                    and all(
+                        isinstance(cursor.get(k), str)
+                        and re.fullmatch(r"[a-zA-Z0-9-]{1,80}", cursor[k])
+                        for k in ("boot_id", "run_id")
+                    )
+                    and type(cursor.get("sequence")) is int
+                    and cursor["sequence"] >= 1
+                ):
+                    out[source]["source_cursor"] = cursor
+                interval = seen.get("every_s")
+                if type(interval) is int and 10 <= interval <= 300:
+                    out[source]["every_s"] = interval
+                looping = seen.get("looping_ids")
+                if isinstance(looping, list):
+                    out[source]["looping_ids"] = [
+                        identity
+                        for identity in looping
+                        if isinstance(identity, str)
+                        and re.fullmatch(r"[a-f0-9]{64}", identity)
+                    ][:512]
     if (
         not isinstance(memory, dict)
         or len(out) != len(memory)
@@ -914,6 +996,17 @@ def _load_alarm_memory(path: Path | None = None) -> dict[str, Any]:
         _alarm_io_errors["memory_read"] = (
             "Invalid alarm memory entries were skipped; previous evidence may be lost"
         )
+    if not isinstance(memory, dict) or (
+        "dashboard" in memory and "dashboard" not in out
+    ):
+        out["dashboard"] = {
+            "ts": time.time(),
+            "boot_id": core._BOOT_ID,
+            "alarms": {},
+            "drive_registry": drive_presence.blocked(
+                memory, "Saved drive state is invalid; repair saved state"
+            ),
+        }
     return out
 
 
@@ -922,6 +1015,10 @@ def _save_alarm_memory(memory: dict[str, Any], path: Path | None = None) -> None
     file after a power cut would forget every alarm's start."""
     path = path or ALARM_MEMORY_FILE
     try:
+        if path in _unreadable_memory_paths:
+            raise OSError(
+                "Refusing to overwrite unreadable alarm memory; repair its readability first"
+            )
         path.parent.mkdir(exist_ok=True)
         core._atomic_write(path, json.dumps(memory).encode())
     except OSError as error:

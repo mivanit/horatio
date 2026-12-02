@@ -101,18 +101,12 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
     if snapshot.get("status") != "ok":
         return []
     rows = []
-    for metric, unit in (
-        ("temps", "C"),
-        ("fans", "RPM"),
-        ("power", "W"),
-        ("voltage", "V"),
+    for metric, unit, table in (
+        ("temps", "C", "temperature"),
+        ("fans", "RPM", "fan"),
+        ("power", "W", "current"),
+        ("voltage", "V", "voltage"),
     ):
-        table = {
-            "temps": "temperature",
-            "fans": "fan",
-            "power": "current",
-            "voltage": "voltage",
-        }[metric]
         for row in snapshot.get(metric) or []:
             if not isinstance(row, dict):
                 continue
@@ -145,8 +139,12 @@ def collector(snapshot: dict[str, Any], boot: str) -> list[dict[str, Any]]:
                     metric,
                     identity,
                     label,
+                    # A failed voltage capture's values are partial; one odd
+                    # line in a fan/temp/current table costs only that line.
                     None
-                    if source == "bmc" and snapshot.get(f"{table}_status") == "error"
+                    if metric == "voltage"
+                    and source == "bmc"
+                    and snapshot.get("voltage_status") == "error"
                     else row.get("value"),
                     unit,
                     scope="observation"

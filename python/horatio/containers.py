@@ -541,6 +541,7 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
         "fetched_at": time.time(),
         "rows": rows,
         "expected": expectations(rows, status),
+        "looping_ids": sorted(_looping),
     }
 
 
@@ -572,7 +573,9 @@ def snapshot() -> dict[str, Any]:
         else None
     )
     result["age_sec"] = age
-    if age is not None and age > 3 * SETTINGS.check_interval:
+    interval = result.get("every_s", SETTINGS.check_interval)
+    result["every_s"] = interval
+    if age is not None and age > 3 * interval:
         result["status"] = result["metrics_status"] = "stale"
     if result["status"] != "ok":
         for row in result["rows"]:
@@ -608,11 +611,6 @@ async def runner(
     on_observation: Callable[[dict[str, Any], int, bool], Awaitable[None]],
 ) -> None:
     global _latest, _completed_mono, _sequence
-    if SETTINGS.source == "collector":
-        from horatio.container_snapshot import run_collector_reader
-
-        await run_collector_reader(on_observation)
-        return
     started = time.monotonic()
     host = urlsplit(SETTINGS.docker_host)
     transport = (

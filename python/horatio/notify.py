@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from horatio import core
+from horatio import core, drive_presence
 
 NOTIFY_FILE: Final[Path] = core.ROOT_DIR / "notify.json"
 PUBLIC_SERVER: Final[str] = "https://ntfy.sh"
@@ -235,6 +235,7 @@ def _event_line(
         and (
             event.get("key") == "filesystem/checks"
             or str(event.get("key")).startswith("collector/")
+            or drive_presence.missing_key(str(event.get("key")))
         )
     )
     if (

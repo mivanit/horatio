@@ -31,7 +31,7 @@ from fastapi import Request
 from fastapi.responses import Response
 from starlette.datastructures import State
 
-from horatio import hostcheck, netio, storage, zfs
+from horatio import drive_presence, hostcheck, netio, storage, zfs
 from horatio.measurements import number as _num
 
 _MEASUREMENT_SCOPE = secrets.token_hex(8)
@@ -196,10 +196,15 @@ def _cfg_num(
 
 _CONFIG: Final[dict[str, Any]] = _load_config()
 try:
+    DRIVE_PRESENCE_CONFIG: Final[dict[str, Any]] = drive_presence.settings(
+        _CONFIG.get("drive_presence", {})
+    )
     DISK_IO_CONFIG: Final[dict[str, Any]] = storage.settings(_CONFIG.get("disk_io", {}))
     FILESYSTEM_CONFIG: Final[dict[str, Any]] = storage.settings(
         _CONFIG.get("filesystems", {})
     )
+    # The browser applies voltage display rules; a typo must not pass silently.
+    storage.settings(_CONFIG.get("voltage", {}), "voltage")
     NETWORK_IO_CONFIG: Final[dict[str, Any]] = netio.settings(
         _CONFIG.get("network_io", {})
     )
