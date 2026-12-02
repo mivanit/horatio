@@ -303,7 +303,12 @@ async def hw_sensors() -> Response:
     """Temperatures, fans, power and voltage in Glances' sensors shape (it used to
     be Glances' plugin; the Lua backend serves the same shape). Power rows carry
     ``total``: true only for a reading of the whole machine."""
-    data: dict[str, Any] = await asyncio.to_thread(get_hw_sensors)
+    try:
+        data: dict[str, Any] = await asyncio.to_thread(get_hw_sensors)
+    except TimeoutError as error:
+        # Not logged: every open tab polls this, and the hwmon/read alarm
+        # already reports the stuck driver.
+        return core.json_response({"error": str(error)}, status_code=503)
     return core.json_response(
         [
             {

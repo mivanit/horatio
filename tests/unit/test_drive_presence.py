@@ -678,8 +678,7 @@ def test_selectors_critical_and_bays() -> None:
     assert [(i["key"], i["severity"]) for i in items] == [(empty_bay, "warning")]
     assert drive_presence.bay_key("pci-0000:00:17.0-ata-2") in checked
     assert drive_presence.missing_key(empty_bay)
-    # The boot drive goes: critical by its remembered port. Its bay is not a
-    # watched bay, so only the drive alarms.
+    # The boot drive goes: critical by its remembered port.
     gone, _, _ = observed(first, inventory(("sdb", ["wwid:data"])), 1030, **rules)
     severities = {i["key"]: i["severity"] for i in drive_presence.findings(gone)[0]}
     assert severities[drive_presence.alarm_key("wwid:boot")] == "critical"
@@ -691,3 +690,36 @@ def test_selectors_critical_and_bays() -> None:
     scratch = inventory(("sdc", ["wwid:scratch"]))
     scratch.devices["sdc"]["model"] = "Scratch 1TB"
     assert not observed(None, scratch, 1000, **rules)[0]["drives"]
+
+
+def test_ignored_usb_with_a_shared_weak_alias_keeps_the_missing_alarm() -> None:
+
+    first, _, _ = observed(None, inventory(("sda", ["wwid:one", "serial:m:0000"])))
+    gone, _, _ = observed(first, inventory(), 1030)
+    usb = inventory(("sdz", ["serial:m:0000"]))
+    usb.devices["sdz"]["bus"] = "usb"
+    result, retire, _ = observed(gone, usb, 1060)
+    assert result["drives"]["wwid:one"]["status"] == "missing" and not retire
+    # Its own ID on USB: an ignored device, and its bus is remembered for next time.
+    moved = inventory(("sdz", ["wwid:one"]))
+    moved.devices["sdz"]["bus"] = "usb"
+    result, retire, _ = observed(gone, moved, 1090)
+    assert result["drives"]["wwid:one"]["bus"] == "usb"
+    unplugged, _, _ = observed(result, inventory(), 1120)
+    assert unplugged["drives"]["wwid:one"]["status"] == "excluded"
+
+
+def test_a_scan_without_udev_keeps_port_and_bus() -> None:
+    from horatio import drive_presence
+
+    rules = {"critical": ["path:pci-1"], "bays": ["pci-1"]}
+    scan = inventory(("sda", ["wwid:one"]))
+    scan.devices["sda"].update(path="pci-1", bus="ata")
+    first, _, _ = observed(None, scan, 1000, **rules)
+    blind, _, _ = observed(first, inventory(("sda", ["wwid:one"])), 1030, **rules)
+    row = blind["drives"]["wwid:one"]
+    assert (row["path"], row["bus"], row["critical"]) == ("pci-1", "ata", True)
+    assert blind["bays"]["pci-1"]["status"] == "present"
+    gone, _, _ = observed(blind, inventory(), 1060, **rules)
+    items = drive_presence.findings(gone)[0]
+    assert {i["severity"] for i in items} == {"critical"} and len(items) == 2

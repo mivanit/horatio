@@ -191,7 +191,9 @@ def test_host_findings_join_the_servers_own_alarm_source(
     # No collector installed here (tests/unit/conftest.py): nothing to watch.
     assert found["checked"] == [
         "fan/x",
+        "hwmon/read",
         "reboot",
+        "glances/stuck",
         "collector/state",
         "collector/sensors",
     ]

@@ -88,6 +88,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   sources are public plain text, limited to 600 characters and cleaned like
   summaries. Script changes take effect on the next run; config changes require
   a restart.
+- **server.log is never deleted:** it still rolls over at 5 MiB, now into
+  `server.log.<time>.gz` archives that are kept forever; before, only the
+  newest five 5 MiB files were kept and older ones were deleted.
 - **Stuck sensor driver:** a hwmon read that hangs in the kernel no longer
   freezes the whole server. It is given 10 seconds in its own thread; after
   that the critical alarm `hwmon/read` is raised, fan alarms are held, and

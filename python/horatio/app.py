@@ -14,10 +14,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import gzip
 import json
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -122,6 +124,29 @@ def stop_glances(process: subprocess.Popen[bytes]) -> None:
             process.kill()
             process.wait()
         core.logger.info("Glances process stopped")
+
+
+class ArchivingLogHandler(RotatingFileHandler):
+    """Rolls server.log over into server.log.<time>.gz; never deletes a log."""
+
+    def doRollover(self) -> None:
+        if self.stream:
+            self.stream.close()
+            self.stream = None  # type: ignore[assignment]
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = Path(f"{self.baseFilename}.{stamp}.gz")
+        n = 0
+        while target.exists():
+            n += 1
+            target = Path(f"{self.baseFilename}.{stamp}.{n}.gz")
+        # On failure (a full disk) nothing is truncated: the live file keeps it all.
+        with (
+            open(self.baseFilename, "rb") as source,
+            gzip.open(target, "wb") as archive,
+        ):
+            shutil.copyfileobj(source, archive)
+        open(self.baseFilename, "w").close()
+        self.stream = self._open()
 
 
 GLANCES_MAX_MISSES: Final[int] = (
@@ -401,10 +426,10 @@ def setup_logging() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # File handler. Rotating because this log is long-lived and a single noisy
-    # failure mode can burst thousands of lines a minute; 5 x 5 MiB caps it.
-    file_handler: logging.Handler = RotatingFileHandler(
-        log_file, maxBytes=5 * 1024 * 1024, backupCount=5
+    # File handler. A noisy failure can burst thousands of lines a minute, so the
+    # live file rolls over at 5 MiB, into gzip archives that are never deleted.
+    file_handler: logging.Handler = ArchivingLogHandler(
+        log_file, maxBytes=5 * 1024 * 1024
     )
     file_handler.setFormatter(formatter)
     file_handler.setLevel(logging.INFO)

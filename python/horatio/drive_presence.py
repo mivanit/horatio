@@ -239,6 +239,12 @@ def _facts(device: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _remember_facts(row: dict[str, Any], device: dict[str, Any]) -> None:
+    # A scan without the udev record reports no path/bus; keep the known ones so
+    # critical and path:/bus: selectors still apply when the drive goes.
+    row.update({k: v for k, v in _facts(device).items() if v != ""})
+
+
 def observe(
     previous: dict[str, Any] | None,
     inventory: Inventory,
@@ -269,11 +275,9 @@ def observe(
         }
         return registry, retired, False
 
-    def row_watched(key: str, row: dict[str, Any]) -> bool:
-        return watched(config, row["aliases"], row)
-
-    for key, row in drives.items():
-        row["status"] = "unknown" if row_watched(key, row) else "excluded"
+    for row in drives.values():
+        watching = watched(config, row["aliases"], row)
+        row["status"] = "unknown" if watching else "excluded"
 
     # Size 0: an empty card-reader slot or virtual media drive, not a drive.
     devices = [d for d in inventory.devices.values() if d.get("size_bytes") != 0]
@@ -312,10 +316,13 @@ def observe(
         )
         facts = {**_facts(device), "model": str(device.get("model") or "")}
         if not watched(config, keys, facts):
-            # An ignored device's remembered expectation is excluded, not missing.
-            for key, row in drives.items():
-                if set(keys) & set(row["aliases"]):
-                    row["status"] = "excluded"
+            # An ignored device's remembered expectation is excluded, not missing,
+            # but only when it carries that drive's own ID: a weak alias it shares
+            # (a fake enclosure serial) must not close another drive's alarm.
+            for key in keys:
+                if key in drives and key not in ambiguous:
+                    drives[key]["status"] = "excluded"
+                    _remember_facts(drives[key], device)
             continue
         safe = [key for key in keys if key not in ambiguous]
         matches = [
@@ -360,7 +367,7 @@ def observe(
                 row["status"] = "present"
             row["last_seen"] = max(row["last_seen"], now)
             row["aliases"] = list(dict.fromkeys([*row["aliases"], *safe]))[:16]
-            row.update(_facts(device))
+            _remember_facts(row, device)
             # A strong identity may arrive before serial metadata. Remember the
             # serial once corroborated so a later loss of WWID/model can still
             # match this expectation without inventing another drive.
@@ -408,12 +415,17 @@ def observe(
         row["critical"] = selected(config["critical"], row["aliases"], row)
         if row["status"] != "unknown":
             continue
-        if set(row["aliases"]) & ambiguous:
+        # Its own key only: a weak alias another device shares cannot stand in
+        # for it, and a unique WWID still proves its absence.
+        if key in ambiguous:
             held.add(key)
             issues.append(f"Drive {key} has an identity another device shares")
         if key not in held and not inventory.errors:
             row["status"] = "missing"
-    paths = {d.get("path") for d in devices if d.get("path")}
+    # A matched drive whose udev record was unreadable is still in its port.
+    paths = {d.get("path") for d in devices if d.get("path")} | {
+        drives[key]["path"] for key in assigned if drives[key].get("path")
+    }
     registry["bays"] = {
         path: {
             "status": "unknown"
