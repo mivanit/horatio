@@ -163,6 +163,8 @@ HWMON_READ_TIMEOUT: Final[float] = 10.0
 HWMON_READ_KEY: Final[str] = "hwmon/read"
 # Set by the Glances watchdog (app.py) while Glances ignores SIGKILL.
 glances_stuck: str | None = None
+# Set by app.ArchivingLogHandler while server.log cannot be rolled over.
+log_rollover_error: str | None = None
 _hwmon_work: Future[list[dict[str, Any]]] | None = None
 # Fans seen above 0 RPM since the server started: one of these at 0 has stopped,
 # it is not an empty header, so hide_if_zero no longer hides it.
@@ -408,6 +410,12 @@ def server_findings(refresh: bool = True) -> dict[str, Any]:
     else:
         items.append(
             {"key": "glances/stuck", "text": glances_stuck, "severity": "critical"}
+        )
+    if log_rollover_error is None:
+        checked.append("log/rollover")
+    else:
+        items.append(
+            {"key": "log/rollover", "text": log_rollover_error, "severity": "warning"}
         )
     # A stopped or broken root collector means SMART, RAID, failed units and the
     # BMC log are no longer watched: an alarm, not just a yellow card.

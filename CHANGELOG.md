@@ -5,6 +5,60 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+### Summary
+
+Changes since 0.5.0, in short; the full list is under Changes.
+
+- **Missing drives** (Python/Linux, on by default): whole drives are remembered
+  by hardware identity and a warning is raised when one disappears, mounted or
+  not. USB and removable media are opt-in; `exclude`, `critical` and `bays`
+  tune it. Intentional removals are retired from the alarm controls.
+- **Root container collector** (Python, opt-in): a separate root service reads
+  Docker, so the dashboard and Glances need no Docker socket access.
+- **BMC polling per table:** fan, temperature, current and voltage each have
+  their own interval or can be turned off; voltage defaults to every 15
+  minutes. Readings between polls are cached, marked as such in history, and a
+  cached fault stays active.
+- **Power-good alarm:** a BMC "PG" flag in its fault state now alarms; before,
+  ipmitool reported it as ok.
+- **Layout:** `card_order` sets a host-wide card order, and a single card can
+  open on its own in a new tab.
+- **Voltage display rules:** `voltage.include`, `exclude` and `labels`.
+- **Failures that page instead of hanging or spamming:** a hung sensor driver,
+  a stuck Glances, alarm state that cannot be saved and journal floods each
+  raise one alarm or notification instead of freezing the server or logging
+  every few seconds.
+- **server.log is never deleted:** rotated logs are compressed and kept.
+
+### Upgrade requirements
+
+- **Python:** run `./install.sh --update`. It also updates an installed root
+  collector; the new collector is needed for per-table BMC polling, the
+  power-good alarm and bounded journal capture.
+- **OpenWrt:** run `sh lua/install-openwrt.sh --update` for voltage precision
+  and history label filters.
+- **Configuration:** every new setting is optional with a default. An invalid
+  `drive_presence` or `voltage` block stops the server at startup with the
+  reason in the journal, so check the journal after upgrading. An invalid
+  `bmc_tables` or `power_good_fault_state` in `/etc/horatio/config.json` is a
+  `config/...` alarm instead.
+- **Behaviour changes to expect:**
+  - Missing-drive monitoring starts on its own. The first scan learns the
+    drives present; check `/api/storage-health` → `drive_presence`. A device
+    without a unique identity raises a "Drive presence cannot be fully
+    verified" warning; exclude it by `path:`, `bus:` or `model:`.
+  - On a machine whose BMC reports power-good the opposite way from Dell, set
+    `power_good_fault_state` to `"deasserted"` (or `null` to turn it off).
+  - BMC voltage is read every 15 minutes instead of every minute; set
+    `bmc_tables.voltage.every_s` for another interval.
+  - Plugin cards lose the generic Info text; add `info` to show your own.
+  - Existing `server.log.1` to `.5` stay; new rotations become
+    `server.log.<time>`.
+  - Container collector mode: rerun `./install.sh` after changing
+    `containers.source`, so the service's Docker socket access follows it.
+
+### Changes
+
 - **Single-card view:** ctrl- or middle-click a card's full-width toggle to open
   just that card in a new tab (`/?card=<id>`), with taller charts. The tab saves
   no layout changes; history-view links work in any browser. See [choosing cards](docs/configuration.md#choosing-cards).
@@ -88,9 +142,11 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   sources are public plain text, limited to 600 characters and cleaned like
   summaries. Script changes take effect on the next run; config changes require
   a restart.
-- **server.log is never deleted:** it still rolls over at 5 MiB, now into
-  `server.log.<time>.gz` archives that are kept forever; before, only the
-  newest five 5 MiB files were kept and older ones were deleted.
+- **server.log is never deleted:** it still rolls over at 5 MiB, now by renaming
+  it to `server.log.<time>`, kept forever; before, only the newest five 5 MiB
+  files were kept and older ones were deleted. A rename needs no free space, so
+  a full disk cannot stop it; if it fails anyway, the `log/rollover` warning is
+  raised and the rename is retried once a minute.
 - **Stuck sensor driver:** a hwmon read that hangs in the kernel no longer
   freezes the whole server. It is given 10 seconds in its own thread; after
   that the critical alarm `hwmon/read` is raised, fan alarms are held, and

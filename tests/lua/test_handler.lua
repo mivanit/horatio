@@ -44,9 +44,10 @@ for _, case in ipairs({
     {"GET", "/4/mem", 200, "OK", {'"total":8589934592', '"used":4294967296'}},
     {"GET", "/4/memswap", 200, "OK", {'"total":2147483648', '"used":0'}},
     {"GET", "/4/fs", 200, "OK", {'"size":8589934592', '"used":4294967296'}},
-    -- Both live and history routes preserve millivolts through HTTP encoding.
-    {"GET", "/4/sensors", 200, "OK", {'"type":"voltage"'}, {value = 1.234}},
-    {"GET", "/history", 200, "OK", {'"voltage":'}, {rail = 1.234, negative = -12.345}},
+    -- Both live and history routes preserve millivolts through HTTP encoding,
+    -- written as short decimals, not 17-digit binary expansions.
+    {"GET", "/4/sensors", 200, "OK", {'"type":"voltage"', '"value":1.234'}, {value = 1.234}},
+    {"GET", "/history", 200, "OK", {'"voltage":', '"rail":1.234', '"negative":-12.345'}, {rail = 1.234, negative = -12.345}},
     -- Same contract as the Python backend; a router checkout has no build.
     {"GET", "/version", 200, "OK", {'"version":"' .. version .. '"', '"build":null'}},
     {"GET", "/list-endpoints", 200, "OK", {'"/version"', '"/network-io"', '"backend":"lua"', '"history_metrics"', '"drive-usage"',

@@ -14,12 +14,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
-import gzip
 import json
 import logging
+import math
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -127,25 +126,44 @@ def stop_glances(process: subprocess.Popen[bytes]) -> None:
 
 
 class ArchivingLogHandler(RotatingFileHandler):
-    """Rolls server.log over into server.log.<time>.gz; never deletes a log."""
+    """Rolls server.log over by renaming it to server.log.<time>; never deletes,
+    rewrites or compresses a log.
+
+    A rename needs no free space, so a full disk cannot make it fail. If it fails
+    anyway (a read-only or foreign-owned logs/), the live file keeps growing, the
+    log/rollover alarm is raised, and the rename is retried at most once a minute
+    instead of on every line.
+    """
+
+    RETRY_SEC: Final[float] = 60.0
+    _retry_at: float = -math.inf
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:
+        if time.monotonic() < self._retry_at:
+            return False
+        return bool(super().shouldRollover(record))
 
     def doRollover(self) -> None:
         if self.stream:
             self.stream.close()
             self.stream = None  # type: ignore[assignment]
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        target = Path(f"{self.baseFilename}.{stamp}.gz")
+        target = Path(f"{self.baseFilename}.{stamp}")
         n = 0
         while target.exists():
             n += 1
-            target = Path(f"{self.baseFilename}.{stamp}.{n}.gz")
-        # On failure (a full disk) nothing is truncated: the live file keeps it all.
-        with (
-            open(self.baseFilename, "rb") as source,
-            gzip.open(target, "wb") as archive,
-        ):
-            shutil.copyfileobj(source, archive)
-        open(self.baseFilename, "w").close()
+            target = Path(f"{self.baseFilename}.{stamp}.{n}")
+        try:
+            os.rename(self.baseFilename, target)
+        except OSError as error:
+            self._retry_at = time.monotonic() + self.RETRY_SEC
+            alarm_state.log_rollover_error = (
+                f"server.log could not be rolled over at 5 MiB ({error}); it keeps"
+                " growing until logs/ is writable again"
+            )
+        else:
+            self._retry_at = -math.inf
+            alarm_state.log_rollover_error = None
         self.stream = self._open()
 
 
@@ -427,7 +445,7 @@ def setup_logging() -> None:
     )
 
     # File handler. A noisy failure can burst thousands of lines a minute, so the
-    # live file rolls over at 5 MiB, into gzip archives that are never deleted.
+    # live file rolls over at 5 MiB, renamed into archives that are never deleted.
     file_handler: logging.Handler = ArchivingLogHandler(
         log_file, maxBytes=5 * 1024 * 1024
     )

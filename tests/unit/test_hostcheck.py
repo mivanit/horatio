@@ -194,6 +194,7 @@ def test_host_findings_join_the_servers_own_alarm_source(
         "hwmon/read",
         "reboot",
         "glances/stuck",
+        "log/rollover",
         "collector/state",
         "collector/sensors",
     ]
