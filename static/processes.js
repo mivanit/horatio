@@ -132,15 +132,43 @@ function applyProcessColWidths(table) {
   table.style.minWidth = custom ? '0' : '';
 }
 
-// Every column as wide as its widest header or cell, up to a cap so a long
-// command path cannot take the whole card.
+// Each column as wide as most of its rows need: the 90th percentile of its
+// cells' text, not the longest, so one long command line does not widen the
+// column for every row (it ends in "…" and its full text is on hover). Never
+// narrower than the column's header, and at most 480 px.
 function fitProcessColumns() {
   const table = document.querySelector('#processes-table table.process-table');
-  const cells = table?.tBodies[0].rows[0]?.cells;
-  if (!cells) return;
-  table.classList.add('measuring');
-  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.min(480, Math.ceil(cells[i].getBoundingClientRect().width)); });
+  const rows = [...(table?.tBodies[0].rows || [])];
+  if (!rows.length) return;
+  table.classList.add('measuring');  // every cell on one line, as it is drawn
+  // The text's own width plus the cell's padding, whatever width the cell has now.
+  // A header's drag strip is positioned at its edge, so it is left out.
+  const textWidth = el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const strip = el.querySelector(':scope > .col-resizer');
+    if (strip) range.setEndBefore(strip);
+    const style = getComputedStyle(el);
+    return range.getBoundingClientRect().width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  };
+  const widths = PROCESS_COLUMNS.map((col, i) => {
+    const cells = rows.map(row => textWidth(row.cells[i])).sort((a, b) => a - b);
+    const typical = cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
+    const header = table.querySelector(`th[data-sort-key="${col.key}"]`);
+    return Math.min(480, Math.max(typical, header ? textWidth(header) : 0));
+  });
+  // A group header (the capture controls over Up/Down, Read/Write) needs its
+  // columns wide enough together; any shortfall is shared between them.
+  let first = 0;
+  for (const th of table.tHead.rows[0].cells) {
+    const span = th.colSpan;
+    const have = widths.slice(first, first + span).reduce((sum, w) => sum + w, 0);
+    const need = span > 1 ? textWidth(th) : 0;
+    for (let i = first; i < first + span && need > have; i++) widths[i] += (need - have) / span;
+    first += span;
+  }
   table.classList.remove('measuring');
+  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.ceil(widths[i]); });
   lsSet('processColWidths', JSON.stringify(processColWidths));
   applyProcessColWidths(table);
 }

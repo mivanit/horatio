@@ -8,7 +8,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 ### Changes
 
 - **Processes columns:** drag a column header's edge to resize it; the card's
-  new fit button sizes every column to its contents. Widths are kept per
+  new fit button sizes every column to what most rows need (a longer value
+  ends in "…", in full on hover). Widths are kept per
   browser; Reset Layout restores the defaults.
 - **Temperatures and fans:** the hover tooltip is no longer cut off at the
   chart's edge, and a left click copies its text.
@@ -20,6 +21,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   then a bar split by its largest top-level datasets, the rest and free space.
   Pool state, the last scrub and any errors are badges; errors are red, and
   zero errors are not shown.
+- **Power colors** follow the cards: CPUs in shades of the CPU blue, RAM in
+  the Memory green, each GPU in its GPU-card color, anything else grey.
 - **Power and ZFS bars:** hovering a part or its legend entry shows its details
   in the same tooltip as the charts and highlights it; a click copies them.
   Themes set the height with `--segment-bar-height`.

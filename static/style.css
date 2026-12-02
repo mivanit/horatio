@@ -1108,10 +1108,9 @@ a.svc-label:hover { text-decoration: underline; }
 /* A strip on each header's right edge; dragging it resizes the column. */
 #processes-table .col-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 1; touch-action: none; }
 #processes-table .col-resizer:hover { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
-/* fitProcessColumns: measured in auto layout, every cell on one line. */
-#processes-table .process-table.measuring { table-layout: auto !important; width: auto !important; min-width: 0 !important; }
-#processes-table .process-table.measuring col { width: auto !important; }
-#processes-table .process-table.measuring :is(td, th, td *) { white-space: nowrap !important; overflow: visible !important; }
+/* fitProcessColumns measures each cell's text on one line. */
+#processes-table .process-table.measuring :is(td, th, td *) { white-space: nowrap !important; }
+#processes-table .process-table.measuring :is(th, td) > div { width: max-content; }
 
 .data-table th {
   text-align: left;

@@ -1040,11 +1040,25 @@ function renderPowerReadings(rows) {
     : [...parts, { label: 'Other / unattributed', value: total.value - componentWatts }];
   const shownWatts = total ? total.value : componentWatts;
   const max = Math.max(thresholds.power_max_watts || Math.max(psu || 0, shownWatts, 50) * 1.1, shownWatts);
-  const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
+  // Each kind in its card's colors: CPUs in shades of the CPU card's blue, RAM in
+  // the Memory card's green, each GPU in its own color from the GPU cards; any
+  // other part (an included meter, the unattributed rest) grey.
   const label = row => row.id ? measurementDisplayLabel(row) : row.label;
   const visible = parts.filter(row => row.value > 0);
+  const seen = {};
+  const shade = (base, kind) => {
+    const n = seen[kind] = (seen[kind] ?? -1) + 1;
+    return n ? `color-mix(in srgb, ${base} ${[100, 65, 45, 80][n % 4]}%, ${n % 4 === 3 ? 'black' : 'white'})` : base;
+  };
+  const colorFor = row => {
+    if (row.source === 'nvidia') return GPU_COLORS[(row.gpu_index ?? Number(/\d+/.exec(row.label)?.[0] ?? 0)) % GPU_COLORS.length];
+    if (['rapl', 'hwmon'].includes(row.source) && /^CPU\b/.test(row.label)) return shade(getCssColor('--color-accent'), 'cpu');
+    if (row.source === 'rapl' && /^DRAM\b/.test(row.label)) return shade(getCssColor('--color-success'), 'dram');
+    return shade(getCssColor('--text-dim'), 'other');
+  };
+  const colors = visible.map(colorFor);
   setHtml(document.getElementById('power-bar'), segmentBarHTML(visible.map((row, i) => ({
-    label: label(row), value: row.value, text: `${row.value.toFixed(0)} W`, color: colors[i % colors.length],
+    label: label(row), value: row.value, text: `${row.value.toFixed(0)} W`, color: colors[i],
     tip: [label(row), `${row.value.toFixed(0)} W · ${(row.value / shownWatts * 100).toFixed(0)}% of ${total ? 'the total' : 'the known parts'}`,
       ...(psu ? [`${(row.value / psu * 100).toFixed(0)}% of the ${psu} W PSU`] : []), row.id ? measurementReadNote(row) : ''].filter(Boolean),
   })), { max, extra: psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '' }));

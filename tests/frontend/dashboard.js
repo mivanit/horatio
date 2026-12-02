@@ -1694,6 +1694,7 @@ function testPowerFromHwmonAndTotals() {
     dram, {...dram, label:'DRAM 1', id:undefined},
   ]);
   assert(bar().includes('Other / unattributed <b>66 W</b>') && bar().includes('DRAM 0'));
+  assert(bar().includes('color-mix(in srgb, #123456 65%, white)'), 'a second RAM domain is a lighter shade of the first');
   assert.equal(context.elements.get('power-value').textContent, '140 W (33%)', 'DRAM changes breakdown, never measured total');
 
   context.sensors.data[0].value = 64;
