@@ -3,7 +3,11 @@
 Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#versions-and-updates)). Add changes under
 `## [Unreleased]`; `make release V=X.Y.Z` turns that section into the release.
 
-## [Unreleased]
+## [0.5.1]
+
+- Plugin cards can supply optional `info` text for their Info panel, before the
+  generic plugin explanation. It is public plain text, limited to 600 characters
+  and cleaned like summaries; updates and removal take effect on the next run.
 
 ## [0.5.0] - 2026-12-01
 

@@ -31,6 +31,8 @@ class El {
   set textContent(value) { this.text = String(value); }
   get textContent() { return this.text; }
   querySelector(sel) {
+    const child = this.children.find(c => sel.startsWith('.') ? c.className.split(' ').includes(sel.slice(1)) : c.tag === sel);
+    if (child) return child;
     const found = sel.startsWith('.') ? new RegExp(`class="[^"]*\\b${sel.slice(1)}\\b`).test(this.html)
       : new RegExp(`<${sel}\\b`).test(this.html);
     if (!found) return null;
@@ -39,6 +41,7 @@ class El {
   }
   querySelectorAll(selector) { return this.children.filter(c => c.dataset.cardId || (selector === '.card' && c.dataset.historyMetric)); }
   appendChild(child) { child.remove(); child.parent = this; this.children.push(child); return child; }
+  prepend(child) { child.remove(); child.parent = this; this.children.unshift(child); }
   insertBefore(child, ref) {
     child.parent = this;
     const at = ref ? this.children.indexOf(ref) : -1;
@@ -71,7 +74,12 @@ function makeContext({ savedOrder = null } = {}) {
     updateCardWarning: (id, value) => { calls.warning[id] = value > 0; },
     applyCardWidth() {},
     applyCardVisibility: () => { calls.visibility++; },
-    registerCard: el => { calls.registered.push(el.dataset.cardId); calls.titles.push(el.querySelector('h2')?.textContent); },
+    registerCard: el => {
+      calls.registered.push(el.dataset.cardId); calls.titles.push(el.querySelector('h2')?.textContent);
+      const panel = new El(); panel.className = 'card-info-panel'; panel.hidden = true;
+      const explanation = new El('p'); explanation.textContent = el.dataset.help;
+      panel.appendChild(explanation); el.appendChild(panel);
+    },
     unregisterCard: id => calls.unregistered.push(id),
     historyCards: new Map(),
     removeHistoryCard: id => { calls.removedHistory.push(id); context.historyCards.delete(id); },
@@ -219,6 +227,30 @@ function testValuesAndEscaping() {
   assert(!html.includes('script'), 'an unknown widget type is skipped');
 }
 
+function testInfoIsPlainTextAndUpdatesWithoutRebuildingThePanel() {
+  const c = makeContext(), hostile = '<img src=x onerror=alert(1)> & **help**';
+  c.applyPluginCards(response([okCard({ info: hostile })]));
+  const panel = view(c, 'nas.q').el.querySelector('.card-info-panel');
+  const info = panel.querySelector('.plugin-card-info'), generic = panel.children[1];
+  assert.equal(panel.children.length, 2);
+  assert.equal(panel.children[0], info, 'custom explanation precedes generic help');
+  assert.equal(info.textContent, hostile, 'plugin help is plain text');
+  assert.equal(info.innerHTML, '', 'plugin help never becomes HTML');
+  assert(generic.textContent.startsWith('A plugin card: the server runs plugins/nas.sh'));
+  panel.hidden = false;
+  c.applyPluginCards(response([okCard({ info: 'Updated explanation' })]));
+  assert.equal(panel.querySelector('.plugin-card-info'), info);
+  assert.equal(info.textContent, 'Updated explanation');
+  assert.equal(panel.hidden, false, 'an open Info panel stays open during refresh');
+  for (const missing of [undefined, null, '']) {
+    c.applyPluginCards(response([okCard({ info: 'Help again' })]));
+    c.applyPluginCards(response([okCard({ info: missing })]));
+    assert.equal(panel.querySelector('.plugin-card-info'), null);
+    assert.deepEqual(panel.children, [generic], 'omitted or empty help restores only the generic explanation');
+  }
+  assert.equal(c.calls.registered.length, 1, 'changing help does not recreate the card');
+}
+
 function testStatesAndLevels() {
   const c = makeContext();
   c.applyPluginCards(response([okCard({ level: 'warning' })]));
@@ -325,7 +357,8 @@ function testHistoryDatasets() {
 
 for (const test of [testNumbers, testPlaceholderThenCardsThenRemoval, testPlacementFollowsTheSavedOrder,
   testResetUsesTheInitialPluginPosition, testCustomCardsArrivingAfterHistoryStayBeforeIt, testRowsReadEveryResponse, testSeriesNamedTDoesNotReplaceTime,
-  testValuesAndEscaping, testStatesAndLevels, testChartsSurviveValueChangesAndRebuildOnShape, testHistoryDatasets]) {
+  testValuesAndEscaping, testStatesAndLevels, testInfoIsPlainTextAndUpdatesWithoutRebuildingThePanel,
+  testChartsSurviveValueChangesAndRebuildOnShape, testHistoryDatasets]) {
   test();
 }
 console.log('plugin card tests passed');

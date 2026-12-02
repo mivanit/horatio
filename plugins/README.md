@@ -42,7 +42,8 @@ tokens go in an entry. Put a token in a file here (`plugins/nas.token`) and
 have the script read it; the script's working directory is `plugins/`.
 
 Treat all plugin output as public: `/api/plugin-cards` serves series labels,
-row text, summaries and failure details to anyone who can reach the dashboard.
+row text, summaries, Info text and failure details to anyone who can reach the
+dashboard.
 With `history: true`, card titles, series labels and values are stored permanently
 in `history.jsonl`. Alarm titles/summaries also enter `events.jsonl`, even without
 metric history enabled. Row text is currently served live rather than stored in
@@ -76,6 +77,7 @@ Print one JSON object, at most 64 KiB, and exit 0:
 ```json
 {"schema": 1, "cards": [
   {"id": "queue", "title": "NAS queue", "level": "warning", "summary": "12 jobs queued",
+   "info": "Queued jobs waiting for a worker. The script warns when more than 10 are queued.",
    "series": {"depth":   {"value": 12, "label": "Queue depth", "unit": "jobs"},
               "disk":    {"value": 71, "label": "Disk", "unit": "%"},
               "rx_mbps": {"value": 3.1, "label": "In", "unit": "MB/s"},
@@ -127,15 +129,21 @@ shows one `stat` per series.
 | `rows` | optional `title`; `rows`: up to 32 of `{label, text, level?}` | text lines; a `level` adds a coloured dot |
 
 Card fields: `id` (required, same rule as an entry id, unique in the run),
-optional `title`, `summary`, `level`, `wide` (`true`: full width), `series`
+optional `title`, `summary`, `info`, `level`, `wide` (`true`: full width), `series`
 (at most 16), `widgets` (at most 16). At most 8 cards per run. A card's id on
 the dashboard is `<entry id>.<card id>`. A card missing from a later run is
 removed from the page.
 
+`info` is optional plain text shown in the card's **ⓘ** panel before the generic
+plugin explanation. It updates on each successful run; omit it, use `null` or
+an empty string to remove it. A failed run retains the last successful Info text,
+like the card's title. It is public through `/api/plugin-cards`; do not include
+secrets. HTML and Markdown are displayed as text.
+
 To report a failure, print `{"schema": 1, "error": "what went wrong"}`.
 
-Strings are trimmed (title 60 characters, summary 120, label 40, unit 12, row
-text 120, error 200). Control characters and bidirectional overrides in any
+Strings are trimmed (title 60 characters, summary 120, info 600, label 40,
+unit 12, row text 120, error 200). Control characters and bidirectional overrides in any
 text become `�`. Unknown keys are ignored. Anything else that breaks
 these rules fails the whole run: a mistyped `level` is an error, not `ok`, and
 a quoted number is an error, not null.

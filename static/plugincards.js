@@ -163,6 +163,18 @@ function renderPluginCard(card) {
   if (!view) return;
   const domId = pluginCardDomId(card.id);
   const el = view.el;
+  const panel = el.querySelector('.card-info-panel');
+  if (panel) {
+    let info = panel.querySelector('.plugin-card-info');
+    if (card.info) {
+      if (!info) {
+        info = document.createElement('p');
+        info.className = 'plugin-card-info';
+        panel.prepend(info);
+      }
+      info.textContent = card.info;
+    } else info?.remove();
+  }
   const title = String(card.title || card.id);
   el.querySelector('h2').textContent = title;
   el.classList.toggle('card-full-width', card.wide === true);

@@ -158,6 +158,7 @@ def test_parse_output_full_card() -> None:
                 "title": "NAS queue",
                 "level": "warning",
                 "summary": "12 jobs queued",
+                "info": "Jobs waiting for a worker.",
                 "wide": True,
                 "series": {
                     "depth": {"value": 12, "label": "Queue depth", "unit": "jobs"},
@@ -187,6 +188,7 @@ def test_parse_output_full_card() -> None:
             "id": "queue",
             "title": "NAS queue",
             "summary": "12 jobs queued",
+            "info": "Jobs waiting for a worker.",
             "level": "warning",
             "wide": True,
             "series": {
@@ -223,6 +225,7 @@ def test_parse_output_defaults_and_trimming() -> None:
             {
                 "id": "load",
                 "summary": "x" * 500,
+                "info": "i" * 700,
                 "series": {
                     "1m": {"value": 0.5, "label": "a\x00b\ud800"},
                     "5m": {"value": 0},
@@ -234,6 +237,7 @@ def test_parse_output_defaults_and_trimming() -> None:
     assert card["title"] == "Entry title"
     assert card["level"] == "ok"
     assert len(card["summary"]) == 120
+    assert card["info"] == "i" * 600
     assert card["series"]["1m"]["label"] == "a�b�"
     assert card["series"]["5m"]["value"] == 0, "zero is a value, not unknown"
     assert card["widgets"] == [
@@ -288,6 +292,12 @@ def card_with(**changes: Any) -> dict[str, Any]:
             "invalid_output",
             "cards[0].title",
             "must be a string",
+        ),
+        (
+            output(card_with(info=5)),
+            "invalid_output",
+            "cards[0].info",
+            "info must be a string",
         ),
         (
             output(card_with(series=[])),
@@ -514,10 +524,17 @@ def test_script_text_reaching_a_report_or_the_log_is_cleaned(
     assert "(stderr: a�[2J �b)" in line, "stderr is logged on one line"
 
     (card,) = plugincards.parse_output(
-        output(card_with(title="T\x9b2J\u202eevil", summary="s\u2066\u2069\x85")),
+        output(
+            card_with(
+                title="T\x9b2J\u202eevil",
+                summary="s\u2066\u2069\x85",
+                info="help" + unsafe,
+            )
+        ),
         "Entry",
     )
     assert (card["title"], card["summary"]) == ("T�2J�evil", "s���")
+    assert card["info"] == "help" + "�" * len(unsafe)
 
 
 # ============================================================================
@@ -783,6 +800,33 @@ def test_card_set_changes_and_level_since() -> None:
     assert st.level_since["nas.q"] == 2.0
     plugincards.apply_outcome(st, good(chart_card(5, "critical")), 3.0, 1)
     assert st.level_since["nas.q"] == 2.0, "unchanged level keeps its since"
+
+
+def test_snapshot_info_updates_and_survives_failed_runs() -> None:
+    from horatio import plugincards
+
+    st = state()
+    states = {"nas": st}
+    assert plugincards.snapshot(0, states)["cards"][0]["info"] is None
+    plugincards.apply_outcome(
+        st, good({**chart_card(1), "info": "Jobs waiting for a worker."}), 10, 1
+    )
+    assert (
+        plugincards.snapshot(10, states)["cards"][0]["info"]
+        == "Jobs waiting for a worker."
+    )
+    plugincards.apply_outcome(st, bad(), 20, 1)
+    failed = plugincards.snapshot(20, states)["cards"][0]
+    assert (
+        failed["status"] == "error" and failed["info"] == "Jobs waiting for a worker."
+    )
+    plugincards.apply_outcome(
+        st, good({**chart_card(2), "info": "Updated help"}), 30, 1
+    )
+    assert plugincards.snapshot(30, states)["cards"][0]["info"] == "Updated help"
+    for ts, fields in enumerate(({}, {"info": None}, {"info": ""}), 40):
+        plugincards.apply_outcome(st, good({**chart_card(3), **fields}), ts, 1)
+        assert not plugincards.snapshot(ts, states)["cards"][0]["info"]
 
 
 def test_chart_window_cap_and_one_break_per_outage() -> None:
