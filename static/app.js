@@ -742,10 +742,7 @@ function resetSavedViews() {
   renderCpuCores();
   lsRemove('processSort');
   processSort = { ...DEFAULT_PROCESS_SORT };
-  lsRemove('processColWidths');
-  processColWidths = {};
-  const processTable = document.querySelector('#processes-table table.process-table');
-  if (processTable) applyProcessColWidths(processTable);
+  refitProcessColumns();
   renderUnifiedProcesses();
   resetMaxColumns();
 }

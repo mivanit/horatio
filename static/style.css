@@ -1107,7 +1107,7 @@ a.svc-label:hover { text-decoration: underline; }
 #processes-table .process-table .num-cell { white-space: nowrap; }
 #processes-table .process-table th { white-space: nowrap; }
 /* A strip on each header's right edge; dragging it resizes the column. */
-#processes-table .col-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 1; touch-action: none; }
+#processes-table .col-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 1; touch-action: none; }
 #processes-table .col-resizer:hover { background: color-mix(in srgb, var(--color-accent) 40%, transparent); }
 /* fitProcessColumns measures each cell's text on one line. */
 #processes-table .process-table.measuring :is(td, th, td *) { white-space: nowrap !important; }

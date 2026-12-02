@@ -130,9 +130,9 @@ function setupCardControls(card, closeAction) {
   if (card.dataset.cardId === 'processes') {
     const fit = document.createElement('button');
     fit.className = 'card-fit-btn'; fit.innerHTML = cardIcon('fit');
-    fit.title = 'Fit columns to their contents; drag a column header\u2019s edge to resize it';
-    fit.setAttribute('aria-label', 'Fit columns to their contents');
-    fit.addEventListener('click', fitProcessColumns);
+    fit.title = 'Fit the columns to the card again; drag a column header\u2019s edge to resize it';
+    fit.setAttribute('aria-label', 'Fit columns to the card');
+    fit.addEventListener('click', refitProcessColumns);
     left.appendChild(fit);
   }
   let cache = header.querySelector('.cache-info');

@@ -114,34 +114,61 @@ function savedProcessSort() {
   } catch (e) { /* the default */ }
   return { ...DEFAULT_PROCESS_SORT };
 }
-// Column widths in px by key, from dragging a header's edge or the card's fit
-// button; all columns or none. Reset Layout clears them.
+// Column widths in px by key that this browser chose by dragging a header's
+// edge; all columns or none. Reset Layout and the fit button clear them.
+// Without them the columns are fitted to the card (processAutoWidths).
 let processColWidths = {};
 try { processColWidths = JSON.parse(lsGet('processColWidths')) || {}; } catch { /* the defaults */ }
 if (typeof processColWidths !== 'object' || Array.isArray(processColWidths)) processColWidths = {};
 
-// Saved widths when every current column has one (a release may add a column),
-// else the defaults. Fixed layout needs the table as wide as its columns.
+let processAutoWidths = null;  // the last fit, in PROCESS_COLUMNS order
+const processWidthsCustom = () => PROCESS_COLUMNS.every(c => processColWidths[c.key] > 0);
+
+// Dragged widths when every current column has one (a release may add a
+// column), else the last fit, else the defaults. Fixed layout needs the table
+// as wide as its columns.
 function applyProcessColWidths(table) {
-  const custom = PROCESS_COLUMNS.every(c => processColWidths[c.key] > 0);
+  const widths = processWidthsCustom() ? PROCESS_COLUMNS.map(c => processColWidths[c.key]) : processAutoWidths;
   table.querySelectorAll('col').forEach((el, i) => {
-    const col = PROCESS_COLUMNS[i];
-    el.style.width = custom ? processColWidths[col.key] + 'px' : col.width || 'auto';
+    el.style.width = widths ? widths[i] + 'px' : PROCESS_COLUMNS[i].width || 'auto';
   });
-  table.style.width = custom ? PROCESS_COLUMNS.reduce((sum, c) => sum + processColWidths[c.key], 0) + 'px' : '';
-  table.style.minWidth = custom ? '0' : '';
+  table.style.width = widths ? widths.reduce((sum, w) => sum + w, 0) + 'px' : '';
+  table.style.minWidth = widths ? '0' : '';
 }
 
-// Each column as wide as most of its rows need: the 90th percentile of its
+// Fit the columns unless this browser dragged its own widths. Run when the
+// table is built, when the card's width changes, and when new content no
+// longer fits a column (capture rates arriving), not on every poll.
+function autoFitProcessColumns(table) {
+  if (processWidthsCustom() || !table?.tBodies[0].rows.length) return;
+  processAutoWidths = fitProcessColumns(table);
+  applyProcessColWidths(table);
+}
+const processTableBox = globalThis.document?.getElementById?.('processes-table');
+let processTableBoxWidth = 0;
+if (processTableBox && typeof ResizeObserver === 'function') {
+  new ResizeObserver(() => {
+    if (processTableBox.clientWidth === processTableBoxWidth) return;
+    processTableBoxWidth = processTableBox.clientWidth;
+    autoFitProcessColumns(processTableBox.querySelector('table.process-table'));
+  }).observe(processTableBox);
+}
+
+// The card's fit button: drop dragged widths and fit again.
+function refitProcessColumns() {
+  processColWidths = {};
+  lsRemove('processColWidths');
+  autoFitProcessColumns(document.querySelector('#processes-table table.process-table'));
+}
+
+// Each text column as wide as most of its rows need: the 90th percentile of its
 // cells' text, not the longest, so one long command line does not widen the
 // column for every row (it ends in "…" and its full text is on hover). Never
 // narrower than the column's header, and at most 480 px. Then the whole table
 // is fitted to the card: the text columns give up space, down to their
 // headers, until it fits; spare space goes to Path.
-function fitProcessColumns() {
-  const table = document.querySelector('#processes-table table.process-table');
-  const rows = [...(table?.tBodies[0].rows || [])];
-  if (!rows.length) return;
+function fitProcessColumns(table) {
+  const rows = [...table.tBodies[0].rows];
   table.classList.add('measuring');  // every cell on one line, as it is drawn
   // The text's own width plus the cell's padding, whatever width the cell has now.
   // A header's drag strip is positioned at its edge, so it is left out.
@@ -159,8 +186,9 @@ function fitProcessColumns() {
   });
   const widths = PROCESS_COLUMNS.map((col, i) => {
     const cells = rows.map(row => textWidth(row.cells[i])).sort((a, b) => a - b);
-    const typical = cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
-    return Math.ceil(Math.min(480, Math.max(typical, heads[i])));
+    // Numbers are never cut: their widest. Text ends in "…": what most rows need.
+    const needed = col.cssClass === 'num-cell' ? cells.at(-1) : cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
+    return Math.ceil(Math.min(480, Math.max(needed, heads[i])));
   });
   // A group header (the capture controls over Up/Down, Read/Write) needs its
   // columns wide enough together; any shortfall is shared between them.
@@ -186,9 +214,7 @@ function fitProcessColumns() {
   }
   const path = PROCESS_COLUMNS.findIndex(col => col.key === 'path');
   if (path >= 0 && total() < available) widths[path] += available - total();
-  PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = widths[i]; });
-  lsSet('processColWidths', JSON.stringify(processColWidths));
-  applyProcessColWidths(table);
+  return widths;
 }
 
 let lastProcessRowsHtml = null; // the <tbody> markup last written; null when the table shell is gone
@@ -727,7 +753,10 @@ function renderUnifiedProcesses() {
     }).join('');
     if (rows !== lastProcessRowsHtml) {
       table.tBodies[0].innerHTML = rows;
+      const first = lastProcessRowsHtml === null;
       lastProcessRowsHtml = rows;
+      // Fitted once rows exist; again only when a value no longer fits its column.
+      if (first || !processAutoWidths || [...table.tBodies[0].querySelectorAll('td.num-cell')].some(td => td.scrollWidth > td.clientWidth + 1)) autoFitProcessColumns(table);
     }
     // Event handlers are set up via delegation in initProcessTableListeners()
   }
