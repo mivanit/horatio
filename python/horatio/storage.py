@@ -7,8 +7,10 @@ never falls back to adding every Glances row.
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import os
+import re
 import secrets
 import time
 from collections import Counter
@@ -75,9 +77,25 @@ def _identity_read(path: Path, errors: list[str], limit: int = 4096) -> str:
         return value.strip()
     except FileNotFoundError:
         return ""
-    except (OSError, UnicodeError, ValueError):
+    except OSError as error:
+        # sysfs answers EINVAL for an attribute the device does not have: a
+        # SCSI disk without a usable VPD page 83 has no WWID, not an unknown one.
+        if error.errno != errno.EINVAL:
+            errors.append(f"Cannot read identity field {path.name}")
+        return ""
+    except (UnicodeError, ValueError):
         errors.append(f"Cannot read identity field {path.name}")
         return ""
+
+
+# A placeholder some HBAs report instead of an identity: all zeros, after an
+# optional designator type ("naa.", "0x", the NAA digit udev prepends). At least
+# eight zeros, so a short real serial such as "A0" is not mistaken for one.
+_ZERO_ID = re.compile(r"(?:[a-z0-9]{2,4}\.)?(?:0x)?[0-9a-f]?0{8,}", re.IGNORECASE)
+
+
+def _real_id(value: str) -> str:
+    return "" if _ZERO_ID.fullmatch(value) else value
 
 
 def read_inventory(
@@ -122,8 +140,9 @@ def read_inventory(
         if _read(path / "device/type") == "5" or name.startswith("sr"):
             continue
         identity_errors: list[str] = []
-        wwid = _identity_read(path / "wwid", identity_errors) or _identity_read(
-            path / "device/wwid", identity_errors
+        wwid = _real_id(
+            _identity_read(path / "wwid", identity_errors)
+            or _identity_read(path / "device/wwid", identity_errors)
         )
         # virtio_blk keeps its serial on the disk itself, not under device/.
         serial = _identity_read(
@@ -139,11 +158,17 @@ def read_inventory(
             ).splitlines()
             if line.startswith("E:") and "=" in line
         )
+        not_usb = fields.get("ID_BUS") != "usb"
         udev_serial = (
             fields.get("ID_SERIAL", "").strip()
-            if fields.get("ID_BUS") != "usb"
-            and fields.get("ID_SERIAL_SHORT", "").strip()
+            if not_usb and _real_id(fields.get("ID_SERIAL_SHORT", "").strip())
             else ""
+        )
+        udev_serial = _real_id(udev_serial)
+        # The drive's own serial (VPD page 80) when a SAS HBA hides it from
+        # sysfs and udev's ID_SERIAL is derived from a placeholder WWN.
+        scsi_serial = (
+            _real_id(fields.get("ID_SCSI_SERIAL", "").strip()) if not_usb else ""
         )
         candidates = [
             value
@@ -151,14 +176,13 @@ def read_inventory(
                 f"wwid:{wwid}" if wwid else "",
                 f"serial:{model}:{serial}" if serial else "",
                 f"udev:{udev_serial}" if udev_serial else "",
+                f"serial:{model}:{scsi_serial}" if scsi_serial else "",
             )
             if value
         ]
-        persistent = (
-            f"wwid:{wwid}" if wwid else (f"serial:{model}:{serial}" if serial else "")
-        )
-        if not persistent:
-            persistent = f"udev:{udev_serial}" if udev_serial else ""
+        # The first candidate; scsi_serial last, so drives already identified
+        # by udev keep their history ID.
+        persistent = candidates[0] if candidates else ""
         size = _read(path / "size")
         diskseq = _read(path / "diskseq")
         # Where it is plugged in, for drive_presence selectors. A USB enclosure that

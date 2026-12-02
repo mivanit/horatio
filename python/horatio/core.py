@@ -819,7 +819,11 @@ def _read_history_window(
             )
             if window.hit_cap or _history_window_covers(window, cutoff, since):
                 if skipped:
-                    logger.warning("History read: skipped %d malformed lines", skipped)
+                    logger.warning(
+                        "History read: skipped %d malformed lines in %s",
+                        skipped,
+                        (path or HISTORY_FILE).name,
+                    )
                 if window.hit_cap and not _history_window_covers(window, cutoff, since):
                     logger.warning(
                         "History read: hit %d-byte cap before covering the range; "

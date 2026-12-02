@@ -73,7 +73,8 @@ Changes since 0.5.0, in short; the full list is under Changes.
   alarms when a port is empty, whichever drive was in it. USB drives and
   removable media are ignored unless included; empty card-reader slots are
   skipped. One unidentifiable device is reported but no longer stops checking
-  the other drives. See [drive presence](docs/drive-presence.md).
+  the other drives. A drive behind a SAS HBA that has no WWID is identified by
+  its SCSI serial (VPD page 80), and all-zero placeholder IDs are ignored. See [drive presence](docs/drive-presence.md).
 - **Configured layout:** `card_order` sets a host-wide default, with browser
   overrides and consistent placement for late plugins and history views.
   Reset Layout restores the configured default. See [card order](docs/card-order.md).

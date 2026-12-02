@@ -877,3 +877,57 @@ def test_stale_health_keeps_verdict_but_not_temperature() -> None:
     assert row["passed"] is False and row["self_tests"]["failed"]
     assert row["health_status"] == "stale" and row["observed_at"] == 100
     assert row["temperature_c"] is None and measurements.drives(rows, "current") == []
+
+
+def test_hba_ssd_with_zero_wwn_is_identified_by_its_scsi_serial(
+    tmp_path: Path,
+) -> None:
+    """A SATA SSD behind a SAS HBA: the kernel has no WWID for it (EINVAL), sysfs
+    no serial, and udev's ID_SERIAL comes from an all-zero WWN. Its real serial
+    is udev's ID_SCSI_SERIAL (VPD page 80)."""
+    import errno
+
+    from horatio import storage
+
+    root, udev = tmp_path / "block", tmp_path / "udev"
+    udev.mkdir()
+    disk = block(root, "sda")
+    (disk / "dev").write_text("8:0")
+    (disk / "device").mkdir()
+    (disk / "device/model").write_text("SSD")
+    (udev / "b8:0").write_text(
+        "E:ID_BUS=scsi\nE:ID_WWN=0x0000000000000000\n"
+        "E:ID_SERIAL=30000000000000000\nE:ID_SERIAL_SHORT=0000000000000000\n"
+        "E:ID_SCSI_SERIAL=HB202408140207797\n"
+        "E:ID_PATH=pci-0000:02:00.0-scsi-0:0:0:0\n"
+    )
+    real_open = Path.open
+
+    def einval_wwid(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "wwid":
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return real_open(self, *args, **kwargs)
+
+    (disk / "wwid").write_text("")  # exists, but reading it fails
+    with patch.object(Path, "open", einval_wwid):
+        device = storage.read_inventory(root, tmp_path / "boot", udev).devices["sda"]
+    assert device["identity_errors"] == []
+    assert device["id"] == "serial:SSD:HB202408140207797"
+    assert device["identity_candidates"] == ["serial:SSD:HB202408140207797"]
+
+
+def test_other_identity_read_errors_still_count(tmp_path: Path) -> None:
+    import errno
+
+    from horatio import storage
+
+    wwid = tmp_path / "wwid"
+    wwid.write_text("naa.5000")
+
+    def eio(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise OSError(errno.EIO, "I/O error")
+
+    errors: list[str] = []
+    with patch.object(Path, "open", eio):
+        assert storage._identity_read(wwid, errors) == ""
+    assert errors == ["Cannot read identity field wwid"]
