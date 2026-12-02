@@ -267,7 +267,7 @@ async def run_collector_reader(
             containers._latest = result
             containers._completed_mono = result["observed_mono"]
             if emit:
-                result["looping_ids"] = sorted(containers._looping)
+                result.update(containers.restart_fault_state())
                 await deliver(result, now - began < 60)
                 last_callback = time.monotonic()
                 if fresh_attempt:
@@ -293,7 +293,7 @@ async def run_collector_reader(
             containers._latest = result
             containers._completed_mono = now
             if now - last_callback >= interval:
-                result["looping_ids"] = sorted(containers._looping)
+                result.update(containers.restart_fault_state())
                 await deliver(result, now - began < 60)
                 last_callback = time.monotonic()
         except Exception:

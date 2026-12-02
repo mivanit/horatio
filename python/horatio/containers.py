@@ -431,6 +431,13 @@ def count_recent_restarts(rows: list[dict[str, Any]], now: float) -> None:
     _looping.intersection_update(seen)
 
 
+def restart_fault_state() -> dict[str, Any]:
+    # Until a complete inventory resolves legacy names, an unavailable check
+    # cannot establish that no instances are looping. Keep the legacy marker
+    # (the absent field) across saves and another dashboard restart.
+    return {} if _legacy_loop_names else {"looping_ids": sorted(_looping)}
+
+
 async def _json(client: httpx.AsyncClient, path: str) -> Any:
     async with client.stream("GET", path) as response:
         response.raise_for_status()
@@ -572,7 +579,7 @@ async def collect(client: httpx.AsyncClient) -> dict[str, Any]:
         "fetched_at": time.time(),
         "rows": rows,
         "expected": expectations(rows, status),
-        "looping_ids": sorted(_looping),
+        **restart_fault_state(),
     }
 
 

@@ -557,15 +557,22 @@ def test_wall_clock_jump_does_not_break_contiguous_collector_confirmation(
 
 
 @pytest.mark.parametrize(
-    "previous_source, source",
+    "previous_source, source, replaced",
     [
-        ("collector", "docker"),
-        ("docker", "collector"),
-        ("collector", "collector"),
-        ("docker", "docker"),
+        ("collector", "docker", False),
+        ("collector", "docker", True),
+        ("docker", "collector", False),
+        ("docker", "collector", True),
+        ("collector", "collector", False),
+        ("collector", "collector", True),
+        ("docker", "docker", False),
+        ("docker", "docker", True),
+        ("legacy", "docker", False),
+        ("legacy", "collector", False),
+        ("legacy-unavailable", "docker", False),
+        ("legacy-unavailable", "collector", False),
     ],
 )
-@pytest.mark.parametrize("replaced", [False, True])
 def test_restart_restores_crash_loop_by_instance_through_either_source(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -594,7 +601,8 @@ def test_restart_restores_crash_loop_by_instance_through_either_source(
             ),
         )
 
-    select_source(previous_source)
+    legacy = previous_source.startswith("legacy")
+    select_source("docker" if legacy else previous_source)
     memory: dict[str, Any] = {}
     for seq in (1, 2):
         alarms._apply_container_observation(
@@ -615,12 +623,19 @@ def test_restart_restores_crash_loop_by_instance_through_either_source(
             seq,
             False,
         )
+    if legacy:
+        del memory["containers"]["looping_ids"]
     state_path = tmp_path / "alarm-state.json"
     alarm_state._save_alarm_memory(memory, state_path)
     memory = alarm_state._load_alarm_memory(state_path)
     monkeypatch.setattr(alarm_state, "_alarm_memory", memory)
     alarms._alarm_ready.set()
     select_source(source)
+    # The actual tracker reconciles saved policy before its first observation.
+    alarms._apply_container_observation(
+        memory, {"fetched_at": 1000, "status": "pending", "expected": []}, 0, True
+    )
+    assert ("looping_ids" in memory["containers"]) == (not legacy)
     monkeypatch.setattr(core, "_BOOT_ID", BOOT)
     identity = "b" * 64 if replaced else A
     at = [100.0]
@@ -641,7 +656,11 @@ def test_restart_restores_crash_loop_by_instance_through_either_source(
 
     write_sample()
 
+    unavailable = [False]
+
     def docker_response(request: httpx.Request) -> httpx.Response:
+        if unavailable[0]:
+            return httpx.Response(503)
         if request.url.path == "/api/4/containers":
             body: Any = []
         elif request.url.path == "/containers/json":
@@ -671,7 +690,7 @@ def test_restart_restores_crash_loop_by_instance_through_either_source(
 
     monkeypatch.setattr(containers.httpx, "AsyncClient", mock_client)
     monkeypatch.setattr(core, "_glances_client", mock_client)
-    monkeypatch.setattr(core.state, "glances_url", "http://glances")
+    monkeypatch.setattr(core.state, "glances_url", "http://glances", raising=False)
     observations = []
     cleared = []
 
@@ -692,11 +711,32 @@ def test_restart_restores_crash_loop_by_instance_through_either_source(
             raise asyncio.CancelledError
         write_sample()
 
-    patched_asyncio = SimpleNamespace(
-        to_thread=asyncio.to_thread, wait_for=asyncio.wait_for, sleep=sleep
-    )
+    patched_asyncio = SimpleNamespace(**{**vars(asyncio), "sleep": sleep})
     monkeypatch.setattr(containers, "asyncio", patched_asyncio)
     monkeypatch.setattr(container_snapshot, "asyncio", patched_asyncio)
+    if previous_source == "legacy-unavailable":
+        unavailable[0] = True
+        path.unlink()
+
+        async def save_unavailable(
+            value: dict[str, Any], sequence: int, grace: bool
+        ) -> None:
+            assert value["status"] == "error"
+            alarms._apply_container_observation(memory, value, sequence, grace)
+            assert "looping_ids" not in memory["containers"]
+            alarm_state._save_alarm_memory(memory, state_path)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(alarms, "observe_container_alarms", save_unavailable)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(app._container_observer())
+        # Restart again after that unavailable observation was persisted.
+        memory = alarm_state._load_alarm_memory(state_path)
+        monkeypatch.setattr(alarm_state, "_alarm_memory", memory)
+        monkeypatch.setattr(containers, "_sequence", 0)
+        unavailable[0] = False
+        write_sample()
+
     monkeypatch.setattr(alarms, "observe_container_alarms", callback)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(app._container_observer())
