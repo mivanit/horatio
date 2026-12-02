@@ -962,11 +962,6 @@ a.svc-label:hover { text-decoration: underline; }
   color: var(--text-primary);
 }
 
-.drive-usage-stats {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
 .drive-usage-bar-container {
   height: 6px;
   background: var(--bg-bar);
@@ -985,12 +980,6 @@ a.svc-label:hover { text-decoration: underline; }
   height: 100%;
   border-radius: var(--radius-xs);
   transition: width 0.3s ease-out;
-}
-
-.drive-usage-percent {
-  font-size: 11px;
-  color: var(--text-muted);
-  text-align: right;
 }
 
 /* No-data card state */
@@ -2263,10 +2252,8 @@ a.svc-label:hover { text-decoration: underline; }
 .drive-tile-size, .drive-tile-description .drive-rate { flex-shrink: 0; }
 .drive-usage-footer { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .drive-usage-footer .mail-muted { min-width: 0; overflow-wrap: anywhere; }
-.drive-usage-footer .drive-usage-percent, .drive-usage-stats { margin-left: auto; text-align: right; }
-
-.drive-usage-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 12px; }
-.drive-usage-stats > span { white-space: nowrap; }
+.drive-usage-footer .drive-rate { margin-left: auto; font-size: 11px; }
+.drive-usage-header { font-variant-numeric: tabular-nums; }
 
 /* Keep keyboard focus visible even on inputs whose :focus rule removes it. */
 :root :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }

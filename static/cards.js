@@ -192,7 +192,8 @@ function renderContainers() {
   const unknown = !known || expected.some(item => item.outcome === 'unknown');
   const header = document.getElementById('containers-value');
   header.textContent = !known ? (stale ? 'stale' : data?.status === 'pending' ? 'pending' : 'unavailable')
-    : bad ? `${bad} failing` : unknown ? 'unknown' : `${rows.length} observed`;
+    : bad ? `${bad} failing` : unknown ? 'unknown'
+    : `${rows.filter(row => !row.missing && row.state === 'running').length} / ${rows.length} running`;
   header.className = 'value ' + (bad ? 'text-error' : unknown ? 'text-warning' : '');
   header.title = data?.error ? 'Docker: ' + data.error : '';
   const ageEl = document.querySelector('#containers-card .snapshot-time');
@@ -225,7 +226,7 @@ function renderContainers() {
       row.restart_count > 0 ? `${row.restart_count} restart${row.restart_count === 1 ? '' : 's'}` : '',
     ].filter(Boolean).join(' · ');
     const rate = (a, b) => measured && Number.isFinite(row[a]) && Number.isFinite(row[b])
-      ? `${formatBytes(row[a])}/s<br>${formatBytes(row[b])}/s` : '--';
+      ? `${formatNetworkRate(row[a] / 1000)}<br>${formatNetworkRate(row[b] / 1000)}` : '--';
     return `<tr><td title="${escapeHtml(row.container_id || 'Expected container')}">${escapeHtml(row.name)}${details ? `<div class="container-details">${details}</div>` : ''}</td>` +
       `<td>${badge(kind, state)}</td>` +
       `<td${cpuColor ? ` style="color:${escapeHtml(cpuColor)}"` : ''}>${cpu}</td>` +
@@ -235,7 +236,7 @@ function renderContainers() {
   setHtml(document.getElementById('containers-content'), rows.length
     ? `<table class="data-table containers-table"><thead><tr><th>Name</th><th>State</th><th>CPU</th><th>RAM</th>`
       + `<th class="container-io" title="Received, then sent">Net ↓↑</th><th class="container-io" title="Read, then written">Disk r/w</th></tr></thead><tbody>${content}</tbody></table>`
-    : `<div class="info-item">${known ? 'No containers' : 'No observation'}</div>`);
+    : `<div class="info-item">${known ? 'No containers' : stale ? 'No containers in the last observation, which is stale' : data?.status === 'pending' || !data && !cache.failed ? 'Waiting for the first observation' : 'Containers unavailable'}</div>`);
   updateCardNoData('containers', !!data && !cache.failed);
   updateCardCritical('containers', bad > 0);
   updateCardWarning('containers', unknown || data?.metrics_status !== 'ok' ? 1 : 0, 0);
@@ -370,7 +371,7 @@ function renderGpuInfo(data) {
         </div>
         <div class="info-details">
           <span>Mem: ${memUsedGiB} / ${memTotalGiB} GiB</span>
-          <span>Driver: ${escapeHtml(g.driver_version)}</span>
+          <span>Driver: ${escapeHtml(g.driver_version || '--')}</span>
           ${g.cuda_version ? `<span>CUDA: ${escapeHtml(g.cuda_version)}</span>` : ''}
         </div>
       </div>`;
@@ -409,8 +410,8 @@ function renderCpuInfo(data) {
 function renderSystemInfo(data, uptimeStr) {
   const systemInfoContent = document.getElementById('system-info-content');
   if (data) {
-    const hostname = escapeHtml(data.hostname || 'Unknown');
-    const osName = escapeHtml(data.linux_distro || data.os_name || 'Unknown OS');
+    const hostname = escapeHtml(data.hostname || '--');
+    const osName = escapeHtml(data.linux_distro || data.os_name || '--');
     const kernel = escapeHtml(data.os_version || '');
     systemInfoContent.innerHTML = `<div class="info-item">
       <div class="system-info-hostname">${hostname}</div>
@@ -511,7 +512,7 @@ function renderMail(data) {
       ? data.unreadable
       : messages.filter(m => m.error).length;
     const lines = messages.map(m => {
-      const when = m.date_epoch != null ? new Date(m.date_epoch * 1000).toLocaleString() : 'unknown date';
+      const when = m.date_epoch != null ? new Date(m.date_epoch * 1000).toLocaleString() : '--';
       return `<div class="mail-line${m.error ? ' text-error' : ''}"><span class="mail-date">${escapeHtml(when)}</span>` +
         `<span class="mail-subject">${escapeHtml(m.subject)}</span></div>`;
     }).join('');
@@ -602,7 +603,7 @@ function renderDriveHealth(data, fetchOk = true) {
   const info = Array.isArray(data?.info) ? data.info : [];
   const absent = data.status === 'missing' && data.expected === false;
   const stale = data.status !== 'ok' && !absent;
-  ageEl.textContent = absent ? 'Collector not configured' : snapshotAgeText(data) + (stale ? ` (${data.status || 'unavailable'})` : '');
+  ageEl.textContent = absent ? 'Hardware collector not configured' : snapshotAgeText(data) + (stale ? ` (${data.status || 'unavailable'})` : '');
   let bad = 0;
 
   const gb = bytes => formatBytes(bytes);
@@ -668,8 +669,8 @@ function renderDriveHealth(data, fetchOk = true) {
     if (tests) {
       const last = tests.last_long || tests.last_successful_long;
       const result = last?.result || (tests.empty ? 'none recorded' : 'unavailable');
-      const age = Number.isFinite(tests.age_powered_hours) ? `≥${(tests.age_powered_hours / 24).toFixed(1)} d` : 'Unknown';
-      const limit = tests.max_days === null ? 'Off' : Number.isFinite(tests.max_days) ? `${tests.max_days} d` : 'Unknown';
+      const age = Number.isFinite(tests.age_powered_hours) ? `≥${formatDuration(tests.age_powered_hours * 3600)}` : '--';
+      const limit = tests.max_days === null ? 'off' : Number.isFinite(tests.max_days) ? formatDuration(tests.max_days * 86400) : '--';
       const resultClass = old ? 'hw-pill-muted' : result === 'passed' ? 'hw-pill-ok' : result === 'failed' ? 'hw-pill-bad' : 'hw-pill-muted';
       testSummary = `<dl class="drive-tests"><div><dt>${old ? 'Last observed test' : tests.last_long ? 'Last long test' : 'Observed long test'}</dt><dd>${pill(resultClass, result)}</dd></div>`
         + `<div><dt>Since long test passed</dt><dd title="Lower bound in powered-on days, not calendar days">${age} <small>powered</small></dd></div>`
@@ -683,7 +684,7 @@ function renderDriveHealth(data, fetchOk = true) {
       const base = d.grown_defect_baseline;
       const over = base != null && d.grown_defect_list > base;
       sub.push(`<span class="${over ? 'text-bad' : ''}">${d.grown_defect_list} grown defects (${
-        over ? `+${d.grown_defect_list - base} over baseline ${base}` : `baseline ${base ?? '?'}`})</span>`);
+        over ? `+${d.grown_defect_list - base} over baseline ${base}` : base != null ? `baseline ${base}` : 'no baseline'})</span>`);
     }
     info.filter(i => i.startsWith(`${d.device}: `) && !i.endsWith(': standby'))
       .forEach(i => {
@@ -716,7 +717,7 @@ function renderDriveHealth(data, fetchOk = true) {
     if (degraded) state += `, ${a.degraded} missing`;
     if (a.sync_action && a.sync_action !== 'idle') state += `, ${a.sync_action}`;
     const members = (Array.isArray(a.members) ? a.members : []).map(m => {
-      const mstate = Array.isArray(m.state) ? m.state.join('+') : (m.state ?? '?');
+      const mstate = Array.isArray(m.state) ? m.state.join('+') : (m.state ?? '--');
       const errs = m.errors != null && String(m.errors) !== '0' ? ` errors ${m.errors}` : '';
       return `${m.name} ${mstate}${errs}`;
     }).join(', ');
@@ -843,12 +844,19 @@ function renderZfs(data) {
   const snapshots = (data?.snapshots || []).map(s => {
     const age = Number.isFinite(s.age_seconds) ? `${formatDuration(s.age_seconds)} ago` : 'age unknown';
     return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'ok' : 'warn', s.status)}</div>`
-      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')} · ${age} · limit ${s.max_age_hours} h + ${s.grace_minutes} min</div></div>`;
+      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')} · ${age} · limit ${formatDuration(s.max_age_hours * 3600)} + ${formatDuration(s.grace_minutes * 60)}</div></div>`;
   });
   const state = data?.status || 'pending';
   const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
   const note = unknown ? `<div class="text-warning">Observation ${escapeHtml(data?.partial ? 'partial' : state)}; capacity ${escapeHtml(data?.capacity_status || 'pending')}, datasets ${escapeHtml(data?.datasets_status || 'pending')}. ${escapeHtml(data?.error || data?.capacity_error || data?.datasets_error || '')}</div>` : '';
   const alarms = data?.alarms;
+  // Header: the fullest pool, in its capacity color.
+  const fullest = (data?.pools || []).filter(p => Number.isFinite(p.percent)).sort((a, b) => b.percent - a.percent)[0];
+  const value = document.getElementById('zfs-value');
+  if (value) {
+    value.textContent = fullest ? `${fullest.percent}% used` : '--';
+    value.className = 'value' + (fullest?.capacity_severity === 'critical' ? ' text-error' : fullest?.capacity_severity === 'warning' ? ' text-warning' : '');
+  }
   const findings = (alarms || []).map(row => hwRow(row.severity === 'warning' ? 'text-warning' : 'text-error', row.text)).join('');
   setHtml(content, note + findings + rows.join('') + (snapshots.length ? '<div class="hw-heading">Snapshot freshness</div>' + snapshots.join('') : '') || '<div class="mail-muted">No imported pools</div>');
   updateCardNoData('zfs', !!data);
@@ -909,35 +917,48 @@ function renderDrives(data, fetchOk = true) {
   const driveUsageContent = document.getElementById('drive-usage-content');
   if (data && Array.isArray(data) && data.length > 0) {
     driveUsageCard.style.display = '';
+    // The card: name, fill and I/O. Everything else is in Info (drive-usage-details).
+    const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+    const name = drive => drive.name || drive.mnt_point || '--';
     driveUsageContent.innerHTML = data.map(drive => {
-      const usedBytes = drive.used;
-      const totalBytes = drive.size;
       const percent = Number.isFinite(drive.percent) ? drive.percent : null;
-      const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
       const zfs = drive.fs_type === 'zfs';
-      const quantities = zfs
-        ? [`${bytes(drive.dataset_used_bytes)} used`, `${bytes(usedBytes)} referenced`,
-          `${bytes(drive.free)} available (shared)`, `${bytes(drive.usedbysnapshots_bytes)} in snapshots`]
-        : [`${bytes(usedBytes)} / ${bytes(totalBytes)}`, `${bytes(drive.free)} available`];
-      const space = quantities.map(text => `<span>${text}</span>`).join('');
-      const mountPoint = escapeHtml(drive.name || drive.mnt_point || 'Unknown');
-      const color = getDriveUsageColor(percent);
+      const fill = percent == null ? '' : percent >= 90 ? 'text-error' : percent >= 75 ? 'text-warning' : '';
+      const space = zfs
+        ? `${bytes(drive.dataset_used_bytes)} used${drive.usedbysnapshots_bytes > 0 ? ` · ${bytes(drive.usedbysnapshots_bytes)} in snapshots` : ''}`
+        : `${bytes(drive.used)} / ${bytes(drive.size)}`;
+      const inodes = Number.isFinite(drive.inodes_percent) && drive.inodes_percent >= thresholds.disk_percent
+        ? badge('warn', `inodes ${drive.inodes_percent.toFixed(0)}%`, 'Out of inodes, writes fail even with free space') : '';
+      const io = Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
+        ? `<span class="drive-rate" title="Filesystem I/O, from dataset counters">${ioRateHTML(drive.read_mbps, drive.write_mbps)}</span>` : '';
       return `<div class="drive-usage-item">
         <div class="drive-usage-header">
-          <span class="drive-usage-mount">${mountPoint}${drive.capacity_note ? ` <span class="text-warning" title="${escapeHtml(drive.capacity_note)}">(stale)</span>` : ''}</span>
-          <span class="drive-usage-stats">${space}</span>
+          <span class="drive-usage-mount">${escapeHtml(name(drive))}${drive.capacity_note ? ' ' + badge('warn', 'stale', drive.capacity_note) : ''}${inodes ? ' ' + inodes : ''}</span>
+          <span class="${fill}">${percent == null ? zfs ? '' : '--' : percent.toFixed(1) + '%'}</span>
         </div>
-        ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${color};"></div></div>`}
-        <div class="drive-usage-footer">
-          <span class="mail-muted">${escapeHtml(drive.device_name || '')} · ${escapeHtml((drive.mounts || [drive.mnt_point || '']).join(', '))}${zfs ? ` · pool ${escapeHtml(drive.pool || drive.device_name?.split('/')[0] || '')}; shared space, see ZFS Pools` : ''}</span>
-          <span class="drive-usage-percent">${percent == null ? zfs ? '' : 'Capacity % unavailable' : percent.toFixed(1) + '%'}${Number.isFinite(drive.inodes_percent) ? ` · inodes ${drive.inodes_percent.toFixed(1)}%` : ''}</span>
-        </div>
-        ${Number.isFinite(drive.read_mbps) || Number.isFinite(drive.write_mbps)
-          ? `<div class="mail-muted">Filesystem I/O: <span class="drive-rate">${ioRateHTML(drive.read_mbps, drive.write_mbps)}</span> (dataset counters)</div>` : ''}
+        ${percent == null ? '' : `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width: ${percent}%; background: ${getDriveUsageColor(percent)};"></div></div>`}
+        <div class="drive-usage-footer"><span class="mail-muted">${space}</span>${io}</div>
       </div>`;
     }).join('');
+    const details = document.getElementById('drive-usage-details');
+    if (details) setHtml(details, '<div class="hw-heading">Filesystems</div>' + data.map(drive => {
+      const zfs = drive.fs_type === 'zfs';
+      const facts = [drive.device_name, (drive.mounts || [drive.mnt_point]).filter(Boolean).join(', '),
+        zfs ? `${bytes(drive.used)} referenced` : '',
+        `${bytes(drive.free)} available${zfs ? ` (shared with pool ${drive.pool || drive.device_name?.split('/')[0] || ''}; see ZFS Pools)` : ''}`,
+        Number.isFinite(drive.inodes_percent) ? `inodes ${drive.inodes_percent.toFixed(1)}%` : ''].filter(Boolean);
+      return `<div class="hw-row"><strong>${escapeHtml(name(drive))}</strong>: ${escapeHtml(facts.join(' · '))}</div>`;
+    }).join(''));
     // Running out of inodes fails writes just like running out of space.
     const maxDrivePercent = Math.max(...data.map(d => Math.max(d.percent || 0, d.inodes_percent || 0)));
+    // Header: the fullest filesystem (space; inodes are badges on their rows).
+    const known = data.filter(d => Number.isFinite(d.percent)).map(d => d.percent);
+    const value = document.getElementById('drive-usage-value');
+    if (value) {
+      const top = known.length ? Math.max(...known) : null;
+      value.textContent = top == null ? '--' : `fullest ${top.toFixed(0)}%`;
+      value.className = 'value' + (top >= 90 ? ' text-error' : top >= 75 ? ' text-warning' : '');
+    }
     updateCardNoData('drive-usage', fetchOk);
     updateCardWarning('drive-usage', maxDrivePercent, thresholds.disk_percent);
   } else {

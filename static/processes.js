@@ -174,7 +174,9 @@ function createRateColumn(key, label, field, width, group) {
     sortable: true,
     width,
     getValue: (p) => p[field] ?? 0,
-    render: (p) => p[field] !== undefined ? formatNetworkRate(p[field]) : '',
+    // nethogs, pidstat and Glances' per-process counters are KiB/s (1024-byte
+    // KB); every rate on the page is shown in decimal KB/s and MB/s.
+    render: (p) => p[field] !== undefined ? formatNetworkRate(p[field] * 1.024) : '',
     color: (p) => p[field] !== undefined ? getNetworkRateColor(p[field]) : null,
     cssClass: 'num-cell'
   };
@@ -235,9 +237,9 @@ const PROCESS_COLUMNS = [
     group: null,
     sortable: true,
     width: '11ch',
-    getValue: (p) => p.cpu_percent || 0,
-    render: (p) => (p.cpu_percent || 0).toFixed(1) + '%',
-    color: (p) => getCoreColor(Math.min(p.cpu_percent || 0, 100)),
+    getValue: (p) => p.cpu_percent ?? -1,
+    render: (p) => Number.isFinite(p.cpu_percent) ? p.cpu_percent.toFixed(1) + '%' : '',
+    color: (p) => Number.isFinite(p.cpu_percent) ? getCoreColor(Math.min(p.cpu_percent, 100)) : null,
     cssClass: 'num-cell'
   },
   {
@@ -285,7 +287,7 @@ const PROCESS_COLUMNS = [
     // this pid in the window (an idle process): unknown, not 0.
     render: (p) => {
       if (p.gpu_util_percent == null) return '';
-      const per = (p.gpu_utils ?? []).filter(u => u.sm != null).map(u => `GPU ${u.gpu}: ${u.sm}% SM, ${u.mem ?? '-'}% mem bandwidth`);
+      const per = (p.gpu_utils ?? []).filter(u => u.sm != null).map(u => `GPU ${u.gpu}: ${u.sm}% SM, ${u.mem != null ? u.mem + '%' : '--'} mem bandwidth`);
       return `<span data-tip="${escapeHtml(per.join('; ') || 'SM utilization')}">${p.gpu_util_percent.toFixed(0)}%</span>`;
     },
     color: (p) => p.gpu_util_percent == null ? null : getCoreColor(Math.min(p.gpu_util_percent, 100)),
@@ -402,10 +404,12 @@ function createBaseProcess(pid, cpuProc, fallbackName, fallbackPath) {
     display_name: cpuProc?.display_name || cpuProc?.name || fallbackName || 'unknown',
     path: cpuProc?.path || fallbackPath || '',
     display_path: cpuProc?.display_path || cpuProc?.path || fallbackPath || '',
-    cpu_percent: cpuProc?.cpu_percent || 0,
-    memory_percent: cpuProc?.memory_percent || 0,
+    // Only Glances' process list has these; a process found by nethogs, pidstat
+    // or nvidia-smi alone has them unmeasured (a blank cell), not 0.
+    cpu_percent: cpuProc?.cpu_percent ?? null,
+    memory_percent: cpuProc?.memory_percent ?? null,
     memory_info: cpuProc?.memory_info || null,
-    num_threads: cpuProc?.num_threads || 0,
+    num_threads: cpuProc?.num_threads ?? null,
     status: cpuProc?.status || '',
     username: cpuProc?.username || '',
     cpu_times: cpuProc?.cpu_times || null
@@ -642,7 +646,8 @@ function renderUnifiedProcesses() {
     });
   }
 
-  // Limit display
+  // Limit display; the header says out of how many.
+  const totalProcesses = procs.length;
   procs = procs.slice(0, topProcessesLimit);
 
   if (procs.length === 0) {
@@ -650,7 +655,7 @@ function renderUnifiedProcesses() {
     lastProcessRowsHtml = null;
     processesValueEl.textContent = '0';
   } else {
-    processesValueEl.textContent = 'shown';
+    processesValueEl.textContent = `of ${totalProcesses}`;
 
     // The shell (colgroup and header) is built once and kept: the header holds
     // live state — the buttons' tooltips, the capture pulse and spinner, the

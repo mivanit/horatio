@@ -683,7 +683,7 @@ function updateGpuLegend(elementId, gpus) {
   gpus.forEach((gpu, i) => {
     const color = GPU_COLORS[i % GPU_COLORS.length];
     const name = abbreviateGpuName(gpu.name);
-    const label = (gpu._label || `GPU ${gpu.index ?? gpu.gpu_id ?? '?'}`) + (name ? `: ${name}` : '');
+    const label = (gpu._label || ((gpu.index ?? gpu.gpu_id) != null ? `GPU ${gpu.index ?? gpu.gpu_id}` : 'GPU (unidentified)')) + (name ? `: ${name}` : '');
     html += `<span class="legend-item"><span class="legend-dot" style="background: ${color};"></span>${escapeHtml(label)}</span>`;
   });
   container.innerHTML = html;

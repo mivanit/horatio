@@ -341,6 +341,7 @@
       <div class="card-header">
         <h2>Filesystems</h2>
         <button class="history-btn" data-history-metric="drive-usage" title="Filesystem and dataset history">H</button>
+        <span class="value" id="drive-usage-value">--</span>
         <div class="cache-info">
           <span class="cache-time"></span>
           <button class="refresh-btn" data-refresh="drives">↻</button>
@@ -349,6 +350,7 @@
       <div class="drive-usage-content" id="drive-usage-content">
         Loading...
       </div>
+      <div id="drive-usage-details" class="card-note"></div>
     </div>
 
     <!-- Drive Health: per PHYSICAL drive (SMART verdict, temp, defects) and what it holds;
@@ -378,7 +380,7 @@
 
     <div class="card" data-card-id="zfs">
       <div class="drag-handle"></div>
-      <div class="card-header"><h2>ZFS Pools</h2><button class="history-btn" data-history-metric="zfs">H</button><button class="history-btn" data-history-metric="zfs-snapshots">Snapshot history</button></div>
+      <div class="card-header"><h2>ZFS Pools</h2><button class="history-btn" data-history-metric="zfs">H</button><button class="history-btn" data-history-metric="zfs-snapshots">Snapshot history</button><span class="value" id="zfs-value">--</span></div>
       <div class="info-content" id="zfs-content">Waiting for pool observations…</div>
     </div>
 
@@ -456,7 +458,7 @@
         </div>
         <div class="process-count-control">
           <button class="dropdown-trigger dropdown-trigger-small" id="process-count-select" title="Number of processes to display">8</button>
-          <span class="value" id="processes-value">shown</span>
+          <span class="value" id="processes-value">of --</span>
         </div>
       </div>
       <div class="table-container" id="processes-table"></div>

@@ -114,7 +114,7 @@ function testDeviceDiskActivity() {
 }
 
 function testStorageCards() {
-  const context = liveContext(['drive-health-content', 'drive-health-last-readings', 'drive-usage-card', 'drive-usage-content', 'zfs-content', 'zfs-card']);
+  const context = liveContext(['drive-health-content', 'drive-health-last-readings', 'drive-usage-card', 'drive-usage-content', 'drive-usage-details', 'zfs-content', 'zfs-card']);
   const critical = {}, warnings = {};
   Object.assign(context, {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
@@ -243,11 +243,15 @@ function testStorageCards() {
   context.renderDrives([{ id: 'zfs:1', name: '/library', mnt_point: '/library', fs_type: 'zfs', device_name: 'tank/library',
     used: 20, dataset_used_bytes: 30, usedbysnapshots_bytes: 10, free: 80, size: null, percent: null, read_mbps: 1, write_mbps: 2, io_status: 'ok' }]);
   const fsHtml = context.elements.get('drive-usage-content').innerHTML;
-  assert(fsHtml.includes('20 bytes referenced') && fsHtml.includes('80 bytes available'));
-  assert(!fsHtml.includes('Capacity % unavailable') && fsHtml.includes('↑1.00</span> <span class="color-write">↓2.00'));
-  assert(fsHtml.includes('30 bytes used') && fsHtml.includes('available (shared)') && fsHtml.includes('10 bytes in snapshots'));
+  const fsInfo = context.elements.get('drive-usage-details').innerHTML;
+  assert(fsInfo.includes('20 bytes referenced') && fsInfo.includes('80 bytes available (shared with pool tank'), 'details are in Info');
+  assert(!fsHtml.includes('referenced') && !fsHtml.includes('available'), 'not on the card');
+  assert(!fsHtml.includes('--') && fsHtml.includes('↑1.00</span> <span class="color-write">↓2.00'), 'a ZFS dataset has no % of its own');
+  assert(fsHtml.includes('30 bytes used · 10 bytes in snapshots'));
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: null, write_mbps: null }]);
-  assert(!context.elements.get('drive-usage-content').innerHTML.includes('Filesystem I/O'), 'unknown filesystem I/O is omitted');
+  assert(!context.elements.get('drive-usage-content').innerHTML.includes('color-read'), 'unknown filesystem I/O is omitted');
+  context.renderDrives([{ name: '/', mnt_point: '/', percent: null, used: 1, size: 2 }]);
+  assert(context.elements.get('drive-usage-content').innerHTML.includes('<span class="">--</span>'), 'an unknown % is --');
   context.renderDrives([{ name: '/', mnt_point: '/', percent: 20, read_mbps: 0, write_mbps: 0 }]);
   assert(context.elements.get('drive-usage-content').innerHTML.includes('↓0.00</span> MB/s'), 'known idle remains visible');
 
@@ -958,7 +962,7 @@ function testGpuRecovery() {
   assert.equal(context.elements.get('gpu-mem-used-0').textContent, '6.0');
   context.gpu = { ok: true, data: [] };
   context.tickGpu();
-  assert.equal(context.elements.get('gpu-value').textContent, 'N/A');
+  assert.equal(context.elements.get('gpu-value').textContent, '--');
   assert.equal(context.elements.has('gpu-usage-0'), false, 'empty response removed the spans');
   sample();
   sample();
@@ -1343,23 +1347,23 @@ function testHardwareSince() {
   const fan = 'fan cpu: 0 RPM, below its 300 RPM minimum';
   context.renderHardware({ ...state, sensor_alarms: [fan], sensor_alarm_items: [item('fan/cpu', fan, t - 7 * 60)] });
   assert.equal(header(), '5 issues');
-  assert(html().includes(fan) && html().includes('(7 min)'));
+  assert(html().includes(fan) && html().includes('(7m)'));
 
   context.renderHardware(state);
   assert.equal(header(), '4 issues');
   // The date as the card must print it, worked out here and not by the code under test.
   const stamp = seconds => { const d = new Date(seconds * 1000), p = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-  assert.equal(context.sinceText(t - 2 * 86400 - 3600), `${stamp(t - 2 * 86400 - 3600)} (2 d)`);
-  assert.match(context.sinceText(t), /^2026-11-2[345] \d\d:\d\d \(0 min\)$/);
-  assert.equal(context.sinceText(t + 3600), `${stamp(t + 3600)} (0 min)`, 'a time in the future is not a negative age');
+  assert.equal(context.sinceText(t - 2 * 86400 - 3600), `${stamp(t - 2 * 86400 - 3600)} (2d 1h)`);
+  assert.match(context.sinceText(t), /^2026-11-2[345] \d\d:\d\d \(\d+s\)$/);
+  assert.equal(context.sinceText(t + 3600), `${stamp(t + 3600)} (0s)`, 'a time in the future is not a negative age');
   for (const bad of [null, undefined, NaN, Infinity, 1e18, '5']) assert.equal(context.sinceText(bad), '', `no date from ${bad}`);
-  assert(html().includes(`seen since ${context.sinceText(t - 2 * 86400 - 3600)}`) && html().includes('(2 d)'), 'an alarm older than the history says so');
-  assert(html().includes(`>since ${context.sinceText(t - 5 * 3600)}<`) && html().includes('(5 h)') && html().includes('(2 min)') && html().includes('(0 min)'));
+  assert(html().includes(`seen since ${context.sinceText(t - 2 * 86400 - 3600)}`) && html().includes('(2d 1h)'), 'an alarm older than the history says so');
+  assert(html().includes(`>since ${context.sinceText(t - 5 * 3600)}<`) && html().includes('(5h)') && html().includes('(2m)') && /\((59s|1m)\)/.test(html()));
   assert.equal(html().split('check: journalctl').length - 1, 1, 'two journal lines in a row share one hint');
   assert(html().indexOf('check: journalctl') > html().indexOf('NVRM'), 'after the last of them');
   assert(html().includes('check: smartctl'));
-  assert(html().includes('sdb: SMART health FAILED<br>Not re-checked for 30 min'));
+  assert(html().includes('sdb: SMART health FAILED<br>Not re-checked for 30m'));
   assert(html().includes(`title="Alarm since ${context.sinceText(t - 86400 * 9)}; Not re-checked since ${context.sinceText(t - 1800)}"`),
     'held timestamps remain available without repeating them in the compact row');
   assert(!html().includes('flap damping') && !html().includes('Alarm history'));
@@ -1398,9 +1402,9 @@ function testHardwareSince() {
   ] } };
   context.renderHardware({ status: 'ok', age_sec: 30, alarms: [] });
   const recent = context.hardwareAlarmHistoryHTML();
-  assert(recent.includes('46 min ago cleared') && recent.includes(`title="${context.alarmTime(t - 2800)}"`),
+  assert(recent.includes('46m ago cleared') && recent.includes(`title="${context.alarmTime(t - 2800)}"`),
     'the preview uses relative ages while keeping the exact event time available');
-  assert(recent.includes('cleared after 20 min: GPU 1'));
+  assert(recent.includes('cleared after 20m: GPU 1'));
   assert(recent.includes('raised: GPU 1') && recent.includes('sde: reallocated=8'));
   assert(recent.indexOf('cleared after') < recent.indexOf('raised: GPU 1'));
   assert(!recent.includes('too old') && !recent.includes('unreadable') && !recent.includes('gap') && !recent.includes('reallocated=9'));
@@ -1450,7 +1454,7 @@ function testHardwareMemoryRows() {
   assert(!none.includes('Memory'), 'no Memory section without a BMC or EDAC');
   assert(!none.includes('ECC since boot') && !none.includes('BMC log'));
   const ecc = html({ edac: { uptime_seconds: 7200, ce_total: 0, ue_total: 0 }, sel_memory: null, sel_hardware: null });
-  assert(ecc.includes('ECC since boot (2 h): 0 corrected, 0 uncorrectable'));
+  assert(ecc.includes('ECC since boot (2h): 0 corrected, 0 uncorrectable'));
   assert(ecc.includes('check: sudo ras-mc-ctl --errors') && !ecc.includes('ipmitool'));
   assert(ecc.includes('<details data-hardware-details >'), 'secondary diagnostics start collapsed');
   context.elements.get('hardware-content').querySelector = selector => selector === '[data-hardware-details]' ? { open: true } : null;
@@ -1993,7 +1997,7 @@ function testPingDisplay() {
   frame(1966);
   now = 2020;  // A quick failure follows a slow poll before its animation ends.
   tick(null);
-  assert.equal(label(), '--');
+  assert.equal(label(), 'down', 'a target that did not answer is down, not unknown');
   expectTooltip(2, 'down', '50%');
   frame(2350);
   assert.equal(label(), '--', 'old frames cannot restore latency after a measured failure');
@@ -2887,7 +2891,7 @@ function testServicesCard() {
     dashboardConfig: {},
   });
   evaluate(context, 'const CHART_FONT_SIZE = 16;' + HISTORY_AXES);
-  evaluate(context, between(config, 'function badge', '// GPU colors') + between(app, 'function renderServices', '// Shared by the Hardware health'));
+  evaluate(context, between(config, 'function formatDuration', '// GPU colors') + between(app, 'function renderServices', '// Shared by the Hardware health'));
   const target = (name, ok, extra = {}) => ({ name, url: `http://${name}/`, ok, status: ok ? 200 : null,
     ms: ok ? 12 : null, error: ok === false ? 'timeout' : null,
     uptime: { 1: { up: 60, checks: 60 }, 24: { up: 1439, checks: 1440 }, 168: { up: 0, checks: 0 } }, ...extra });
@@ -2909,7 +2913,7 @@ function testServicesCard() {
   context.renderServices({ targets: [target('pages', true, { down_since: began }), target('immich', false, { down_since: began })] });
   assert.equal(elements.get('services-content').innerHTML.split(`down (timeout) since ${context.sinceText(began)}`).length - 1, 1, 'the whole state in the badge tooltip');
   assert(elements.get('services-content').innerHTML.includes(`timeout · since ${context.sinceText(began)}`), 'why and since when, beside the badge');
-  assert(elements.get('services-content').innerHTML.includes('(3 h)'));
+  assert(elements.get('services-content').innerHTML.includes('(3h 1m)'));
 
   // The checker stopped: the last results are not shown as the present.
   context.renderServices({ stale: true, targets: [target('pages', true), target('immich', false)] });
@@ -2925,7 +2929,7 @@ function testServicesCard() {
   context.renderServices({ targets: [target('pages', true), target('immich', false)] });
   assert.deepEqual([elements.get('services-value').textContent, flags.critical], ['1 down', true]);
   context.resetServicesHeader();
-  assert.equal(elements.get('services-value').textContent, '--');
+  assert.equal(elements.get('services-value').textContent, 'unavailable', 'a failed fetch, not pending checks');
   assert.equal(elements.get('services-value').className, 'value');
   assert.equal(flags.critical, false);
 
@@ -3017,7 +3021,7 @@ function testHardwareIndependentSources() {
       backup: { age_hours: 2, timer: 'backup.timer' } });
     assert.equal(header(), '3 issues', `${status}: independent alarms stay counted`);
     for (const text of ['GPU ECC errors', 'Host driver mismatch', 'CPU fan stopped', 'Case fan fault',
-      'Chassis fan fault', 'Collector diagnostic note', 'Host diagnostic note', 'Alarm history', 'Previous fault', '(1 h)']) {
+      'Chassis fan fault', 'Collector diagnostic note', 'Host diagnostic note', 'Alarm history', 'Previous fault', '(1h)']) {
       assert(html().includes(text), `${status}: ${text}`);
     }
     assert(!html().includes('collector driver mismatch'), 'only the duplicate mismatch diagnosis is suppressed');
@@ -3026,7 +3030,7 @@ function testHardwareIndependentSources() {
     if (status === 'missing') assert(html().includes('No health snapshot yet'));
     if (status === 'error') assert(html().includes('Cannot read') && html().includes('invalid timestamp'));
     const stateKnown = status === 'ok' || status === 'stale';
-    for (const text of ['ECC since boot', 'BMC log', 'last run 2 h ago', 'ras-mc-ctl', 'ipmitool', 'backup.service']) {
+    for (const text of ['ECC since boot', 'BMC log', 'last run 2h ago', 'ras-mc-ctl', 'ipmitool', 'backup.service']) {
       assert.equal(html().includes(text), stateKnown, `${status}: collector detail ${text}`);
     }
   }
@@ -3128,7 +3132,7 @@ function testHardwareIndependentSources() {
 function testContainerCard() {
   const context = liveContext(['containers-value', 'containers-content']);
   context.updateCardCritical = () => {};
-  evaluate(context, between(config, 'function escapeHtml', '// Connection state') + between(config, 'function formatDuration', 'function updateCacheDisplay'));
+  evaluate(context, between(config, 'function escapeHtml', '// Connection state'));
   const now = Date.now();
   context.dashboardConfig = {containers: {enabled: true, check_interval: 15, expected: [{id: 'app', name: 'app'}]}};
   context.dataCache.containers = {data: null, lastUpdate: null};
@@ -3180,7 +3184,7 @@ function testContainerCard() {
     Object.assign(context.dataCache.containers, {data: {...data, rows: [{...row, state, health, memory_bytes: 536870912}], expected: []}, lastUpdate: now, failed: false});
     context.renderContainers();
     assert(html().includes(`class="hw-pill hw-pill-${cls}">${state}`), `${state}/${health} has its state color`);
-    assert.equal(context.elements.get('containers-value').textContent, '1 observed');
+    assert.equal(context.elements.get('containers-value').textContent, `${state === 'running' ? 1 : 0} / 1 running`);
     if (state === 'running') assert(html().includes('style="color:memory-536870912">512 MiB'), 'RAM uses Processes absolute-byte scale');
     else assert(!html().includes('style="color:'), 'stopped or paused resources stay unavailable');
   }
@@ -3200,7 +3204,7 @@ function testContainerCard() {
   assert(html().includes('class="hw-pill hw-pill-bad">paused'), 'an expectation failure overrides the normal paused color');
   context.dataCache.containers.data = {...data, every_s: 300, age_sec: 100, metrics_status: 'partial', rows: [{...row, cpu_percent: null}], expected: []};
   context.renderContainers();
-  assert.equal(context.elements.get('containers-value').textContent, '1 observed', 'source cadence overrides direct polling cadence');
+  assert.equal(context.elements.get('containers-value').textContent, '1 / 1 running', 'source cadence overrides direct polling cadence');
   assert(html().includes('MiB'), 'partial resource status keeps valid RAM');
 }
 
@@ -3231,7 +3235,7 @@ async function testContainerFastPolling() {
     clock = 100000 + elapsed * 1000;
     await context.fetchDataOnce();
     context.renderContainers();
-    assert.equal(context.elements.get('containers-value').textContent, '1 observed');
+    assert.equal(context.elements.get('containers-value').textContent, '1 / 1 running');
     assert(context.elements.get('containers-content').innerHTML.includes('0.0%'));
   }
   assert.equal(requests, 7, 'fast polling respects the container cache TTL');
@@ -3684,7 +3688,7 @@ async function testAlarmHistory() {
   assert(html.includes('Longstanding fan fault') && html.includes('Removed fan'));
   assert(html.includes('History is incomplete') && html.includes('2 unreadable'));
   assert(html.includes('Checks unavailable or stale: sensors'));
-  assert(html.includes('Last known; not rechecked') && html.includes('Legacy &lt;fan> stopped'), 'unkeyed last-known evidence remains visible without inventing an identity');
+  assert(html.includes('Last known; not re-checked') && html.includes('Legacy &lt;fan> stopped'), 'unkeyed last-known evidence remains visible without inventing an identity');
   assert(html.includes('Monitoring events (1)'));
   assert.equal(context.alarmEventLabel({ event: 'changed', reason: 'new_evidence' }), 'New evidence');
   assert.equal(context.alarmEventLabel({ event: 'reopened', reason: 'evidence_unavailable' }), 'Evidence unavailable; review no longer applies');
@@ -3709,14 +3713,14 @@ async function testAlarmHistory() {
   entry.alarmSelection = group('dashboard', 'fan/cpu').id;
   html = context.alarmHistoryHTML(entry, 800);
   assert.equal((html.match(/<strong>Cleared<\/strong>/g) || []).length, 2);
-  assert(html.includes('Observed interval: 6 min 40 s'));
+  assert(html.includes('Observed interval: 6m 40s'));
   assert(!html.includes('History only; current state unconfirmed.'));
   assert(!html.includes('Markers are recorded observations') && !html.includes('<small>dashboard</small>'));
   assert(html.includes('<details class="alarm-event"') && html.includes('<div class="alarm-event-meta">'),
     'event readings and occurrence metadata remain available behind each event summary');
-  assert.equal(context.alarmInterval(0), '0 s');
-  assert.equal(context.alarmInterval(3600), '1 h');
-  assert.equal(context.alarmInterval(90061), '1 d 1 h 1 min 1 s');
+  assert.equal(context.alarmInterval(0), '0s');
+  assert.equal(context.alarmInterval(3600), '1h');
+  assert.equal(context.alarmInterval(90061), '1d 1h 1m 1s');
   const selected = entry.alarmSelection;
   context.alarmHistoryHTML(entry, 800);
   assert.equal(entry.alarmSelection, selected, 'refresh preserves selected identity');
@@ -3924,7 +3928,7 @@ function testModernAlarmPresentation() {
   context.dataCache.alarms = { lastUpdate: now, data: current };
   context.renderHardware({ status: 'ok', alarms: ['obsolete reconstruction must not appear'] });
   const html = () => context.elements.get('hardware-content').innerHTML;
-  assert(html().includes('Fan stopped') && html().includes('last known; not rechecked'));
+  assert(html().includes('Fan stopped') && html().includes('last known; not re-checked'));
   assert(html().includes('Lost &lt;evidence>') && !html().includes('obsolete reconstruction'));
   assert(!html().includes('data-retire-alarm=') && !html().includes('data-review-alarm='), 'stale evidence does not grant action eligibility');
   assert.equal(context.critical, false);

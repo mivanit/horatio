@@ -141,7 +141,7 @@ function renderHardware(data) {
   if (sensorsAbsent) issues.push(hwRow('hw-note', 'Sensors collector not configured.'));
   if (stale) issues.push(hwRow('text-warning', `${ageText} (stale); is ${collector} running?`));
   if (sensorsUnknown) {
-    const why = `sensors snapshot ${sensor.status || 'unavailable'}${sensor.age_sec != null ? ` (${Math.round(sensor.age_sec / 60)} min old)` : ''}`;
+    const why = `sensors snapshot ${sensor.status || 'unavailable'}${sensor.age_sec != null ? ` (${formatDuration(sensor.age_sec)} old)` : ''}`;
     issues.push(hwRow('text-warning', `${why}: fan / GPU alarms unknown; is horatio-sensors.timer running?`));
   }
   rows.forEach(({ text, item }, i) => {
@@ -172,7 +172,7 @@ function renderHardware(data) {
     if (action) issues.push(`<button class="history-settings-btn" data-retire-alarm="${index}" data-alarm-id="${escapeHtml(JSON.stringify([h.source, h.key, h.since]))}" ${action.enabled ? '' : 'disabled'} title="${escapeHtml(action.title)}">${action.label}</button>`);
   });
   lastKnown.forEach((row, index) => {
-    issues.push(badgeRow(['warn', 'last known', 'last known; not rechecked since its source stopped reporting'], row.text + alarmOriginTag(row.source)));
+    issues.push(badgeRow(['warn', 'last known', 'last known; not re-checked since its source stopped reporting'], row.text + alarmOriginTag(row.source)));
     // An epoch, or an ISO time on service rows.
     const observed = typeof row.last_observed === 'string' ? Date.parse(row.last_observed) / 1000 : row.last_observed;
     if (Number.isFinite(observed)) issues.push(hwRow('hw-note', `Last observation: ${sinceText(observed)}`));
@@ -191,11 +191,11 @@ function renderHardware(data) {
   // Collector details are usable only with a valid snapshot timestamp.
   const memory = [];
   if (stateKnown && data.edac) {
-    const hours = data.edac.uptime_seconds != null ? Math.round(data.edac.uptime_seconds / 3600) : null;
-    memory.push(hwRow('', `ECC since boot${hours != null ? ` (${hours} h)` : ''}: ${data.edac.ce_total ?? '?'} corrected, ${data.edac.ue_total ?? '?'} uncorrectable`));
+    const uptime = Number.isFinite(data.edac.uptime_seconds) ? formatDuration(data.edac.uptime_seconds) : null;
+    memory.push(hwRow('', `ECC since boot${uptime != null ? ` (${uptime})` : ''}: ${data.edac.ce_total ?? '--'} corrected, ${data.edac.ue_total ?? '--'} uncorrectable`));
   }
-  if (stateKnown && data.sel_memory) memory.push(hwRow('', `BMC log, memory events: ${data.sel_memory.count} lifetime, ${data.sel_memory.recent?.length ?? '?'} in the last 7 days`));
-  if (stateKnown && data.sel_hardware) memory.push(hwRow('', `BMC log, hardware faults: ${data.sel_hardware.count} lifetime, ${data.sel_hardware.recent?.length ?? '?'} in the last 7 days`));
+  if (stateKnown && data.sel_memory) memory.push(hwRow('', `BMC log, memory events: ${data.sel_memory.count} lifetime, ${data.sel_memory.recent?.length ?? '--'} in the last 7 days`));
+  if (stateKnown && data.sel_hardware) memory.push(hwRow('', `BMC log, hardware faults: ${data.sel_hardware.count} lifetime, ${data.sel_hardware.recent?.length ?? '--'} in the last 7 days`));
   // The hint names only the tools for what is present: no ipmitool line on a box without a BMC.
   const memCheck = [data.sel_memory || data.sel_hardware ? 'sudo ipmitool sel elist' : null,
                     data.edac ? 'sudo ras-mc-ctl --errors' : null].filter(Boolean);
@@ -204,7 +204,7 @@ function renderHardware(data) {
   const backup = [];
   if (stateKnown && data.backup) {
     const b = data.backup;
-    backup.push(hwRow('', b.age_hours != null ? `last run ${Math.round(b.age_hours)} h ago` : 'no run on record'));
+    backup.push(hwRow('', b.age_hours != null ? `last run ${formatDuration(b.age_hours * 3600)} ago` : 'no run on record'));
     backup.push(hwRow('hw-note', `check: systemctl list-timers ${b.timer}; journalctl --unit ${backupService(b.timer)} --since -2days`));
   }
 
@@ -400,12 +400,12 @@ async function submitAlarmRetirement(popup = alarmRetirementPopup) {
 // not shown here (a gap in the snapshots) or a line that cannot be read.
 function hwEventText(e, when = sinceText(Date.parse(e?.timestamp) / 1000)) {
   if (!when) return null;
-  const span = s => !Number.isFinite(s) || s < 0 ? '' : s < 7200 ? ` after ${Math.round(s / 60)} min` : s < 172800 ? ` after ${Math.round(s / 3600)} h` : ` after ${Math.round(s / 86400)} d`;
+  const span = s => !Number.isFinite(s) || s < 0 ? '' : ` after ${formatDuration(s)}`;
   // A line about an alarm says which one; one that does not is not shown.
   if (e.event !== 'boot' && typeof e.text !== 'string') return null;
   switch (e.event) {
     case 'raised': return `${when} ${e.initial ? 'first seen' : 'raised'}: ${e.text}`;
-    case 'changed': return e.reason === 'new_evidence' ? `${when} new evidence: ${e.text}` : `${when} ${e.was ?? '?'} -> ${e.value ?? '?'}: ${e.text}`;
+    case 'changed': return e.reason === 'new_evidence' ? `${when} new evidence: ${e.text}` : `${when} ${e.was ?? '--'} -> ${e.value ?? '--'}: ${e.text}`;
     case 'cleared': return `${when} cleared${span(e.active_for_s)}${e.after_boot ? ' (reboot)' : ''}: ${e.text}`;
     case 'retired': return `${when} ${['expectation_removed', 'monitoring_disabled'].includes(e.reason) ? alarmEventLabel(e).toLowerCase() : 'retired by operator'}: ${e.text}`;
     case 'reviewed': return `${when} reviewed by operator: ${e.text}`;
@@ -420,7 +420,7 @@ function hwEventText(e, when = sinceText(Date.parse(e?.timestamp) / 1000)) {
 function hardwareAgeText(epoch) {
   if (!Number.isFinite(epoch) || !Number.isFinite(new Date(epoch * 1000).getTime())) return '';
   const seconds = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  return seconds < 3600 ? `${Math.floor(seconds / 60)} min` : seconds < 172800 ? `${Math.floor(seconds / 3600)} h` : `${Math.floor(seconds / 86400)} d`;
+  return formatDuration(seconds);
 }
 
 function hardwareAlarmHistoryHTML() {
@@ -503,7 +503,7 @@ function renderServices(data) {
 function resetServicesHeader() {
   updateCardCritical('services', false);
   const valueEl = document.getElementById('services-value');
-  valueEl.textContent = '--';
+  valueEl.textContent = 'unavailable';
   valueEl.className = 'value';
 }
 
@@ -515,8 +515,7 @@ function sinceText(epoch) {
   const d = new Date(epoch * 1000), p = n => String(n).padStart(2, '0');
   if (!Number.isFinite(d.getTime())) return '';   // a number no date can hold
   const secs = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  const age = secs < 3600 ? `${Math.floor(secs / 60)} min` : secs < 172800 ? `${Math.floor(secs / 3600)} h` : `${Math.floor(secs / 86400)} d`;
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (${age})`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (${formatDuration(secs)})`;
 }
 
 // One uptime cell from {up, checks}: text, colour class and a tooltip with the
@@ -627,12 +626,13 @@ function alarmTime(epoch) {
 function alarmInterval(seconds) {
   let remaining = Math.round(seconds);
   const parts = [];
-  for (const [unit, size] of [['d', 86400], ['h', 3600], ['min', 60], ['s', 1]]) {
+  // Every unit, not formatDuration's two: an interval in an event's details.
+  for (const [unit, size] of [['d', 86400], ['h', 3600], ['m', 60], ['s', 1]]) {
     const amount = Math.floor(remaining / size);
-    if (amount) parts.push(`${amount} ${unit}`);
+    if (amount) parts.push(`${amount}${unit}`);
     remaining %= size;
   }
-  return parts.join(' ') || '0 s';
+  return parts.join(' ') || '0s';
 }
 function alarmHistoryGroups(data, current) {
   const groups = new Map();
@@ -648,7 +648,7 @@ function alarmHistoryGroups(data, current) {
     const group = add(event);
     if (group) { group.events.push(event); group.text = event.text; }
   }
-  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['latched', 'Cleared, not closed'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not rechecked']]) {
+  for (const [field, status] of [['active', 'Active'], ['held', 'Not re-checked'], ['latched', 'Cleared, not closed'], ['reviewed', 'Reviewed'], ['last_known', 'Last known; not re-checked']]) {
     for (const row of Array.isArray(current?.[field]) ? current[field] : []) {
       if (NO_EVENT_SOURCES.has(row.source)) continue; // Services have their own history; plugins none.
       const group = add(row);
@@ -689,7 +689,7 @@ function alarmHistoryHTML(entry, width) {
   if (partial.length) notice.push(`Checks incomplete: ${partial.map(([source]) => source).join(', ')}.`);
   // Unkeyed findings are real concerns, but cannot be linked across snapshots
   // or acted on. Show them without inventing a timeline identity.
-  const untracked = [['active', 'Active'], ['last_known', 'Last known; not rechecked']].map(([field, label]) =>
+  const untracked = [['active', 'Active'], ['last_known', 'Last known; not re-checked']].map(([field, label]) =>
     (Array.isArray(current?.[field]) ? current[field] : [])
       .filter(row => typeof row?.source === 'string' && !NO_EVENT_SOURCES.has(row.source) &&
         typeof row.key !== 'string' && typeof row.text === 'string')
@@ -813,9 +813,8 @@ const hwRow = (cls, text) => `<div class="hw-row${cls ? ' ' + cls : ''}">${escap
 const badgeRow = ([kind, word, tip], text) => `<div class="hw-row hw-badged">${badge(kind, word, tip)} ${escapeHtml(text)}</div>`;
 const hwSection = (title, rows) => rows.length ? `<div class="info-item"><div class="hw-heading">${title}</div>${rows.join('')}</div>` : '';
 function snapshotAgeText(data) {
-  if (data?.age_sec == null) return 'snapshot age unknown';
-  const m = Math.round(data.age_sec / 60);
-  return m < 1 ? 'snapshot <1 min ago' : `snapshot ${m} min ago`;
+  if (data?.age_sec == null) return 'snapshot age --';
+  return `snapshot ${formatDuration(data.age_sec)} ago`;
 }
 // Rewrite an element's HTML only when it changed. The poll loop re-renders every
 // card every 2 s; replacing the DOM under the cursor kills the browser's native

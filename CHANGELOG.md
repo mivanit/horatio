@@ -23,6 +23,23 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **Power and ZFS bars:** hovering a part or its legend entry shows its details
   in the same tooltip as the charts and highlights it; a click copies them.
   Themes set the height with `--segment-bar-height`.
+- **One tooltip:** every hover text on the page, chart tooltips included, shows
+  at once in the page's own tooltip instead of the browser's; clicking text
+  that is not a control copies it.
+- **One badge style** for states: containers, ZFS, services (up, down,
+  pending, stale), hardware findings (critical, warning, unchecked, last
+  known) and voltage status flags.
+- **Filesystems:** used / size, the percentage on the right and colored read
+  and write rates; device, mounts and ZFS space details moved to Info. The
+  header shows the fullest filesystem; ZFS Pools' shows the fullest pool.
+- **Headers:** Processes shows "of N" processes, Containers "N / M running".
+- **Times** are written one way everywhere: "45s", "12m", "3h 5m", "2d 4h".
+- **Units:** sizes are binary (GiB), rates decimal (MB/s). Process network and
+  disk rates were KiB/s labelled KB/s; container rates are now in KB/s or MB/s.
+- **Missing values** read `--`, never `0`: CPU, memory, swap and load without
+  a reading keep their last value and show "No data", and a process seen only
+  by nethogs, pidstat or nvidia-smi has a blank CPU cell, not 0.0%. A ping
+  target that did not answer reads "down". `N/A` and `?` are gone.
 
 ## [0.6.0] - 2026-12-02
 

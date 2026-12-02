@@ -497,8 +497,10 @@ async function fetchDataOnce() {
   guard('cpu', () => {
     // CPU
     const cpuValueEl = document.getElementById('cpu-value');
-    if (cpu.ok) {
-      const cpuTotal = cpu.data.total || 0;
+    // A reply without the reading is no data, never 0%: the last value stays
+    // on screen and the card says how long it has had none (as with a failed fetch).
+    const cpuTotal = cpu.ok ? cpu.data?.total : undefined;
+    if (Number.isFinite(cpuTotal)) {
       pushHistory(history.cpu, cpuTotal);
       cpuValueEl.style.color = '';
       animateValue(cpuValueEl, cpuTotal, '%');
@@ -516,13 +518,15 @@ async function fetchDataOnce() {
     const cpuCoresValueEl = document.getElementById('cpu-cores-value');
     if (percpu.ok && Array.isArray(percpu.data) && percpu.data.length > 0) {
       renderCpuCores(percpu.data);
-      const values = percpu.data.map(core => core.total || 0);
+      // A core without a reading is left out of the spread, not counted as idle.
+      const values = percpu.data.map(core => core.total).filter(Number.isFinite);
 
       cpuCoresValueEl.style.color = '';
       cpuCoresValueEl.textContent = percpu.data.length + ' cores';
       updateCardNoData('cpu-cores', true);
 
       // Cross-core spread (live): min/median/max across cores this poll
+      if (!values.length) { updateCardNoData('cpu-cores-spread', false); return; }
       const { min: coreMin, median: coreMedian, max: coreMax } = rangeStats(values);
       pushHistory(history.cpuCoresMin, coreMin);
       pushHistory(history.cpuCoresMedian, coreMedian);
@@ -545,9 +549,8 @@ async function fetchDataOnce() {
     // Memory
     const memUsedEl = document.getElementById('mem-used-value');
     const memTotalEl = document.getElementById('mem-total-value');
-    if (mem.ok) {
-      const memUsed = mem.data.used || 0;
-      const memTotal = mem.data.total || 1;
+    const memUsed = mem.ok ? mem.data?.used : undefined, memTotal = mem.ok ? mem.data?.total : undefined;
+    if (Number.isFinite(memUsed) && memTotal > 0) {
       const memUsedGiB = memUsed / 1024 / 1024 / 1024;
       const memTotalGiB = memTotal / 1024 / 1024 / 1024;
       pushHistory(history.mem, memUsedGiB);
@@ -569,12 +572,12 @@ async function fetchDataOnce() {
     // Swap
     const swapUsedEl = document.getElementById('swap-used-value');
     const swapTotalEl = document.getElementById('swap-total-value');
-    if (swap.ok) {
-      const swapUsed = swap.data.used || 0;
-      const swapTotal = swap.data.total || 1;
+    const swapUsed = swap.ok ? swap.data?.used : undefined, swapTotal = swap.ok ? swap.data?.total : undefined;
+    if (Number.isFinite(swapUsed) && Number.isFinite(swapTotal)) {
       const swapUsedGiB = swapUsed / 1024 / 1024 / 1024;
       const swapTotalGiB = swapTotal / 1024 / 1024 / 1024;
-      const swapPercent = (swapUsed / swapTotal) * 100;
+      // No swap configured (total 0) is 0% used, not no data.
+      const swapPercent = swapTotal > 0 ? (swapUsed / swapTotal) * 100 : 0;
       pushHistory(history.swap, swapPercent);
       animateValue(swapUsedEl, swapUsedGiB, '', 1);
       swapTotalEl.textContent = swapTotalGiB.toFixed(1);
@@ -702,7 +705,7 @@ async function fetchDataOnce() {
       } else {
         for (const id of ['gpu-value', 'gpu-mem-value']) {
           const el = document.getElementById(id);
-          el.textContent = 'N/A';
+          el.textContent = '--';
           // textContent removes the spans; rebuild them when GPUs return.
           el.dataset.gpuCount = '0';
         }
@@ -857,11 +860,11 @@ async function fetchDataOnce() {
 
   guard('load', () => {
     // System Load
-    if (load.ok && load.data) {
-      const cpuCores = load.data.cpucore || 1;
-      const load1 = load.data.min1 || 0;
-      const load5 = load.data.min5 || 0;
-      const load15 = load.data.min15 || 0;
+    const [load1, load5, load15] = load.ok ? [load.data?.min1, load.data?.min5, load.data?.min15] : [];
+    if ([load1, load5, load15].every(Number.isFinite)) {
+      // Without the core count the colors (load per core) are unknown, not 1-core.
+      const cpuCores = load.data.cpucore > 0 ? load.data.cpucore : null;
+      const loadClassFor = value => cpuCores ? getLoadClass(value, cpuCores) : '';
 
       const load1El = document.getElementById('load-1m');
       const load5El = document.getElementById('load-5m');
@@ -869,13 +872,13 @@ async function fetchDataOnce() {
       const loadValueEl = document.getElementById('load-value');
 
       load1El.textContent = load1.toFixed(2);
-      load1El.className = 'load-num ' + getLoadClass(load1, cpuCores);
+      load1El.className = 'load-num ' + loadClassFor(load1);
       load5El.textContent = load5.toFixed(2);
-      load5El.className = 'load-num ' + getLoadClass(load5, cpuCores);
+      load5El.className = 'load-num ' + loadClassFor(load5);
       load15El.textContent = load15.toFixed(2);
-      load15El.className = 'load-num ' + getLoadClass(load15, cpuCores);
+      load15El.className = 'load-num ' + loadClassFor(load15);
 
-      loadValueEl.textContent = cpuCores + ' cores';
+      loadValueEl.textContent = (cpuCores ?? '--') + ' cores';
       updateCardNoData('load', true);
     } else {
       updateCardNoData('load', false);
@@ -899,7 +902,8 @@ async function fetchDataOnce() {
         const ms = data?.latency_ms;
         if (history.pings[i]) pushHistory(history.pings[i], ms ?? null);
         const el = document.getElementById('ping-value-' + i);
-        if (el) el.textContent = ms != null ? ms.toFixed(1) : '--';
+        // In the reply without a latency: it did not answer. Not in the reply: unknown.
+        if (el) el.textContent = ms != null ? ms.toFixed(1) : data ? 'down' : '--';
         if (ms != null) worstMs = Math.max(worstMs, ms);
       });
       // This slot was actually measured (see history.pingGap).

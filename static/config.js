@@ -371,7 +371,7 @@ function updateCardNoData(cardId, ok) {
       noDataEl.className = 'no-data-text';
       card.appendChild(noDataEl);
     }
-    noDataEl.textContent = `No data for ${secsSinceSuccess}s`;
+    noDataEl.textContent = `No data for ${formatDuration(secsSinceSuccess)}`;
   }
 }
 
@@ -451,6 +451,26 @@ function animateValue(element, newValue, suffix = '', decimals = 1) {
 function motionEnabled() {
   return getCssNumber('--motion-enabled', 1) !== 0
     && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+}
+
+// Missing values, the same words everywhere:
+//   --           a number or value that could not be read, or not yet (never 0)
+//   pending      a check that has not reported yet
+//   unavailable  a source or check that failed
+//   unknown      a state that cannot be told from what was read
+//   stale        an old observation, still shown
+//   No …         nothing there to show ("No containers")
+// In the process table, a cell that was not measured is blank, not "--".
+
+// Every span of time on the page: "45s", "12m", "3h 5m", "2d 4h"; at most two
+// units, the second left out when it is zero. Ages are this plus " ago".
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const two = (a, unitA, b, unitB) => b ? `${a}${unitA} ${b}${unitB}` : `${a}${unitA}`;
+  if (s >= 86400) return two(Math.floor(s / 86400), 'd', Math.floor(s % 86400 / 3600), 'h');
+  if (s >= 3600) return two(Math.floor(s / 3600), 'h', Math.floor(s % 3600 / 60), 'm');
+  if (s >= 60) return `${Math.floor(s / 60)}m`;
+  return `${s}s`;
 }
 
 // The one badge style for a state: kind is ok (green), warn (amber), bad (red),
@@ -1002,16 +1022,7 @@ function formatAgeSeconds(seconds) {
   const secs = Math.max(0, Math.floor(seconds));
   if (secs < 10) return '<10s ago';
   if (secs < 60) return Math.floor(secs / 10) * 10 + 's ago';
-  if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
-  return Math.floor(secs / 3600) + 'h ago';
-}
-
-// A span of time, two units at most: "3d 4h", "5h 12m", "7m".
-function formatDuration(seconds) {
-  const s = Math.max(0, Math.floor(seconds));
-  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
-  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
-  return `${Math.floor(s / 60)}m`;
+  return formatDuration(secs) + ' ago';
 }
 
 function updateCacheDisplay(cardId, cacheKey) {
@@ -1023,7 +1034,8 @@ function updateCacheDisplay(cardId, cacheKey) {
   }
 }
 
-// Formatting utilities
+// Units on the page: sizes are binary (KiB, MiB, GiB, TiB, as the kernel and
+// ZFS count them), rates are decimal (KB/s, MB/s, as disks and links are rated).
 function formatBytes(bytes) {
   const kb = bytes / 1024;
   const mb = kb / 1024;
@@ -1035,6 +1047,7 @@ function formatBytes(bytes) {
   return tb.toFixed(1) + ' TiB';
 }
 
+// A rate in decimal kilobytes per second: "0.52 KB/s", "12.0 KB/s", "3.4 MB/s".
 function formatNetworkRate(kbps) {
   if (kbps < 1) return kbps.toFixed(2) + ' KB/s';
   if (kbps < 1000) return kbps.toFixed(1) + ' KB/s';
