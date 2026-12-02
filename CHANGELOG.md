@@ -5,21 +5,25 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
-- Fan, temperature and current BMC tables now support independent polling
-  intervals and disabling, with 60-second defaults and separate cached evidence.
-  RAPL, hwmon and GPU sources remain independent.
-- Voltage display supports include/exclude patterns and labels; explicit status
-  flags are grouped without suppressing alarms or unavailable numeric channels.
-- Process-table values and units stay on one line, with wider text-aware columns
-  and scrolling contained inside the card on mobile and resized layouts.
-
-- BMC voltage polling is configurable per host via `bmc_tables.voltage` in the
-  collector config: default every 900 seconds, or `false` to disable. Cached
-  readings retain their own timestamp, alarms remain held between checks, and
-  history labels cached values with their original read time and dashed segments.
-
-## [0.5.1]
-
+- **BMC polling:** each table supports its own `{"every_s": ...}` interval or
+  `false` to disable, under `bmc_tables` in `/etc/horatio/config.json`. Voltage
+  defaults to 900 seconds; fan, temperature and current default to 60 seconds.
+  Changes apply on the next collector run. RAPL, hwmon and GPU readings remain
+  independent. Update the installed root collector to use these settings; see
+  [collector configuration](collector/README.md#config-etchoratioconfigjson).
+- **Cached sensor readings:** each BMC table retains its observation time and
+  alarm evidence between reads. Scheduled skips do not count as healthy checks;
+  disabled tables and failed reads have distinct statuses. History identifies
+  cached readings with dashed segments and read-time details, including fan
+  ranges and temperature maxima that contain cached readings. Power breakdowns
+  avoid calculating a remainder from a mixture of fresh and cached readings.
+- **Voltage display:** dashboard `voltage.include`, `exclude` and `labels`
+  rules select and rename channels in the card and history without changing
+  collection or alarms. Explicit discrete status flags are grouped into one
+  count; numeric channels without a reading remain individually visible.
+  Grouping does not add power-good alarm rules.
+- **Process table:** values and units stay on one line, columns have more room,
+  and horizontal scrolling stays inside the card on mobile and resized layouts.
 - Plugin cards can supply optional `info` text for their Info panel. Entry-level
   `info` in config overrides script text (`""` hides help; omitted/null falls back).
   There is no generic explanation; without text the Info button is hidden. Both
