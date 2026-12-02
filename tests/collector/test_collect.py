@@ -29,6 +29,7 @@ CAPTURES: dict[str, str] = {
     "tmp/failed.err": "",
     "tmp/journal-err.txt": "",
     "tmp/journal-err.err": "",
+    "tmp/journal-err.partial": "",
     "tmp/backup-timer.name": "\n",
     "tmp/backup-timer.txt": "",
     "tmp/backup-timer.err": "",
@@ -508,6 +509,7 @@ def test_failed_units_and_journal_errors(tmp_path: Path) -> None:
     assert state["journal_errors"] == {
         "hours": 24,
         "count": 1,
+        "complete": True,
         "distinct": ["service exit signal"],
         "distinct_count": 1,
         "distinct_truncated": False,

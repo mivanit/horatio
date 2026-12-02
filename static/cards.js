@@ -45,8 +45,9 @@ function applyCardWidth(card) {
   const button = card.querySelector('.card-width-btn');
   if (button) {
     button.setAttribute('aria-pressed', String(wide));
-    button.title = `${wide ? 'Use one column' : 'Use full width'}; ctrl- or middle-click opens this card alone`;
-    button.setAttribute('aria-label', button.title);
+    const label = wide ? 'Use one column' : 'Use full width';
+    button.setAttribute('aria-label', label);
+    button.title = `${label}; ctrl- or middle-click opens this card alone`;
   }
 }
 
@@ -59,9 +60,8 @@ function setupCardControls(card, closeAction) {
   const name = header.querySelector('h2')?.firstChild?.textContent.trim() || 'Card';
   if (SOLO_CARD && cardKey(card) === SOLO_CARD) {
     card.classList.add('solo-card');
-    // applyConfigToDom keeps the name when the dashboard title arrives.
     document.documentElement.dataset.soloName = name;
-    document.title = `${name} — ${document.title}`;
+    updateDocumentTitle();
   }
   const toolbar = document.createElement('div');
   toolbar.className = 'card-toolbar';

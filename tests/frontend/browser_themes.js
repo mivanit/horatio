@@ -683,11 +683,12 @@ async function main() {
   activeTheme = 'single card';
   assert.equal(await evaluate(`(() => {
     const button = document.querySelector('[data-card-id="cpu"] .card-width-btn'), pressed = button.getAttribute('aria-pressed');
-    let opened = null; const open = window.open; window.open = url => { opened = url; };
+    const opened = []; const open = window.open; window.open = url => { opened.push(url); };
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    button.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
     window.open = open;
-    return button.getAttribute('aria-pressed') === pressed ? opened : 'width toggled';
-  })()`), '?card=cpu', 'ctrl-click opens the card alone and leaves its width');
+    return button.getAttribute('aria-pressed') === pressed ? opened.join(' ') : 'width toggled';
+  })()`), '?card=cpu ?card=cpu', 'ctrl- and middle-click open the card alone and leave its width');
   const loads = pageLoads;
   await command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?card=cpu` });
   await waitFor(() => pageLoads > loads, 'single-card document load');

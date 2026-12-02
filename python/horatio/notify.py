@@ -233,7 +233,7 @@ def _event_line(
     notify_initial = event.get("source") == "plugin_cards" or (
         event.get("source") == "dashboard"
         and (
-            event.get("key") == "filesystem/checks"
+            event.get("key") in ("filesystem/checks", "hwmon/read")
             or str(event.get("key")).startswith("collector/")
             or drive_presence.missing_key(str(event.get("key")))
         )

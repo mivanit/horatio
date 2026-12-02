@@ -666,6 +666,7 @@ async def _track_alarms_once() -> None:
         or pending
         or collectors_moved
         or learned_drives
+        or _alarm_save_failed
         or now - _alarm_memory_saved >= 60
     ) and await _save_memory(memory):
         _alarm_memory_saved = now

@@ -80,8 +80,9 @@ might be can alarm as missing. A drive whose own identity is duplicated by
 another device or conflicts with what was recorded (a different WWID or serial)
 is held unknown with that warning instead: neither missing nor recovered.
 Duplicate identity evidence survives restarts, so one remaining duplicate cannot
-silently stand in for the original drive; exclude or retire that drive to clear
-it. Only an unreadable inventory holds every drive. If a complete scan shows no
+silently stand in for the original drive. Retirement cannot resolve an identity
+conflict while a drive is connected or its absence is uncertain. Only an
+unreadable inventory holds every drive. If a complete scan shows no
 possible matching device, intentional removal can still be retired.
 
 Drive expectations share `logs/alarms-state.json` with alarm memory. Learning a

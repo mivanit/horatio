@@ -663,7 +663,7 @@ function testCardVisibility() {
     lsGet: key => store.get(key) ?? null, lsSet: (key, value) => store.set(key, String(value)), lsRemove: key => store.delete(key),
     dashboardConfig: { hidden_cards: ['swap', 'no-such-card'] },
     updateConnectionStatus() { statusUpdates++; },
-    userHiddenCards: new Set(),
+    userHiddenCards: new Set(), SOLO_CARD: null,
   });
   evaluate(context, between(config, '// Which cards are shown.', '// The Services card and its history'));
   const hidden = () => cards.filter(card => card.userHidden).map(card => card.dataset.cardId);
@@ -693,6 +693,14 @@ function testCardVisibility() {
   evaluate(context, 'cardChoices = null');
   context.applyCardVisibility();
   assert.deepEqual(hidden(), [], 'every card is shown by default');
+  context.dashboardConfig = { hidden_cards: ['swap'] };
+  context.SOLO_CARD = 'swap';
+  context.applyCardVisibility();
+  assert.deepEqual(hidden(), ['cpu', 'gpu-mem'], 'a single-card tab shows only its card, even one hidden by default');
+  assert.deepEqual([...context.userHiddenCards], ['cpu', 'gpu-mem'], 'so the status line skips the others');
+  context.SOLO_CARD = null;
+  context.dashboardConfig = {};
+  context.applyCardVisibility();
 
   // A failing card that is hidden does not degrade the connection status.
   const dom = makeDOM(['status', 'status-text', 'spinner', 'status-tooltip']);

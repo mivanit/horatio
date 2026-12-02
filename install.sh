@@ -309,11 +309,26 @@ echo "Installing $SERVICE_FILE..."
 # this checkout, the invoking user (never root: refused at the top) and the venv's
 # interpreter prefix.
 SERVICE_USER="$(id --user --name)"
-# With the root container collector the dashboard reads its snapshot, never Docker:
-# hide the socket so membership in the docker group (root-equivalent) does not
-# reach the web process or Glances.
+# Collector mode never needs Docker access, even if its root service was
+# installed separately. Direct mode must keep its configured socket access.
+# Rerun the installer after changing source to update this service sandbox.
+CONTAINER_SOURCE="$("$SCRIPT_DIR/.venv/bin/python" - "$SCRIPT_DIR/config.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as stream:
+    config = json.load(stream)
+containers = config.get("containers", {}) if isinstance(config, dict) else None
+if not isinstance(containers, dict):
+    sys.exit("Error: config.json containers must be an object")
+source = containers.get("source", "docker")
+if source not in ("docker", "collector"):
+    sys.exit("Error: containers.source must be docker or collector")
+print(source)
+PY
+)"
 NO_DOCKER=()
-if [ "$WITH_CONTAINER_COLLECTOR" = 1 ]; then
+if [ "$CONTAINER_SOURCE" = collector ]; then
     NO_DOCKER=(-e '/^ProtectControlGroups=/a InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock')
 fi
 sed -e "s|/opt/horatio|$SCRIPT_DIR|g" \

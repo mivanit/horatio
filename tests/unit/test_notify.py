@@ -150,6 +150,36 @@ def test_alarm_message() -> None:
     assert warning is not None and warning.priority == 3
 
 
+@pytest.mark.parametrize("existing_dashboard", [False, True])
+def test_hwmon_timeout_notifies_once_even_on_first_observation(
+    existing_dashboard: bool,
+) -> None:
+    from horatio import alarm_state, notify
+
+    memory: dict[str, Any] = {}
+    if existing_dashboard:
+        alarm_state.observe_alarms(memory, "dashboard", [], [], 1000)
+    faults = [
+        {
+            "key": "hwmon/read",
+            "text": "hwmon sensor read exceeded 10s",
+            "severity": "critical",
+        }
+    ]
+    if not existing_dashboard:
+        # Ordinary faults already present when tracking begins stay quiet.
+        faults.append({"key": "fan/cpu", "text": "CPU fan stopped"})
+    first = alarm_state.observe_alarms(memory, "dashboard", faults, [], 1030)
+    assert bool(first[0].get("initial")) is not existing_dashboard
+    assert notify.alarm_message("box1", first) == notify.Message(
+        "box1", "Alarm: hwmon sensor read exceeded 10s", 4
+    )
+
+    ongoing = alarm_state.observe_alarms(memory, "dashboard", faults, [], 1060)
+    assert ongoing == [], "a stuck read must not notify again on every pass"
+    assert notify.alarm_message("box1", ongoing) is None
+
+
 def test_repeats_are_quiet_within_the_window() -> None:
     """An alarm that keeps coming back buzzes once per window; the returns in
     between are sent silently. A latched fault returning is always loud."""

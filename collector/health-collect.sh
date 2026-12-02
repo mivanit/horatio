@@ -91,11 +91,46 @@ fi
 bounded_timeout 60  lsblk --json --output NAME,TYPE,MOUNTPOINTS,FSTYPE,LABEL > "$tmp/lsblk.json" 2> "$tmp/lsblk.err" || echo "exit $?" >> "$tmp/lsblk.err"
 # --plain drops the bullet column, --no-legend the header/footer: one unit per line.
 bounded_timeout 60  systemctl --failed --plain --no-legend > "$tmp/failed.txt" 2> "$tmp/failed.err" || echo "exit $?" >> "$tmp/failed.err"
-# error-and-worse from every unit and the kernel in the last day. Bounded: the
-# newest 20000 lines, each cut to 4 KiB, so a flood (any local user or container
-# can log at err) cannot exhaust memory here; 20000 is then a lower bound.
-{ bounded_timeout 60 journalctl --priority err --since -24hours --lines 20000 --quiet --no-pager --output short-iso-precise \
-      2> "$tmp/journal-err.err" || echo "exit $?" >> "$tmp/journal-err.err"; } | cut -b 1-4096 > "$tmp/journal-err.txt"
+# Error-and-worse from the last day. One extra entry detects an incomplete
+# 20000-entry window. Also bound physical lines and total input: a single journal
+# entry may contain many lines. Incomplete captures never prove an alarm cleared.
+echo 'journal capture did not finish' > "$tmp/journal-err.partial"
+{ bounded_timeout 60 journalctl --priority err --since -24hours --lines 20001 --quiet --no-pager --output short-iso-precise \
+      2> "$tmp/journal-err.err" || echo "exit $?" >> "$tmp/journal-err.err"; } |
+python3 /dev/fd/3 "$tmp/journal-err.partial" 3<<'JOURNAL_CAPTURE' > "$tmp/journal-err.txt"
+import re
+import sys
+
+MAX_BYTES, MAX_LINE, MAX_ENTRIES = 8 * 1024 * 1024, 4096, 20000
+remaining, entries, discarding = MAX_BYTES, 0, False
+reasons = set()
+while True:
+    # readline(size) also bounds memory for a single arbitrarily long line.
+    chunk = sys.stdin.buffer.readline(min(MAX_LINE + 1, remaining + 1))
+    if not chunk:
+        break
+    overflow = len(chunk) > remaining
+    remaining -= len(chunk)
+    if overflow:
+        reasons.add("8 MiB capture limit reached")
+        break  # Do not publish a partial last line.
+    if discarding:
+        discarding = not chunk.endswith(b"\n")
+        continue
+    if re.match(rb"\d{4}-\d\d-\d\dT", chunk):
+        entries += 1
+        if entries > MAX_ENTRIES:
+            reasons.add("more than 20000 entries in 24h")
+    if len(chunk.rstrip(b"\n")) > MAX_LINE:
+        reasons.add("a line exceeded 4 KiB")
+        sys.stdout.buffer.write(chunk[:MAX_LINE] + b"\n")
+        discarding = not chunk.endswith(b"\n")
+    else:
+        sys.stdout.buffer.write(chunk)
+sys.stdout.buffer.flush()
+with open(sys.argv[1], "w") as marker:
+    marker.write("; ".join(sorted(reasons)))
+JOURNAL_CAPTURE
 # The previous boot: its last journal lines (a clean shutdown ends with journald's
 # own "Journal stopped"; a power cut or a hang ends mid-sentence) and its kernel.
 # Reads from the end / the start of that boot, so it costs nothing however long
@@ -267,7 +302,7 @@ def check(*prefixes):
 def read(name):
     # Every file read here was written by a redirection in the bash stage above,
     # so a missing one is a bug in this script: it crashes that section (part()).
-    # errors="replace": cut(1) can split a UTF-8 character at its byte limit.
+    # The bounded capture can split a UTF-8 character at its byte limit.
     with open(os.path.join(tmp, name), errors="replace") as f:
         return f.read()
 
@@ -1011,6 +1046,7 @@ part(failed_units)
 # -7days` on the box.
 JOURNAL_MAX = 128    # transport bound; the UI collapses after eight visible issues
 def journal():
+    complete = capture_ok("journal-err") and not read("journal-err.partial").strip()
     JOURNAL_IGNORE = re.compile(r"ACPI Error|kernel:\s*$|pam_unix\(sudo:auth\)|a password is required")
     # Ubuntu's login PAM configuration can still name the removed lastlog
     # module. Ignore only that missing-module pair, not other PAM failures.
@@ -1041,10 +1077,10 @@ def journal():
     msgs = [JOURNAL_PREFIX.sub("", said_part(l)).strip() for l in lines]
     distinct = set(msgs)
     samples = sorted(distinct)[:128]
-    state["journal_errors"] = {"hours": 24, "count": len(msgs),
+    state["journal_errors"] = {"hours": 24, "count": len(msgs), "complete": complete,
                                "distinct": [msg[:2000] for msg in samples],
                                "distinct_count": len(distinct),
-                               "distinct_truncated": len(distinct) > len(samples) or any(len(msg) > 2000 for msg in samples)}
+                               "distinct_truncated": not complete or len(distinct) > len(samples) or any(len(msg) > 2000 for msg in samples)}
 
     # One alarm per distinct message, so an important one is never hidden behind
     # "latest: <some other line>". The text says who logged it; digit runs (pids,
@@ -1066,14 +1102,15 @@ def journal():
     shown = sorted(groups.items(), key=lambda kv: kv[1]["first"])
     for digest, g in shown[:JOURNAL_MAX]:
         when = f"at {g['first']}" if g["n"] == 1 else f"first {g['first']}, last {g['last']}"
-        alarm(f"journal/{digest}", f"journal: {g['said'][:2000]} ({g['n']} in 24h, {when})",
-              evidence=evidence_tokens(g['lines'], capture_ok("journal-err") and len(g["said"]) <= 2000))
+        count = f"{g['n']} in 24h" if complete else f"at least {g['n']} in partial 24h capture"
+        alarm(f"journal/{digest}", f"journal: {g['said'][:2000]} ({count}, {when})",
+              evidence=evidence_tokens(g['lines'], complete and len(g["said"]) <= 2000))
     if len(shown) > JOURNAL_MAX:
         alarm("journal-more", f"journal: {len(shown) - JOURNAL_MAX} more distinct error-level messages in 24h")
     # The messages past the ones printed are still there: a reader that knew one
     # of them from an earlier run must not take it for gone.
     alarm_hidden.extend(f"journal/{digest}" for digest, g in shown[JOURNAL_MAX:])
-    if capture_ok("journal-err"):
+    if complete:
         check("journal", "journal-more")
 part(journal)
 
@@ -1089,6 +1126,10 @@ def err_sidecars():
         if os.path.basename(path).startswith("smart_"):
             continue
         text = read(os.path.basename(path)).strip()
+        if os.path.basename(path) == "journal-err.err":
+            partial = read("journal-err.partial").strip()
+            if partial:
+                text = "; ".join(filter(None, [text, f"incomplete capture: {partial}; counts are lower bounds"]))
         if text and text != "SEL has no entries":
             name = os.path.basename(path)[:-4]
             if len(text) > 2000:

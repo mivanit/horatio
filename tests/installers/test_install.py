@@ -25,7 +25,7 @@ from tests.support import ROOT
 BASH: str = shutil.which("bash") or "/bin/bash"
 ASSET: bytes = b"// Chart.js test fixture\n"
 MOCK: str = r"""
-import json, os, pathlib, sys
+import json, os, pathlib, shlex, sys
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 with open(os.environ["HORATIO_EVENTS"], "a") as out:
     out.write(json.dumps([name, *args]) + "\n")
@@ -33,8 +33,10 @@ if name == "sudo":
     os.execvp(args[0], args)
 if name == "uv":  # uv sync --project <checkout> ...: a venv whose home is given
     venv = pathlib.Path(args[args.index("--project") + 1]) / ".venv"
-    (venv / "bin").mkdir(parents=True)
-    (venv / "bin/python").write_text("#!/bin/sh\n")
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    (venv / "bin/python").write_text(
+        '#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n'
+    )
     (venv / "bin/python").chmod(0o755)
     (venv / "pyvenv.cfg").write_text("home = " + os.environ["HORATIO_PY_HOME"] + "\n")
 if name == "getcap" and pathlib.Path(args[0]).name in os.environ.get("HORATIO_CAPS", ""):
@@ -209,6 +211,37 @@ def test_container_only_is_installed_and_detected_on_update(
         str(box.co / "collector/install.sh"),
         "--uninstall",
     ]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("source", [None, "docker", "collector"])
+def test_docker_socket_access_follows_configured_source(
+    box: Box, existing: bool, source: str | None
+) -> None:
+    box.fake("bash")
+    if existing:
+        (box.units / "horatio-containers.service").write_text("[Service]\n")
+    config = {} if source is None else {"containers": {"source": source}}
+    (box.co / "config.json").write_text(json.dumps(config))
+    result = box.run(*([] if existing else ["--container-collector"]))
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert ("InaccessiblePaths=" in box.unit.read_text()) == (source == "collector")
+    if source == "collector":
+        assert (
+            box.directive("InaccessiblePaths")
+            == "-/run/docker.sock -/var/run/docker.sock"
+        )
+    # A source change followed by reinstall must change the sandbox both ways,
+    # even when the collector remains installed.
+    next_source = "docker" if source == "collector" else "collector"
+    (box.co / "config.json").write_text(
+        json.dumps({"containers": {"source": next_source}})
+    )
+    result = box.run()
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert ("InaccessiblePaths=" in box.unit.read_text()) == (
+        next_source == "collector"
+    )
 
 
 @pytest.mark.parametrize("prefix", ["home", "parent", "root"])

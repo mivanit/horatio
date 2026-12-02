@@ -3,10 +3,13 @@
 The Python dashboard can read container state and resource measurements from a
 root-owned collector. Only that collector connects to Docker. The dashboard and
 its Glances child do not require Docker socket access in collector mode, and
-`install.sh --container-collector` denies it to them (`InaccessiblePaths=` for
-/run/docker.sock in horatio.service), even when the installing user is in the
-`docker` group. Direct `source: "docker"` mode on such a host therefore needs a
-TCP or proxy `docker_host`.
+the installer denies it to them when `containers.source` is `"collector"`
+(`InaccessiblePaths=` for /run/docker.sock in horatio.service), even when the
+installing user is in the `docker` group. Direct `source: "docker"` mode retains
+local socket access even when the root collector is installed. After changing
+`containers.source`, rerun `./install.sh --no-optional` to update the service's
+socket permissions and restart it. Installing the collector alone does not
+change the dashboard's selected source.
 
 The collector is a standalone Python 3.10+ program using the standard library.
 It is installed at /usr/local/bin/health-containers.py; the systemd service
@@ -36,8 +39,11 @@ In the dashboard's `config.json`, select the source and the actual container nam
 }
 ```
 
-Restart `horatio.service` after dashboard configuration changes. The direct-mode
-`check_interval` is ignored by this source. The dashboard reads the local file
+After selecting or changing `source`, rerun `./install.sh --no-optional` so the
+service's socket permissions match the selected mode; the installer also restarts
+the dashboard. For other dashboard configuration changes, restart
+`horatio.service`. The direct-mode `check_interval` is ignored by this source.
+The dashboard reads the local file
 once per second without making Docker requests. A source observation counts once;
 missed sequences break confirmation/recovery continuity. Independent availability
 checks detect a stopped collector even if its snapshot never changes.

@@ -534,14 +534,21 @@ def test_learning_save_failure_is_visible(monkeypatch: pytest.MonkeyPatch) -> No
 
     alarm_state, alarms, _ = world(monkeypatch)
 
+    real_write = core._atomic_write
+
     def fail(*args: Any) -> None:
         raise OSError("full disk")
 
     monkeypatch.setattr(core, "_atomic_write", fail)
-    with pytest.raises(OSError, match="full disk"):
-        asyncio.run(alarms.track_alarms_once())
+    asyncio.run(alarms.track_alarms_once())
+    assert alarms._alarm_save_failed
     assert alarm_state._alarm_io_errors["memory_write"] == "full disk"
     assert not alarm_state.ALARM_MEMORY_FILE.exists()
+    monkeypatch.setattr(core, "_atomic_write", real_write)
+    asyncio.run(alarms.track_alarms_once())
+    assert not alarms._alarm_save_failed
+    assert "memory_write" not in alarm_state._alarm_io_errors
+    assert alarm_state._load_alarm_memory()["dashboard"]["drive_registry"]["drives"]
 
 
 def test_latched_close_keeps_expectation(monkeypatch: pytest.MonkeyPatch) -> None:

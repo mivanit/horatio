@@ -11,6 +11,8 @@
     var t; try { t = localStorage.getItem('horatioTheme'); } catch (e) {}
     if (t && /^[A-Za-z0-9_-]+$/.test(t)) document.write('<link rel="stylesheet" href="themes/' + t + '.css">');
   })();</script>
+  <!-- One card alone (?card=, static/config.js), set before the grid paints. -->
+  <script>if (new URLSearchParams(location.search).get('card')) document.documentElement.classList.add('solo-view');</script>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 </head>
 <body>

@@ -508,8 +508,6 @@ def test_python_container_collector_without_dashboard_socket(
                 "cpu_percent",
                 "memory_bytes",
                 "memory_limit_bytes",
-                "read_bytes_s",
-                "write_bytes_s",
                 "rx_bytes_s",
                 "tx_bytes_s",
             ):
@@ -521,8 +519,15 @@ def test_python_container_collector_without_dashboard_socket(
             assert row["metrics_observed_at"] > 0 and row["metrics_observed_mono"] > 0
             assert row["rx_bytes_s"] > 0 and row["tx_bytes_s"] > 0, row
         server = rows[server_name]
-        assert server["cpu_percent"] > 0 and server["write_bytes_s"] > 0, server
-        assert server["read_bytes_s"] > 0, "direct reads must exercise actual block I/O"
+        assert server["cpu_percent"] > 0, server
+        # Only the server deliberately exercises block I/O. The client downloads
+        # to /dev/null, so Docker may not expose disk counters for it at all.
+        for key in ("read_bytes_s", "write_bytes_s"):
+            value = server[key]
+            assert type(value) in (int, float) and math.isfinite(value) and value > 0, (
+                key,
+                server,
+            )
         assert all(e["outcome"] == "satisfied" for e in result["expected"]), result
         return result
 
@@ -772,6 +777,23 @@ for path in ('/run/docker.sock', '/var/run/docker.sock'):
         # Capture fixture evidence before cleanup; a failed prerequisite must not
         # look like a collector failure with only an uninformative assert False.
         for identity in created:
+            try:
+                print(
+                    run(
+                        "sudo",
+                        "curl",
+                        "--fail",
+                        "--silent",
+                        "--show-error",
+                        "--max-time",
+                        "10",
+                        "--unix-socket",
+                        "/var/run/docker.sock",
+                        f"http://localhost/containers/{identity}/stats?stream=false&one-shot=true",
+                    )
+                )
+            except (AssertionError, OSError, subprocess.TimeoutExpired) as error:
+                print(f"Could not read raw container stats for {identity}: {error}")
             for args in (
                 ("inspect", "--format", "{{json .State}}", identity),
                 ("logs", "--tail", "50", identity),
