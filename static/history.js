@@ -624,6 +624,9 @@ function createHistoryChart(canvasId, metric, records, unitType = 'percent', hou
         }
       });
       let sensors = Array.from(sensorNames);
+      // A voltage series with no number anywhere in the range (a status flag
+      // recorded before flags left history, a disabled slot) is an empty legend entry.
+      if (metric === 'voltage') sensors = sensors.filter(key => sensorValues.some(v => Number.isFinite(v?.[key])));
       // Band traces first, max right after min: its fill targets the previous dataset.
       const BAND_ORDER = band ? ['min', 'max', 'median', 'mean'].map(s => `${band} ${s}`) : [];
       if (band) sensors = BAND_ORDER.filter(s => sensorNames.has(s)).concat(sensors.filter(s => !BAND_ORDER.includes(s)));

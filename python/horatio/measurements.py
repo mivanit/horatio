@@ -301,9 +301,12 @@ def record(rows: list[dict[str, Any]], capture: str) -> dict[str, Any]:
     for index, original in enumerate(rows):
         row = dict(original)
         # Unknown voltage channels stay visible live, but a display-name/index
-        # fallback cannot safely connect them across inventory changes.
+        # fallback cannot safely connect them across inventory changes. Status
+        # flags never carry a number: in history they would only cost space.
         if row["metric"] == "voltage" and (
-            row.get("identity_scope") == "observation" or counts[row["id"]] > 1
+            row.get("identity_scope") == "observation"
+            or counts[row["id"]] > 1
+            or row.get("kind") == "discrete"
         ):
             continue
         if counts[row["id"]] > 1:

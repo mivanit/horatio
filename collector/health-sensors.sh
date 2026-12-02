@@ -26,8 +26,9 @@
 #     own, so it can run past its limit while the core looks fine. A box without
 #     nvidia-smi gets no rows and no alarm.
 #
-# The previous snapshot caches voltage between scheduled reads. Each alarm has
-# a stable key; the dashboard server keeps the alarm history.
+# The previous snapshot caches each BMC table (fan, temperature, current,
+# voltage) between its scheduled reads; a cached table's last-read faults stay
+# in `alarms`. Each alarm has a stable key; the dashboard keeps the history.
 #
 # Usage: sudo systemctl start horatio-sensors.service
 # (the timer runs it every 60 s). Optional argv: output path, for testing.
@@ -72,7 +73,7 @@ bounded_timeout() {
 # nvidia-smi calls share the capture deadline above. Every call is capped by
 # the remaining budget so the timeout sidecar is published before systemd's
 # TimeoutStartSec=2min. A missing key or a value that is not
-# a positive number means the default; malformed JSON crashes the python stage below.
+# a positive number means the default; malformed JSON stops the run here.
 # BMC table schedules: reuse only this boot's complete snapshot. Failed attempts
 # also wait their interval, avoiding a retry storm against an overloaded BMC.
 python3 - "$tmp" "$OUT" <<'PLAN' || exit 1
@@ -83,9 +84,17 @@ try:
     config = json.loads(Path(os.environ.get("HEALTH_CONFIG", "/etc/horatio/config.json")).read_text())
 except FileNotFoundError:
     config = {}
+# A bad bmc_tables entry must not cost the other sensors: that table keeps its
+# default and the main stage alarms config/bmc_tables with the problems.
+TABLES = {"fan": ("fans", 60), "temperature": ("temps", 60),
+          "current": ("power", 60), "voltage": ("voltage", 900)}
+problems = []
 tables = config.get("bmc_tables", {})
 if not isinstance(tables, dict):
-    raise ValueError("bmc_tables must be an object")
+    problems.append("bmc_tables must be an object")
+    tables = {}
+problems += [f"bmc_tables.{name}: unknown table (known: {', '.join(TABLES)})"
+             for name in tables if name not in TABLES]
 try:
     boot = Path(os.environ.get("HEALTH_BOOT_ID", "/proc/sys/kernel/random/boot_id")).read_text().strip()
 except OSError:
@@ -97,13 +106,14 @@ except (OSError, ValueError):
 if not isinstance(previous, dict):
     previous = {}
 now = int((stage / "capture-start").read_text())
-for table, field, default in (("fan", "fans", 60), ("temperature", "temps", 60),
-                              ("current", "power", 60), ("voltage", "voltage", 900)):
+for table, (field, default) in TABLES.items():
     setting = tables.get(table, {"every_s": default})
     every = setting.get("every_s", default) if isinstance(setting, dict) else None
     if setting is not False and (not isinstance(setting, dict) or isinstance(every, bool)
             or not isinstance(every, (int, float)) or not math.isfinite(every) or every <= 0):
-        raise ValueError(f"bmc_tables.{table} must be false or an object with positive every_s")
+        problems.append(f"bmc_tables.{table} must be false or an object with positive "
+                        f"every_s, not {json.dumps(setting)}; reading every {default} s")
+        setting, every = {"every_s": default}, default
     observed = previous.get(f"{table}_observed_at")
     scheduled = previous.get(f"{table}_scheduled_at", observed)
     valid = (boot and previous.get("boot_id") == boot and previous.get("schema") == 1
@@ -114,11 +124,15 @@ for table, field, default in (("fan", "fans", 60), ("temperature", "temps", 60),
              and all(isinstance(row, dict) for row in previous[field]))
     policy_same = table != "fan" or previous.get("fan_policy") == config.get("fan_rpm_alarm_above")
     mode = "disabled" if setting is False else "cached" if (
-        valid and policy_same and previous.get(f"{table}_every_s") == every and now - scheduled < every
+        valid and policy_same and previous.get(f"{table}_every_s") == every
+        # Slack for timer jitter: a run that starts 59 s after the last one
+        # still reads a 60-second table.
+        and now - scheduled < every - min(30, every / 2)
     ) else "poll"
     plan = {"mode": mode, "every_s": every, "previous": previous if mode == "cached" else {}}
     (stage / f"{table}-plan.json").write_text(json.dumps(plan))
     (stage / f"{table}-mode").write_text(mode)
+(stage / "bmc-config-problems").write_text("\n".join(problems))
 
 PLAN
 
@@ -345,6 +359,12 @@ def sensor_alarms(rows, what):
         # reading column and reaches alarms through the SEL patterns, not here.
         if r["status"] not in ("ok", "ns"):
             alarm(key, f"{r['label']}: status {r['status']}")
+        # Power-good flags ("VCORE PG", "PS1 PG Fail") are discrete, so ipmitool
+        # prints ok whatever their state: the reading is the only signal. Dell
+        # reads "State Deasserted" when healthy and "State Asserted" on a fault.
+        elif (what == "voltage" and re.search(r"\bPG\b", r["name"])
+                and r["reading"].strip().lower() == "state asserted"):
+            alarm(key, f"{r['label']}: power-good fault (State Asserted)")
         # An unidentified or repeated voltage ID cannot establish which prior
         # channel was checked. Keep its findings, but never infer recovery.
         identified = what != "voltage" or (r.get("id") and keys.count(key) == 1)
@@ -355,6 +375,14 @@ has_bmc = not os.path.exists(os.path.join(tmp, "no-bmc"))
 BMC_TABLES = (("fan", "fan", "fans", 60), ("temperature", "temp", "temps", 60),
               ("current", "power", "power", 60), ("voltage", "voltage", "voltage", 900))
 state["fan_policy"] = config.get("fan_rpm_alarm_above")
+try:
+    config_problems = read("bmc-config-problems").strip()
+except FileNotFoundError:
+    config_problems = ""
+if config_problems:
+    alarm("config/bmc_tables", "config: " + "; ".join(config_problems.splitlines()))
+else:
+    check("config/bmc_tables")
 for table, capture, field, default in BMC_TABLES:
     try:
         plan = json.loads(read(f"{table}-plan.json"))
@@ -610,6 +638,16 @@ for table, capture, field, default in BMC_TABLES:
             prefixes += ("fans/ceiling",)
         state[f"{table}_alarm_items"] = [item for item in alarm_items if item["key"].startswith(prefixes)]
         state[f"{table}_checked"] = [key for key in checked if key.startswith(prefixes)]
+# A cached table's last read is still the current evidence: its faults are
+# listed with this minute's, so every reader (dashboard, MOTD) sees them.
+for table, *_ in BMC_TABLES:
+    if state[f"{table}_polled"]:
+        continue
+    for item in state[f"{table}_alarm_items"]:
+        if (isinstance(item, dict) and isinstance(item.get("text"), str)
+                and item.get("key") not in {i["key"] for i in alarm_items}):
+            alarms.append(item["text"])
+            alarm_items.append(item)
 
 state["alarms"] = alarms
 state["alarm_items"] = alarm_items

@@ -526,11 +526,21 @@ function sensorRecordEntries(record, metric) {
   })));
   return entries;
 }
+// History recorded before rows carried `selector` still has it as the locator
+// inside the normalized ID: ["sensor-v1", source, metric, locator, ...].
+function voltageSelector(row) {
+  if (typeof row.selector === 'string') return row.selector;
+  try {
+    const id = JSON.parse(row.id);
+    if (Array.isArray(id) && id[0] === 'sensor-v1' && typeof id[3] === 'string') return id[3];
+  } catch (_) { /* a live or legacy ID is not JSON */ }
+  return null;
+}
 // Display rules never change collection, history storage, or alarm coverage.
 function voltagePatternMatches(pattern, row) {
   if (typeof pattern !== 'string') return false;
   const re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
-  return [row.id, row.selector, row.label].some(value => typeof value === 'string' && re.test(value));
+  return [row.id, voltageSelector(row), row.label].some(value => typeof value === 'string' && re.test(value));
 }
 function voltageVisible(row) {
   const rules = dashboardConfig.voltage || {};

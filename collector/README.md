@@ -87,7 +87,7 @@ it survives re-installs. Keys:
 | `journal_ignore` | list of regexes; an error-level journal line matching one (anywhere in the line, unit name included) is not counted. For noise particular to this box, e.g. `"NVRM: loading NVIDIA UNIX"`, which that driver logs at error level on every boot. An invalid pattern is skipped with an `info` note |
 | `smart_timeout_s` | seconds each drive's `smartctl` may take in the 15-min run (default 60). Drives are read one at a time; each timeout is also bounded by the remaining capture budget (see below) |
 | `ipmi_timeout_s`, `gpu_timeout_s` | seconds each `ipmitool` / `nvidia-smi` call in the sensors run may take before it is killed and reported as an alarm (defaults 20 and 15). Each call also shares the sensors capture budget, leaving time to publish failures |
-| `bmc_tables` | Per-table interval objects or `false` to disable: `fan`, `temperature`, `current` default to `{"every_s": 60}`; `voltage` defaults to `{"every_s": 900}`. Intervals must be positive seconds; the 60-second timer determines actual read opportunities. Changes apply on the next run without a restart. Independent hwmon, RAPL and GPU reads/alarms remain enabled |
+| `bmc_tables` | Per-table interval objects or `false` to disable: `fan`, `temperature`, `current` default to `{"every_s": 60}`; `voltage` defaults to `{"every_s": 900}`. Intervals must be positive seconds; the 60-second timer determines actual read opportunities, and a table counts as due up to 30 s early (half its interval when shorter) so timer jitter never skips a cycle. Changes apply on the next run without a restart. Independent hwmon, RAPL and GPU reads/alarms remain enabled |
 | `fan_rpm_alarm_above` | alarm when any fan exceeds this RPM; `null` = off |
 | `gpu_temp_alarm_margin_c` | alarm when a GPU's core or memory temperature is within this many °C of the driver's max operating temperature for it (including the relative GPU T.Limit reading on newer cards). If neither core limit is usable, use the reported core slowdown temperature with the same margin; never substitute a core limit for memory. Absent = 3, `null` = off (the slowdown, ECC and retired-page GPU alarms stay on) |
 | `backup_timer` | systemd timer whose last trigger is checked (alarm after 30 h); `null` = none. Use `Persistent=true` where appropriate. The previous snapshot preserves the last observed trigger and first-observation grace across reboots; grace starts when Horatio observes the configured timer, not when the host boots. Trigger age uses the observation completion clock; an absent last trigger must remain unobserved for 30 h before alarming. This checks firing, not successful completion |
@@ -95,9 +95,11 @@ it survives re-installs. Keys:
 Each BMC table keeps its last rows and attempt time in `sensors.json` between reads.
 Failures also wait the configured interval before retrying. The first run, reboot,
 changed interval, re-enabling, changed fan ceiling, or a clock moving behind the last attempt forces a
-new read. Invalid BMC table settings stop the sensors run before hardware reads;
-the journal records the configuration error and the previous snapshot ages out.
-Scheduled skips hold existing table alarms and preserve recovery progress;
+new read. An invalid table setting or an unknown table name is a
+`config/bmc_tables` alarm naming the problem; that table keeps its default and
+every other sensor is still read. Malformed JSON still stops the sensors run.
+Scheduled skips preserve recovery progress, and a cached table's last-read faults
+stay in `alarms`/`alarm_items` (and `<table>_alarm_items`) as current alarms;
 only actual checks count toward recovery. Disabling leaves unresolved faults
 unchecked, subject to the normal held-alarm policy. Cards hide when no other source supplies readings; hover a reading for its read time. Cached
 values remain visible live and in history with their original read time; dashed
@@ -105,8 +107,8 @@ history segments and hover text identify retained evidence. Failed reads leave
 gaps. Slower polling reduces BMC traffic but delays detecting changes by up to the
 configured interval plus timer alignment. Scheduling uses the collector start
 time; the observation timestamp is when that table was actually attempted.
-The default 60-second tables remain due every timer cycle even when earlier
-reads take several seconds. Cached BMC current rows never cache RAPL values.
+The default 60-second tables remain due every timer cycle, including a run that
+starts a little under 60 s after the previous one. Cached BMC current rows never cache RAPL values.
 `ipmi_timeout_s` applies to these SDR calls, not the slow collector's SEL read.
 
 A missing file uses built-in defaults (the shipped fault phrases, an empty defect baseline, no
@@ -193,6 +195,8 @@ ago`), so two snapshots cannot be compared by text. Each snapshot therefore also
 | `journal-more` | more distinct messages than the 128 transported (their keys are in `alarm_hidden`) |
 | `sensors-snapshot/missing`, `/stale` | the 60 s file, judged by the 15-min run |
 | `bmc/<fan\|temp\|power>/<name>@<entity>` | a BMC sensor whose status is not ok |
+| `bmc/voltage/ipmi:<entity>:<sensor-number>` | a BMC voltage sensor whose status is not ok, or a power-good flag (`PG` in its name) reading "State Asserted" |
+| `config/bmc_tables` | an invalid `bmc_tables` setting or unknown table name; that table keeps its default |
 | `fans/ceiling/<name>@<entity>` | `fan_rpm_alarm_above`; one key per fan, so a missing fan cannot be cleared by its neighbors |
 | `gpu/pci/<domain:bus:slot.function>/temp/<memory\|core\|tlimit>`, `/slowdown`, `/ecc`, `/retired_pages` | per GPU, by normalized PCI address; indices are display-only. Legacy index alarms remain held until retired or expired, so a surviving GPU cannot clear another GPU's fault |
 | `capture/<name>`, `unparsed/<name>` | a capture that failed, a line that did not parse |

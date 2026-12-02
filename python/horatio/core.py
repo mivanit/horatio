@@ -260,10 +260,10 @@ if not isinstance(_history_cfg, dict):
 # Per-request read budget; reaching it reports truncation, never deletes data.
 # The same key uses a smaller default on Lua routers. Changes require a restart.
 # Any positive MiB, fractions included, from about a KiB up to 64 GiB. The
-# default holds about a day of a busy box's records (about 40 KiB every 29 s,
-# some 120 MiB a day), so its 24 h charts are not cut short.
+# default holds a day of a busy BMC box's records (about 50 KiB every 29 s,
+# some 150 MiB a day), so its 24 h charts are not cut short.
 HISTORY_MAX_TAIL_READ: Final[int] = int(
-    _cfg_num(_history_cfg, "max_read_mb", 128, 0.001, 65536, "history") * 1024 * 1024
+    _cfg_num(_history_cfg, "max_read_mb", 192, 0.001, 65536, "history") * 1024 * 1024
 )
 
 

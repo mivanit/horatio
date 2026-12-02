@@ -754,6 +754,7 @@ def observe_alarms(
         latch=latch_patterns(source),
     )
     retained_events: list[dict[str, Any]] = []
+    current = {item.get("key") for item in items if isinstance(item, dict)}
     observations = list(retained_observations)
     if held_since is not None:
         observations.append(
@@ -804,11 +805,14 @@ def observe_alarms(
                 for event in caught_up_events
             ]
         # A deliberately slower table is neither new evidence nor a failed
-        # check. Preserve its healthy-read streak, but expose retained faults
-        # as unchecked instead of dropping them from the current alarm view.
+        # check. Preserve its healthy-read streak. Faults its last read still
+        # reports are current (the collector lists them); any other open entry
+        # is shown as unchecked instead of dropped from the alarm view.
         for key, entry in list(alarms.items()):
-            if "cleared_at" not in entry and any(
-                key.startswith(prefix) for prefix in prefixes
+            if (
+                "cleared_at" not in entry
+                and key not in current
+                and any(key.startswith(prefix) for prefix in prefixes)
             ):
                 alarms[key] = {
                     **entry,
@@ -1126,8 +1130,13 @@ def held_rows(
     when the snapshot is one the tracker does not follow (missing, or from a
     collector whose alarms it cannot read): what it remembers is then old.
     ``snapshot`` None is the server's own source, which is always followed."""
-    if snapshot is not None and _collector_alarms(snapshot) is None:
+    tracked = _collector_alarms(snapshot) if snapshot is not None else None
+    if snapshot is not None and tracked is None:
         return []
+    # A key the newest snapshot lists is active, even before the tracker sees it.
+    current = (
+        {i.get("key") for i in tracked[0] if isinstance(i, dict)} if tracked else set()
+    )
     return [
         {
             "source": source,
@@ -1145,7 +1154,7 @@ def held_rows(
             else {}
         )
         for entry in memory.get(source, {}).get("alarms", {}).values()
-        if "unchecked_since" in entry
+        if "unchecked_since" in entry and entry.get("key") not in current
     ]
 
 
