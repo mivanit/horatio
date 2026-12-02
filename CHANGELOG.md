@@ -5,6 +5,22 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+- **Missing drives:** Python/Linux remembers reliably identified whole drives by
+  default and warns when one disappears, including unmounted drives outside a
+  pool. Intentional removals can be retired from the alarm controls. Uncertain
+  identity and unreadable inventory never count as recovery. No extra SMART
+  reads are made. See [drive presence](docs/drive-presence.md).
+- **Configured layout:** `card_order` sets a host-wide default, with browser
+  overrides and consistent placement for late plugins and history views.
+  Reset Layout restores the configured default. See [card order](docs/card-order.md).
+- **Root container collection:** optional `containers.source: "collector"`
+  supplies lifecycle, health and CPU/RAM/disk/network metrics without dashboard
+  or Glances Docker socket access. The independent root service has a configurable
+  10–300-second interval (default 60), handles partial resource failures and
+  retains observation times in history. Container-only installation is supported;
+  update/install it with `./install.sh --container-collector`, configure both
+  sides, and restart the services. See [container collector](docs/container-collector.md).
+
 - **BMC polling:** each table supports its own `{"every_s": ...}` interval or
   `false` to disable, under `bmc_tables` in `/etc/horatio/config.json`. Voltage
   defaults to 900 seconds; fan, temperature and current default to 60 seconds.
@@ -12,34 +28,46 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   early, so timer jitter never skips a minute. An invalid setting or unknown
   table name is a `config/bmc_tables` alarm; that table keeps its default and
   the other sensors are still read. RAPL, hwmon and GPU readings remain
-  independent. Update the installed root collector to use these settings; see
+  independent. Update the installed root collector to use these settings; an
+  existing `/etc/horatio/config.json` is kept, and the defaults apply until you
+  add the new keys. See
   [collector configuration](collector/README.md#config-etchoratioconfigjson).
-- **Cached sensor readings:** each BMC table retains its observation time and
-  alarm evidence between reads. Faults from a table's last read stay active
-  (red, not retirable) until a read no longer reports them. Scheduled skips do
-  not count as healthy checks; disabled tables and failed reads have distinct
-  statuses. History identifies
-  cached readings with dashed segments and read-time details, including fan
-  ranges and temperature maxima that contain cached readings. Power breakdowns
-  avoid calculating a remainder from a mixture of fresh and cached readings.
+- **Cached sensor readings:** each BMC table keeps its read time and alarm
+  evidence between reads. A fault the last read reported stays active (red, not
+  retirable) between reads. Clearing counts actual reads only: three clean
+  reads in a row, about 30 minutes for voltage at 900 s. Disabled tables and
+  failed reads have distinct statuses. History draws cached readings as dashed
+  segments with triangle points and shows the read time on hover, including
+  fan ranges and temperature maxima that contain cached readings. The Power
+  card shows no "Other / unattributed" remainder while the whole-machine meter
+  or any component reading is cached.
 - **Voltage display:** dashboard `voltage.include`, `exclude` and `labels`
   rules select and rename channels in the card and history without changing
-  collection or alarms. Explicit discrete status flags are grouped into one
-  count and are not written to history; numeric channels without a reading
-  remain individually visible. History hides voltage series with no reading in
-  the range, and the rules also match records written before this release.
+  collection or alarms. They are checked at startup like `filesystems` and
+  `disk_io`. Discrete status flags are grouped into one count and are not
+  written to history; numeric channels without a reading remain individually
+  visible. History hides voltage series with no reading in the range, and the
+  rules also match records written before this release.
 - **Power-good alarm:** a BMC voltage flag with `PG` as a word in its name
-  ("VCORE PG", "PS1 PG Fail") in its fault state raises an alarm. ipmitool
-  reports every such flag as `ok`, so this fault was silent before. The fault
-  state is per machine: collector setting `power_good_fault_state`, `"asserted"`
-  by default (Dell), `"deasserted"` for the opposite convention, `null` = off.
+  ("VCORE PG", "PS1 PG Fail", "CPU_PG") in its fault state raises an alarm.
+  ipmitool reports every such flag as `ok`, so this fault was silent before. The
+  fault state is per machine: collector setting `power_good_fault_state`,
+  `"asserted"` by default (Dell), `"deasserted"` for the opposite convention,
+  `null` = off.
 - **History read budget:** the Python `history.max_read_mb` default is now
   192 MiB (was 128), so a full day fits on hosts with BMC sensors.
+- **API:** `/api/sensors` adds, for each of `fan`, `temperature`, `current` and
+  `voltage`, `<table>_status` (`ok`, `error`, `disabled`, `unavailable`),
+  `_every_s`, `_observed_at`, `_scheduled_at`, `_polled`, `_alarm_items` and
+  `_checked`. BMC measurements carry `observed_at` and `retained`; voltage
+  measurements carry `selector` and `kind`. See
+  [the API](docs/api.md#get-apisensors).
 - **Process table:** values and units stay on one line, columns have more room,
   and horizontal scrolling stays inside the card on mobile and resized layouts.
-- Plugin cards can supply optional `info` text for their Info panel. Entry-level
-  `info` in config overrides script text (`""` hides help; omitted/null falls back).
-  There is no generic explanation; without text the Info button is hidden. Both
+- **Plugin card Info:** the generic Info text (script, interval, where failures
+  are reported) is gone. A card shows its script's optional `info` text, or the
+  entry's `info` from config, which overrides it (`""` hides help; omitted/null
+  falls back). Without text the Info button is hidden. Both
   sources are public plain text, limited to 600 characters and cleaned like
   summaries. Script changes take effect on the next run; config changes require
   a restart.

@@ -6,6 +6,8 @@
 #                                move this checkout to the newest release (or the one
 #                                named), then install it; other flags pass through
 #   ./install.sh --collector     also install the root hardware collector (first time)
+#   ./install.sh --container-collector
+#                                also install root Docker collection (opt-in config)
 #   ./install.sh --no-optional   do not offer nethogs / sysstat / phone notifications
 #   ./install.sh --grant-capabilities
 #                                let nethogs and pidstat see every process (README:
@@ -43,6 +45,7 @@ unit_safe_path checkout "$SCRIPT_DIR"
 SERVICE_FILE="horatio.service"
 
 WITH_COLLECTOR=0
+WITH_CONTAINER_COLLECTOR=0
 OPTIONAL=1
 GRANT_CAPS=0
 UNINSTALL=0
@@ -57,6 +60,7 @@ while [ $# -gt 0 ]; do
             shift
             continue ;;
         --collector) WITH_COLLECTOR=1 ;;
+        --container-collector) WITH_CONTAINER_COLLECTOR=1 ;;
         --no-optional) OPTIONAL=0 ;;
         --grant-capabilities) GRANT_CAPS=1 ;;
         --uninstall) UNINSTALL=1 ;;
@@ -106,6 +110,9 @@ fi
 if [ -e /etc/systemd/system/horatio-collect.timer ]; then
     WITH_COLLECTOR=1
 fi
+if [ -e /etc/systemd/system/horatio-containers.service ]; then
+    WITH_CONTAINER_COLLECTOR=1
+fi
 
 if [ "$UNINSTALL" = 1 ]; then
     if [ -e "/etc/systemd/system/$SERVICE_FILE" ]; then
@@ -114,7 +121,7 @@ if [ "$UNINSTALL" = 1 ]; then
         sudo rm "/etc/systemd/system/$SERVICE_FILE"
     fi
     sudo systemctl daemon-reload
-    if [ "$WITH_COLLECTOR" = 1 ]; then
+    if [ "$WITH_COLLECTOR" = 1 ] || [ "$WITH_CONTAINER_COLLECTOR" = 1 ]; then
         sudo bash "$SCRIPT_DIR/collector/install.sh" --uninstall
     fi
     # Capabilities from --grant-capabilities live on the binaries; take them back.
@@ -313,8 +320,11 @@ sudo systemctl enable "$SERVICE_FILE"
 # re-synced venv and the new unit.
 sudo systemctl restart "$SERVICE_FILE"
 
-if [ "$WITH_COLLECTOR" = 1 ]; then
-    sudo bash "$SCRIPT_DIR/collector/install.sh"
+if [ "$WITH_COLLECTOR" = 1 ] || [ "$WITH_CONTAINER_COLLECTOR" = 1 ]; then
+    COLLECTOR_ARGS=()
+    if [ "$WITH_COLLECTOR" = 1 ]; then COLLECTOR_ARGS+=(--hardware); fi
+    if [ "$WITH_CONTAINER_COLLECTOR" = 1 ]; then COLLECTOR_ARGS+=(--containers); fi
+    sudo bash "$SCRIPT_DIR/collector/install.sh" "${COLLECTOR_ARGS[@]}"
 fi
 
 # `systemctl status` exits non-zero for a dead service and is noisy on every update;

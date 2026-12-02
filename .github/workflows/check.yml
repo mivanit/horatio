@@ -116,7 +116,7 @@ jobs:
   systemd-install:
     name: ${{ matrix.backend }} installation under systemd
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -136,6 +136,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config curl ca-certificates libcrypt-dev wget smartmontools
+      - name: Prepare real Docker collector checks
+        if: matrix.backend == 'python'
+        run: |
+          # Hosted runners may already have Docker CE. Do not replace it with
+          # Ubuntu's conflicting docker.io package when it is present.
+          if ! command -v docker >/dev/null; then
+            sudo apt-get install -y --no-install-recommends docker.io
+          fi
+          sudo systemctl start docker
+          sudo docker info
+          sudo docker pull alpine:3.21
+          echo 'HORATIO_DOCKER_TEST_IMAGE=alpine:3.21' >> "$GITHUB_ENV"
       - name: Exercise installed services on the disposable runner
         env:
           HORATIO_SYSTEMD_TEST: "1"
