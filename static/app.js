@@ -597,6 +597,34 @@ historyLengthBtn.addEventListener('click', () => {
     });
   });
 
+  // Segment bars (segmentBarHTML): hover a part or its legend entry for its
+  // details, highlighting both; a click copies them.
+  document.addEventListener('mouseover', e => {
+    const part = e.target instanceof Element ? e.target.closest('.segment-chart [data-seg]') : null;
+    const chart = part?.closest('.segment-chart');
+    document.querySelectorAll('.segment-chart.seg-hover').forEach(other => {
+      if (other === chart && other.dataset.hot === part.dataset.seg) return;
+      other.classList.remove('seg-hover');
+      other.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
+    });
+    if (!part) { if (_ensurePingTooltip().dataset.owner === 'segment') hideSegmentTip(); return; }
+    if (chart.classList.contains('seg-hover') && chart.dataset.hot === part.dataset.seg) return;  // same part, a child of it
+    chart.classList.add('seg-hover');
+    chart.dataset.hot = part.dataset.seg;
+    chart.querySelectorAll(`[data-seg="${part.dataset.seg}"]`).forEach(el => el.classList.add('seg-hot'));
+    showHtmlTip(part.dataset.tipLines.split('\n'), e.clientX, e.clientY).dataset.owner = 'segment';
+  });
+  document.addEventListener('mousemove', e => {
+    const tip = document.getElementById('ping-tooltip');
+    if (tip?.dataset.owner === 'segment' && tip.style.opacity === '1') placeHtmlTip(tip, e.clientX, e.clientY);
+  });
+  document.addEventListener('click', e => {
+    const part = e.target instanceof Element ? e.target.closest('.segment-chart [data-seg]') : null;
+    if (!part) return;
+    copyToClipboard(part.dataset.tipLines).then(() => _ensurePingTooltip().insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
+  });
+  function hideSegmentTip() { const tip = _ensurePingTooltip(); tip.style.opacity = 0; delete tip.dataset.owner; }
+
   // Instant tooltips for [data-tip] elements (JS-positioned to escape overflow:hidden)
   const tipEl = document.createElement('div');
   tipEl.id = 'data-tip-tooltip';

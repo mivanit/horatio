@@ -8,7 +8,8 @@
   /* Table layout variables */
   --table-max-height: 200px;
   --table-max-height-large: 400px;
-  --table-min-width: 1150px;  /* fixed columns + a sliver for path; fits a 1366px screen without scrolling */
+  --table-min-width: 1150px;
+  --segment-bar-height: 22px;  /* power and ZFS pool bars */  /* fixed columns + a sliver for path; fits a 1366px screen without scrolling */
 
   /* Grid layout (column count is set inline as --grid-columns by cards.js) */
   --grid-gap: 20px;
@@ -448,6 +449,7 @@ h1 {
 .bg-ping-2 { background: var(--color-ping-2); }
 .text-error { color: var(--color-error-light); }
 .text-success { color: var(--color-success); }
+.text-accent { color: var(--color-accent); }
 .text-warning { color: var(--color-warning); }
 
 /* Shared info card styles */
@@ -890,18 +892,24 @@ a.svc-label:hover { text-decoration: underline; }
 
 .text-bad { color: var(--text-bad); }
 
-/* One bar for distinct components, with raw meters available in Info. */
-.power-bar {
+/* Segment bars (segmentBarHTML): power components, ZFS pool space. Hovering a
+   part or its legend entry dims the others. */
+.segment-bar {
   position: relative;
   display: flex;
-  height: 28px;
+  gap: 1px;
+  height: var(--segment-bar-height);
   background: var(--bg-elevated);
   border-radius: var(--radius);
   overflow: hidden;
   margin: 8px 0;
 }
 
-.power-seg { height: 100%; min-width: 0; cursor: help; }
+.segment { height: 100%; min-width: 0; cursor: pointer; transition: opacity .1s; }
+.seg-hover .segment:not(.seg-hot), .seg-hover .segment-legend span:not(.seg-hot) { opacity: 0.35; }
+.segment.segment-empty.seg-hot { background: color-mix(in srgb, var(--text-muted) 25%, transparent); }
+.segment-legend span { cursor: pointer; transition: opacity .1s; }
+.segment-legend .seg-hot b { color: var(--text-title); }
 
 .power-psu {
   position: absolute;
@@ -912,7 +920,7 @@ a.svc-label:hover { text-decoration: underline; }
   z-index: 1;
 }
 
-.power-legend {
+.segment-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
@@ -920,10 +928,11 @@ a.svc-label:hover { text-decoration: underline; }
   color: var(--text-secondary);
 }
 
-.power-legend span { opacity: 0.85; }
-.power-legend b { font-weight: 500; color: var(--text-primary); }
+.segment-legend b { font-weight: 500; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
-.power-legend i {
+/* Free space and other empty stretches: a hollow dot. */
+.segment-legend i:not([style]) { box-shadow: inset 0 0 0 1px var(--text-muted); }
+.segment-legend i {
   display: inline-block;
   width: 10px;
   height: 10px;
@@ -962,12 +971,11 @@ a.svc-label:hover { text-decoration: underline; }
   margin-bottom: 4px;
 }
 
-/* ZFS pools: one bar split by dataset, with a legend of dots below. */
-.zfs-bar { display: flex; gap: 1px; height: 10px; margin: 6px 0 5px; background: var(--bg-bar); border-radius: var(--radius-xs); overflow: hidden; }
-.zfs-bar span { height: 100%; }
-.zfs-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 4px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.zfs-legend span { white-space: nowrap; }
-.zfs-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--bg-bar); vertical-align: baseline; }
+/* ZFS pools: name and state, fill, the segment bar, then badges. */
+.zfs-pool { margin-bottom: 14px; }
+.zfs-pool .drive-usage-header { font-variant-numeric: tabular-nums; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.badge-row:empty { display: none; }
 
 .drive-usage-bar {
   height: 100%;
@@ -2232,7 +2240,7 @@ a.svc-label:hover { text-decoration: underline; }
 .card-header h2 { margin-right: auto; }
 .card-header .value { white-space: nowrap; }
 .snapshot-time { font-size: 10px; color: var(--text-muted); }
-.drive-rate, .power-legend span { white-space: nowrap; }
+.drive-rate, .segment-legend span { white-space: nowrap; }
 .drive-tests { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
 .drive-tests dt { color: var(--text-muted); font-size: 10px; margin-bottom: 3px; }
 .drive-tests dd { margin: 0; font-size: 12px; white-space: nowrap; }

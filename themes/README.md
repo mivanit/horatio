@@ -168,7 +168,7 @@ shapes rather than colors:
 - **Inputs**: `input`, `select`, `.dropdown-picker-input`,
   `.history-range-input`, `.history-settings-input`.
 - **Tables and bars**: `.table-container`, `.data-table th`, `.data-table td`,
-  `.drive-usage-bar-container`, `.power-bar`, `.hw-pill`.
+  `.drive-usage-bar-container`, `.segment-bar` (height: `--segment-bar-height`), `.hw-pill`.
 
 To square every corner, including round dots and pills,
 `*, *::before, *::after { border-radius: 0 !important; }` is fine.

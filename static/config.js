@@ -539,6 +539,24 @@ function _ensurePingTooltip() {
   return el;
 }
 
+// The shared HTML tooltip beside a point on the page, flipped left near the
+// window's right edge; lines[0] is its title. Charts and segment bars use it.
+function showHtmlTip(lines, clientX, clientY) {
+  const el = _ensurePingTooltip();
+  el.innerHTML = `<div class="ttl">${escapeHtml(lines[0] ?? '')}</div>`
+    + lines.slice(1).map(line => `<div class="line">${escapeHtml(line)}</div>`).join('');
+  placeHtmlTip(el, clientX, clientY);
+  el.style.opacity = 1;
+  return el;
+}
+function placeHtmlTip(el, clientX, clientY) {
+  el.style.left = '0px';  // measure at full width, not squeezed against the right edge
+  let left = clientX + 14;
+  if (left + el.offsetWidth > document.documentElement.clientWidth - 8) left = clientX - 14 - el.offsetWidth;
+  el.style.left = window.scrollX + Math.max(8, left) + 'px';
+  el.style.top = window.scrollY + clientY - 10 + 'px';
+}
+
 // Build a Chart.js tooltip config using the shared external HTML tooltip.
 // entriesFor(i) -> [rows]; footerFor() -> string (optional); titleFor(i) -> string (optional).
 function pingTooltipCfg(entriesFor, footerFor, titleFor) {
@@ -977,6 +995,14 @@ function formatAgeSeconds(seconds) {
   if (secs < 60) return Math.floor(secs / 10) * 10 + 's ago';
   if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
   return Math.floor(secs / 3600) + 'h ago';
+}
+
+// A span of time, two units at most: "3d 4h", "5h 12m", "7m".
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+  return `${Math.floor(s / 60)}m`;
 }
 
 function updateCacheDisplay(cardId, cacheKey) {

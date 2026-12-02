@@ -1008,6 +1008,20 @@ function renderVoltageReadings(currentRows, sourceStatus = {}) {
   updateCardNoData('voltage', rows.length || flags.length ? !incomplete && (!rows.length || valid.length > 0) : true);
 }
 
+// A bar split into parts (power, ZFS pools) with a legend below. part:
+// {label, value, text (legend value), tip (tooltip lines, title first), color
+// (none: an empty stretch such as free space)}. Hovering a part or its legend
+// entry shows the tooltip and highlights both; a click copies it (app.js).
+function segmentBarHTML(parts, { max, extra = '' } = {}) {
+  const scale = max || parts.reduce((sum, p) => sum + p.value, 0) || 1;
+  const attrs = (p, i) => `data-seg="${i}" data-tip-lines="${escapeHtml(p.tip.join('\n'))}"`;
+  return '<div class="segment-chart"><div class="segment-bar">' + parts.map((p, i) =>
+    `<div class="segment${p.color ? '' : ' segment-empty'}" ${attrs(p, i)} style="${p.color ? `background:${p.color};` : ''}width:${+(p.value / scale * 100).toFixed(3)}%"></div>`
+  ).join('') + extra + '</div><div class="segment-legend">' + parts.map((p, i) =>
+    `<span ${attrs(p, i)}><i${p.color ? ` style="background:${p.color}"` : ''}></i>${escapeHtml(p.label)} <b>${escapeHtml(p.text)}</b></span>`
+  ).join('') + '</div></div>';
+}
+
 function renderPowerReadings(rows) {
   const card = document.getElementById('power-card');
   card.style.display = rows.length ? '' : 'none';
@@ -1026,12 +1040,11 @@ function renderPowerReadings(rows) {
   const colors = [getCssColor('--color-upload'), getCssColor('--color-download'), ...GPU_COLORS];
   const label = row => row.id ? measurementDisplayLabel(row) : row.label;
   const visible = parts.filter(row => row.value > 0);
-  setHtml(document.getElementById('power-bar'), '<div class="power-bar">' + visible.map((row, i) =>
-    `<div class="power-seg" title="${escapeHtml(label(row))}: ${row.value.toFixed(0)} W" style="background:${colors[i % colors.length]};width:${row.value / max * 100}%"></div>`
-  ).join('') + (psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '')
-    + '</div><div class="power-legend">' + visible.map((row, i) =>
-    `<span><i style="background:${colors[i % colors.length]}"></i>${escapeHtml(label(row))} <b>${row.value.toFixed(0)} W</b></span>`
-  ).join('') + '</div>');
+  setHtml(document.getElementById('power-bar'), segmentBarHTML(visible.map((row, i) => ({
+    label: label(row), value: row.value, text: `${row.value.toFixed(0)} W`, color: colors[i % colors.length],
+    tip: [label(row), `${row.value.toFixed(0)} W · ${(row.value / shownWatts * 100).toFixed(0)}% of ${total ? 'the total' : 'the known parts'}`,
+      ...(psu ? [`${(row.value / psu * 100).toFixed(0)}% of the ${psu} W PSU`] : []), row.id ? measurementReadNote(row) : ''].filter(Boolean),
+  })), { max, extra: psu && psu <= max ? `<div class="power-psu" style="left:min(${psu / max * 100}%, calc(100% - 2px))" title="PSU capacity: ${psu} W"></div>` : '' }));
   setHtml(document.getElementById('power-readings'), rows.map(row => {
     const detail = [powerComponentSelector(row), row === total ? 'selected whole-machine meter' : row.role === 'total' ? 'whole-machine meter' : row.role === 'psu_input' ? 'PSU input' : 'independent reading', measurementReadNote(row)].filter(Boolean).join(' · ');
     return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(measurementDisplayLabel(row))}</span><span>${Number.isFinite(row.value) ? row.value.toFixed(0) : '--'} W</span></div><div class="mail-muted">${escapeHtml(detail)}</div></div>`;

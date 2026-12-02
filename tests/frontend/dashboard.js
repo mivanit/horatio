@@ -260,12 +260,13 @@ function testStorageCards() {
     pools: [{ name: 'tank', state: 'ONLINE', errors: 3, data_errors: 1 }],
     alarms: [{ key: 'zfs/tank/errors', text: 'tank: known device errors' }] });
   assert(critical.zfs, 'the card uses existing findings even when the pool is ONLINE');
-  assert(context.elements.get('zfs-content').innerHTML.includes('device errors 3 · data errors 1'));
+  assert(context.elements.get('zfs-content').innerHTML.includes('class="status-badge text-error">3 device errors<')
+    && context.elements.get('zfs-content').innerHTML.includes('>1 data error<'), 'errors are red badges');
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok', pools: [],
     alarms: [{ key: 'zfs/missing/tank', text: 'tank: expected pool is missing' }] });
   assert(critical.zfs && context.elements.get('zfs-content').innerHTML.includes('expected pool is missing'));
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
-    pools: [{ name: 'tank', state: 'ONLINE', size_bytes: 1000, used_bytes: 300, free_bytes: 700, percent: 30 }],
+    pools: [{ name: 'tank', state: 'ONLINE', size_bytes: 1000, used_bytes: 300, free_bytes: 700, percent: 30, errors: 0, data_errors: 0 }],
     datasets: [
       { name: 'tank', pool: 'tank', used_bytes: 300, available_bytes: 700 },
       { name: 'tank/media', pool: 'tank', used_bytes: 200, available_bytes: 700 },
@@ -274,10 +275,12 @@ function testStorageCards() {
       { name: 'other/x', pool: 'other', used_bytes: 999, available_bytes: 1 },
     ] });
   const zfsBar = context.elements.get('zfs-content').innerHTML;
-  assert(zfsBar.includes('width:20.0%') && zfsBar.includes('width:6.0%') && zfsBar.includes('width:4.0%'),
-    'the bar splits used + available by top-level dataset, with the rest as other');
+  assert(zfsBar.includes('width:20%') && zfsBar.includes('width:6%') && zfsBar.includes('width:4%') && zfsBar.includes('width:70%'),
+    'the bar splits used + available by top-level dataset, the rest as other, then free');
   assert(!zfsBar.includes('films') && !zfsBar.includes('other/x'), 'nested datasets and other pools are not segments');
-  assert(zfsBar.includes('free 700 bytes'), 'the legend ends with free space');
+  assert(zfsBar.includes('free <b>700 bytes</b>'), 'the legend ends with free space');
+  assert(zfsBar.includes('300 bytes / 1000 bytes') && zfsBar.includes('<span>30%</span>'), 'used / size, percent on the right');
+  assert(zfsBar.includes('no scrub on record') && !zfsBar.includes('device error'), 'no scan is amber; zero errors are not shown');
   context.renderZfs({ status: 'absent', pools: [] });
   assert.equal(context.elements.get('zfs-card').style.display, 'none');
 
@@ -1639,7 +1642,7 @@ function testPowerFromHwmonAndTotals() {
   const meters = () => context.elements.get('power-readings').innerHTML;
   assert(bar().includes('CPU (est.)') && meters().includes('independent reading'), 'distinct components share a bar; meter details remain available');
   assert.equal(context.elements.get('power-value').textContent, '≥ 64 W');
-  assert.equal((bar().match(/class="power-bar"/g) || []).length, 1, 'one segmented power bar');
+  assert.equal((bar().match(/class="segment-bar"/g) || []).length, 1, 'one segmented power bar');
   assert(!bar().includes('class="power-psu"'), 'no PSU marker without a configured capacity');
   // The approved fallback warns on known CPU/GPU parts without inventing a total.
   context.thresholds.power_psu_watts = 430;
@@ -3123,7 +3126,7 @@ function testHardwareIndependentSources() {
 function testContainerCard() {
   const context = liveContext(['containers-value', 'containers-content']);
   context.updateCardCritical = () => {};
-  evaluate(context, between(config, 'function escapeHtml', '// Connection state'));
+  evaluate(context, between(config, 'function escapeHtml', '// Connection state') + between(config, 'function formatDuration', 'function updateCacheDisplay'));
   const now = Date.now();
   context.dashboardConfig = {containers: {enabled: true, check_interval: 15, expected: [{id: 'app', name: 'app'}]}};
   context.dataCache.containers = {data: null, lastUpdate: null};

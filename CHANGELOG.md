@@ -16,8 +16,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   labels such as "3 GiB, 3 GiB, 2 GiB".
 - **Containers:** state is a colored badge; uptime, restarts and a crash loop
   show under the name; network and disk rates appear when the card is wide.
-- **ZFS pools:** each pool has a bar split by its largest top-level datasets,
-  the rest and free space, with a legend.
+- **ZFS pools:** each pool shows used / size with the percentage on the right,
+  then a bar split by its largest top-level datasets, the rest and free space.
+  Pool state, the last scrub and any errors are badges; errors are red, and
+  zero errors are not shown.
+- **Power and ZFS bars:** hovering a part or its legend entry shows its details
+  in the same tooltip as the charts and highlights it; a click copies them.
+  Themes set the height with `--segment-bar-height`.
 
 ## [0.6.0] - 2026-12-02
 

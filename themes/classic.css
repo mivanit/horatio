@@ -141,7 +141,7 @@
 
 /* Fields, tables and bars sit in sunken wells. */
 input, select, .dropdown-picker-input, .history-range-input, .history-settings-input,
-.table-container, .drive-usage-bar-container, .power-bar {
+.table-container, .drive-usage-bar-container, .segment-bar {
   background: #fff;
   color: #000;
   border: none;

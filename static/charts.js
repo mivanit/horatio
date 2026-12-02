@@ -280,17 +280,10 @@ function htmlTooltip(config) {
   config.options.plugins.tooltip.enabled = false;
   config.options.plugins.tooltip.external = ({ chart, tooltip }) => {
     if (tooltip.opacity === 0) { el.style.opacity = 0; chart._tooltipText = ''; return; }
-    const lines = tooltip.body.flatMap(b => [...b.before, ...b.lines, ...b.after]).filter(Boolean);
-    chart._tooltipText = [...tooltip.title, ...lines].join('\n');
-    el.innerHTML = `<div class="ttl">${escapeHtml(tooltip.title.join(' '))}</div>`
-      + lines.map(line => `<div class="line">${escapeHtml(line)}</div>`).join('');
+    const lines = [tooltip.title.join(' '), ...tooltip.body.flatMap(b => [...b.before, ...b.lines, ...b.after]).filter(Boolean)];
+    chart._tooltipText = lines.join('\n');
     const r = chart.canvas.getBoundingClientRect();
-    el.style.left = '0px';  // measure at full width, not squeezed against the right edge
-    let left = r.left + tooltip.caretX + 14;
-    if (left + el.offsetWidth > document.documentElement.clientWidth - 8) left = r.left + tooltip.caretX - 14 - el.offsetWidth;
-    el.style.left = window.scrollX + Math.max(8, left) + 'px';
-    el.style.top = window.scrollY + r.top + tooltip.caretY - 10 + 'px';
-    el.style.opacity = 1;
+    showHtmlTip(lines, r.left + tooltip.caretX, r.top + tooltip.caretY);
   };
   config.options.onClick = (event, elements, chart) => {
     if (!chart._tooltipText) return;

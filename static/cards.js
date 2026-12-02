@@ -197,8 +197,6 @@ function renderContainers() {
   header.title = data?.error ? 'Docker: ' + data.error : '';
   const ageEl = document.querySelector('#containers-card .snapshot-time');
   if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
-  const duration = secs => secs >= 86400 ? `${Math.floor(secs / 86400)}d ${Math.floor(secs % 86400 / 3600)}h`
-    : secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor(secs % 3600 / 60)}m` : `${Math.floor(secs / 60)}m`;
   const content = rows.map(row => {
     const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
     // Docker keeps the last health status after a container stops; it is only
@@ -222,7 +220,7 @@ function renderContainers() {
     // Under the name: how long it has run and how often Docker restarted it.
     const upSeconds = known && row.state === 'running' ? (Date.now() - Date.parse(row.started_at)) / 1000 : NaN;
     const details = [
-      Number.isFinite(upSeconds) && upSeconds >= 0 ? 'up ' + duration(upSeconds) : '',
+      Number.isFinite(upSeconds) && upSeconds >= 0 ? 'up ' + formatDuration(upSeconds) : '',
       row.crash_loop ? '<span class="text-error">crash loop</span>' : '',
       row.restart_count > 0 ? `${row.restart_count} restart${row.restart_count === 1 ? '' : 's'}` : '',
     ].filter(Boolean).join(' · ');
@@ -825,19 +823,23 @@ function renderZfs(data) {
   card.style.display = data?.status === 'absent' ? 'none' : '';
   if (data?.status === 'absent') { updateCardNoData('zfs', true); return; }
   const bytes = v => Number.isFinite(v) ? formatBytes(v) : '--';
+  const badge = (cls, text, tip = '') => `<span class="status-badge ${cls}"${tip ? ` title="${escapeHtml(tip)}"` : ''}>${escapeHtml(text)}</span>`;
   const rows = (data?.pools || []).map(p => {
-    const percent = Number.isFinite(p.percent) ? `${p.percent}%` : '--';
     const severity = p.capacity_severity;
-    const scan = p.scan ? `${p.scan.function || 'scan'} ${p.scan.state || 'unknown'}` : 'scrub evidence unavailable';
-    return `<div class="drive-usage-item"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.state || 'unknown')}</span></div>`
-      + `<div class="${severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : ''}">${bytes(p.used_bytes)} allocated / ${bytes(p.size_bytes)} · ${percent}</div>`
+    const fill = severity === 'critical' ? 'text-error' : severity === 'warning' ? 'text-warning' : '';
+    // Errors only when there are some (red) or they could not be read (amber).
+    const errors = [['device error', p.errors], ['data error', p.data_errors]].map(([what, n]) =>
+      !Number.isFinite(n) ? badge('text-warning', `${what}s unknown`) : n > 0 ? badge('text-error', `${n} ${what}${n === 1 ? '' : 's'}`) : '').join('');
+    return `<div class="drive-usage-item zfs-pool"><div class="drive-usage-header"><strong>${escapeHtml(p.name)}</strong>`
+      + badge(p.state === 'ONLINE' ? 'text-success' : 'text-error', p.state || 'unknown') + '</div>'
+      + `<div class="drive-usage-header ${fill}"><span>${bytes(p.used_bytes)} / ${bytes(p.size_bytes)}</span><span>${Number.isFinite(p.percent) ? p.percent + '%' : '--'}</span></div>`
       + zfsPoolBar(p, data?.datasets_status === 'ok' ? data.datasets || [] : [])
-      + `<div class="mail-muted">${bytes(p.free_bytes)} free · ${escapeHtml(scan)} · device errors ${Number.isFinite(p.errors) ? p.errors : '--'} · data errors ${Number.isFinite(p.data_errors) ? p.data_errors : '--'}</div></div>`;
+      + `<div class="badge-row">${zfsScanBadge(p.scan, badge)}${errors}</div></div>`;
   });
   const snapshots = (data?.snapshots || []).map(s => {
-    const age = Number.isFinite(s.age_seconds) ? `${(s.age_seconds / 3600).toFixed(1)} h ago` : 'age unknown';
-    return `<div class="hw-row"><strong>${escapeHtml(s.dataset)}</strong>: ${escapeHtml(s.status)} · ${age}`
-      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot observed')} · limit ${s.max_age_hours} h + ${s.grace_minutes} min grace</div></div>`;
+    const age = Number.isFinite(s.age_seconds) ? `${formatDuration(s.age_seconds)} ago` : 'age unknown';
+    return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'text-success' : 'text-warning', s.status)}</div>`
+      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')} · ${age} · limit ${s.max_age_hours} h + ${s.grace_minutes} min</div></div>`;
   });
   const state = data?.status || 'pending';
   const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
@@ -850,15 +852,36 @@ function renderZfs(data) {
   updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
 }
 
+// The last scrub or resilver as a badge: green when it finished, blue while it
+// runs, amber when it was cancelled or there is no record.
+function zfsScanBadge(scan, badge) {
+  if (!scan) return badge('text-warning', 'no scrub on record');
+  const what = String(scan.function || 'scan').toLowerCase();
+  const state = String(scan.state || 'unknown').toUpperCase();
+  if (state === 'FINISHED') {
+    const ago = Number.isFinite(scan.end_time) ? ` ${formatDuration(Date.now() / 1000 - scan.end_time)} ago` : '';
+    return badge('text-success', `${what} finished${ago}`);
+  }
+  if (state === 'SCANNING') return badge('text-accent', `${what} running`);
+  return badge('text-warning', `${what} ${state.toLowerCase()}`);
+}
+
 // A pool's space as one bar, split like Google Drive's: its largest top-level
 // datasets, everything else, then free. ZFS dataset space is after redundancy,
 // so it sums to used + available, not to zpool's raw size in the line above.
-// Without dataset space, the bar is zpool's fill alone.
+// Without dataset space, the bar is zpool's allocated and free alone.
 function zfsPoolBar(pool, datasets) {
   const root = datasets.find(d => d.name === pool.name);
+  const share = (n, total) => `${(n / total * 100).toFixed(1)}%`;
   if (!root) {
-    return Number.isFinite(pool.percent)
-      ? `<div class="drive-usage-bar-container"><div class="drive-usage-bar" style="width:${pool.percent}%;background:${getDriveUsageColor(pool.percent)}"></div></div>` : '';
+    const total = pool.size_bytes;
+    if (!(total > 0 && Number.isFinite(pool.used_bytes))) return '';
+    const free = Number.isFinite(pool.free_bytes) ? pool.free_bytes : total - pool.used_bytes;
+    return segmentBarHTML([
+      { label: 'allocated', value: pool.used_bytes, text: formatBytes(pool.used_bytes), color: getDriveUsageColor(pool.percent),
+        tip: [`${pool.name}: allocated`, `${formatBytes(pool.used_bytes)} · ${share(pool.used_bytes, total)}`, 'Dataset space unavailable, so no breakdown'] },
+      { label: 'free', value: free, text: formatBytes(free), tip: [`${pool.name}: free`, `${formatBytes(free)} · ${share(free, total)}`] },
+    ], { max: total });
   }
   const total = root.used_bytes + root.available_bytes;
   if (!(total > 0)) return '';
@@ -867,18 +890,14 @@ function zfsPoolBar(pool, datasets) {
   const children = datasets.filter(d => d.pool === pool.name && d.name.split('/').length === 2)
     .sort((a, b) => b.used_bytes - a.used_bytes);
   const shown = children.slice(0, colors.length);
-  const parts = shown.map((d, i) => ({ label: d.name.slice(pool.name.length + 1), bytes: d.used_bytes, color: colors[i] }));
-  parts.push({
-    label: 'other', bytes: root.used_bytes - shown.reduce((sum, d) => sum + d.used_bytes, 0), color: getCssColor('--text-dim'),
-    title: `Data in ${pool.name} itself, its snapshots, volumes${children.length > shown.length ? ' and the smaller datasets' : ''}`,
-  });
-  const visible = parts.filter(p => p.bytes > 0);
-  const share = bytes => `${(bytes / total * 100).toFixed(1)}%`;
-  const tip = p => escapeHtml(`${p.title ? p.title + ': ' : ''}${formatBytes(p.bytes)}, ${share(p.bytes)}`);
-  const bar = visible.map(p => `<span style="width:${share(p.bytes)};background:${p.color}" title="${escapeHtml(p.label)}: ${tip(p)}"></span>`).join('');
-  const legend = [...visible, { label: 'free', bytes: root.available_bytes }].map(p =>
-    `<span title="${tip(p)}"><i${p.color ? ` style="background:${p.color}"` : ''}></i>${escapeHtml(p.label)} ${formatBytes(p.bytes)}</span>`).join('');
-  return `<div class="zfs-bar">${bar}</div><div class="zfs-legend">${legend}</div>`;
+  const part = (label, value, color, ...notes) => ({ label, value, color, text: formatBytes(value),
+    tip: [label, `${formatBytes(value)} · ${share(value, total)} of the pool`, ...notes] });
+  const parts = shown.map((d, i) => part(d.name.slice(pool.name.length + 1), d.used_bytes, colors[i], d.name,
+    ...(d.usedbysnapshots_bytes > 0 ? [`${formatBytes(d.usedbysnapshots_bytes)} of it in snapshots`] : [])));
+  parts.push(part('other', root.used_bytes - shown.reduce((sum, d) => sum + d.used_bytes, 0), getCssColor('--text-dim'),
+    `Data in ${pool.name} itself, its snapshots, volumes${children.length > shown.length ? ' and the smaller datasets' : ''}`));
+  parts.push(part('free', root.available_bytes, null, 'Shared by every dataset without a quota'));
+  return segmentBarHTML(parts.filter(p => p.value > 0), { max: total });
 }
 
 function renderDrives(data, fetchOk = true) {
