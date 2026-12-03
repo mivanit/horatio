@@ -5,6 +5,41 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ## [Unreleased]
 
+### Summary
+
+Changes since 0.6.0, in short; the full list is under Changes.
+
+- **Dashboard look:** one badge style for every state, one tooltip for every
+  hover text (a mouse click copies it), and one way to write times, units and
+  missing values (`--`, never a made-up `0`).
+- **Processes:** columns fit the card and their numbers; drag a header edge to
+  resize, or use the new fit button.
+- **ZFS and power:** a bar per pool split by its largest datasets, scrub and
+  error badges that follow the pool's alarms, and power parts in their cards'
+  colors.
+- **Containers, Filesystems, Drive Health:** leaner tiles that keep problems in
+  view and move details to Info.
+- **Fixes:** an OpenWrt router that cannot read `/proc/stat` or
+  `/proc/loadavg` reports no data instead of 0; stopping the dashboard no
+  longer waits about 90 s for a stuck Glances, which now pages once.
+
+### Upgrade requirements
+
+- **Python:** run `./install.sh --update`.
+- **OpenWrt:** run `sh lua/install-openwrt.sh --update` for the CPU and load
+  fix.
+- **Configuration:** no new or changed settings.
+- **Custom themes:** rules for `.power-bar`, `.power-seg`, `.power-legend`,
+  `.status-badge` or `#data-tip-tooltip` no longer match anything; use
+  `.segment-bar`, `.segment`, `.segment-legend`, `.hw-pill` (with `-ok`,
+  `-warn`, `-bad`, `-info`, `-muted`) and `#ping-tooltip`. See themes/README.md.
+- **Behaviour changes to expect:**
+  - Readings that are missing show `--` or "No data" where they used to show
+    0, including the Network total when an interface reports no rates or there
+    is no interface but loopback.
+  - The ZFS scrub badge turns red when the scrub is overdue or never ran, and
+    on ZFS before 2.3 it reads "scrub unknown".
+
 ### Changes
 
 - **Processes columns** are fitted to the card when the table first loads,
