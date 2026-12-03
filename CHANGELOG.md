@@ -9,7 +9,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 - **Processes columns** are fitted to the card when the table first loads,
   with no horizontal scrollbar unless the number columns alone are wider than
-  the card: text columns end in "…" (in full on hover), numbers are never cut.
+  the card: text columns end in "…" (in full on hover), numbers are never cut,
+  even once they grow (each number column fits its widest plausible value). A
+  card too narrow for the numbers scrolls and keeps the text columns readable.
   The card's new fit button fits them again, after a resize for example. Drag a
   column header's edge to set your own widths, kept per browser; the fit button
   and Reset Layout drop them.

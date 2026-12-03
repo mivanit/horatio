@@ -157,7 +157,7 @@ function refitProcessColumns() {
 // column for every row (it ends in "…" and its full text is on hover). Never
 // narrower than the column's header, and at most 480 px. Then the whole table
 // is fitted to the card: the text columns give up space, down to their
-// headers, until it fits; spare space goes to Path.
+// headers, until it fits (when it can); spare space goes to Path.
 function fitProcessColumns(table) {
   const rows = [...table.tBodies[0].rows];
   table.classList.add('measuring');  // every cell on one line, as it is drawn
@@ -175,10 +175,21 @@ function fitProcessColumns(table) {
     const header = table.querySelector(`th[data-sort-key="${col.key}"]`);
     return header ? Math.ceil(textWidth(header)) : 0;
   });
+  // The fit runs once, so a number column also fits its widest plausible value
+  // (col.widest), measured in a real cell: later values can't outgrow it.
+  const sampleWidth = (i, text) => {
+    const cell = rows[0].cells[i], saved = cell.innerHTML;
+    cell.textContent = text;
+    const width = textWidth(cell);
+    cell.innerHTML = saved;
+    return width;
+  };
   const widths = PROCESS_COLUMNS.map((col, i) => {
     const cells = rows.map(row => textWidth(row.cells[i])).sort((a, b) => a - b);
     // Numbers are never cut: their widest. Text ends in "…": what most rows need.
-    const needed = col.cssClass.split(' ').includes('num-cell') ? cells.at(-1) : cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
+    const needed = col.cssClass.split(' ').includes('num-cell')
+      ? Math.max(cells.at(-1), col.widest ? sampleWidth(i, col.widest) : 0)
+      : cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
     return Math.ceil(Math.min(480, Math.max(needed, heads[i])));
   });
   // A group header (the capture controls over Up/Down, Read/Write) needs its
@@ -192,15 +203,16 @@ function fitProcessColumns(table) {
     first += span;
   }
   table.classList.remove('measuring');
-  // Fit the card. Only text columns shrink (they end in "…"); numbers never
-  // do, so a card narrower than the numbers alone still scrolls.
+  // Fit the card. Only text columns shrink (they end in "…"), and only when
+  // that makes the table fit: a card too narrow for that scrolls anyway, so
+  // its text columns keep their width rather than shrink to their headers.
   const available = table.parentElement.clientWidth - 1;  // a collapsed border can add a pixel
   const text = ['name', 'path', 'username'].map(key => PROCESS_COLUMNS.findIndex(col => col.key === key)).filter(i => i >= 0);
   const total = () => widths.reduce((sum, w) => sum + w, 0);
   const slack = text.reduce((sum, i) => sum + widths[i] - heads[i], 0);
   const excess = total() - available;
-  if (excess > 0 && slack > 0) {
-    const share = Math.min(1, excess / slack);
+  if (excess > 0 && excess <= slack) {
+    const share = excess / slack;
     for (const i of text) widths[i] -= Math.ceil((widths[i] - heads[i]) * share);
   }
   const path = PROCESS_COLUMNS.findIndex(col => col.key === 'path');
@@ -241,6 +253,7 @@ function createRateColumn(key, label, field, width, group) {
     // KB); every rate on the page is shown in decimal KB/s and MB/s.
     render: (p) => p[field] !== undefined ? formatNetworkRate(p[field] * 1.024) : '',
     color: (p) => p[field] !== undefined ? getNetworkRateColor(p[field]) : null,
+    widest: '999.9 KB/s',
     cssClass: 'num-cell'
   };
 }
@@ -302,6 +315,7 @@ const PROCESS_COLUMNS = [
     width: '11ch',
     getValue: (p) => p.cpu_percent ?? -1,
     render: (p) => Number.isFinite(p.cpu_percent) ? p.cpu_percent.toFixed(1) + '%' : '',
+    widest: '6400.0%',
     color: (p) => Number.isFinite(p.cpu_percent) ? getCoreColor(Math.min(p.cpu_percent, 100)) : null,
     cssClass: 'num-cell'
   },
@@ -311,6 +325,7 @@ const PROCESS_COLUMNS = [
     group: null,
     sortable: true,
     width: '14ch',
+    widest: '1023.9 MiB',
     getValue: (p) => p.memory_info?.rss || 0,
     render: (p) => {
       const rss = p.memory_info?.rss;
@@ -326,6 +341,7 @@ const PROCESS_COLUMNS = [
     group: null,
     sortable: true,
     width: '14ch',
+    widest: '1023.9 MiB',
     getValue: (p) => p.gpu_memory_mib || 0,
     render: (p) => {
       if (!p.gpu_memory_mib) return '';
@@ -344,6 +360,7 @@ const PROCESS_COLUMNS = [
     group: null,
     sortable: true,
     width: '10ch',
+    widest: '800%',
     getValue: (p) => p.gpu_util_percent ?? -1,
     // SM utilization from nvidia-smi pmon, summed over the process's GPUs; the
     // hover lists each GPU's own figure. Empty when the driver had no sample for
@@ -366,6 +383,7 @@ const PROCESS_COLUMNS = [
     group: 'cpu_time',
     sortable: true,
     width: '15ch',
+    widest: '999.9 Ks',
     getValue: (p) => p.cpu_times?.user || 0,
     render: (p) => {
       const val = p.cpu_times?.user;
@@ -382,6 +400,7 @@ const PROCESS_COLUMNS = [
     group: 'cpu_time',
     sortable: true,
     width: '15ch',
+    widest: '999.9 Ks',
     getValue: (p) => p.cpu_times?.system || 0,
     render: (p) => {
       const val = p.cpu_times?.system;
@@ -398,6 +417,7 @@ const PROCESS_COLUMNS = [
     group: 'process_info',
     sortable: true,
     width: '8ch',
+    widest: '9999',
     getValue: (p) => p.num_threads || 0,
     render: (p) => p.num_threads || '',
     color: (p) => getInfoColor(p.num_threads, 100),

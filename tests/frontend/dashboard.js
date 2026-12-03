@@ -158,7 +158,7 @@ function testStorageCards() {
   evaluate(context, `liveDiskObservation = { drives: [{ id: 'wwid:A', read_mbps: 4, write_mbps: 5 }] };`);
   context.renderDriveRates();
   assert.equal(rateEl.innerHTML, context.ioRateHTML(4, 5), 'rate updates do not depend on health cache freshness');
-  assert.equal(context.elements.get('drive-health-content').innerHTML, physicalHtml, 'rate updates do not rebuild health details');
+  assert.equal(context.elements.get('drive-health-content').innerHTML, faultTile, 'rate updates do not rebuild health details');
   evaluate(context, 'liveDiskObservation = null;');
   context.renderDriveRates();
   assert(rateEl.innerHTML.includes('↑--<') && rateEl.innerHTML.includes('↓--<'), 'failed observations do not leave old rates displayed');
