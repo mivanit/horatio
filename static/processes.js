@@ -139,8 +139,9 @@ function applyProcessColWidths(table) {
 // Fit the columns unless this browser dragged its own widths: once, when the
 // table first has rows. The card's fit button fits again (after a resize, or
 // once values have grown); refitting by itself would make columns jump.
+// A hidden card has no width to measure: the fit waits until it is shown.
 function autoFitProcessColumns(table) {
-  if (processWidthsCustom() || !table?.tBodies[0].rows.length) return;
+  if (processWidthsCustom() || !table?.tBodies[0].rows.length || !table.parentElement?.clientWidth) return;
   processAutoWidths = fitProcessColumns(table);
   applyProcessColWidths(table);
 }

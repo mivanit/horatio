@@ -742,7 +742,7 @@ async function fetchDataOnce() {
     const ifaces = network.ok && Array.isArray(network.data)
       ? network.data.filter(iface => iface.interface_name && !iface.interface_name.startsWith('lo')) : null;
     const rated = iface => Number.isFinite(iface.bytes_recv_rate_per_sec) && Number.isFinite(iface.bytes_sent_rate_per_sec);
-    if (ifaces && ifaces.every(rated)) {
+    if (ifaces?.length && ifaces.every(rated)) {
       // MB/s summed over interfaces, each capped on its own (config.json
       // limits; Glances' deltas occasionally come out absurd). The total is not
       // capped: bridges, veths and tunnels count the same traffic again.
