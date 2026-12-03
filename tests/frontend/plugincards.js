@@ -67,7 +67,7 @@ function makeContext({ savedOrder = null, configuredOrder = [] } = {}) {
   }
   const context = vm.createContext({
     console, JSON, Math, Number, String, Object, Array, Set, Map, Date, RegExp,
-    calls, grid, Chart, savedStorage, dashboardConfig: {card_order: configuredOrder}, savedHistoryCards: () => ({}),
+    calls, grid, Chart, htmlTooltip: config => config, savedStorage, dashboardConfig: {card_order: configuredOrder}, savedHistoryCards: () => ({}),
     document: { querySelector: sel => (sel === '.grid' ? grid : null), createElement: tag => new El(tag),
       querySelectorAll: sel => grid.querySelectorAll(sel.includes('[data-card-id]') ? '.card[data-card-id]' : '.card') },
     lsGet: key => savedStorage[key] ?? null, lsSet: (key, value) => { savedStorage[key] = value; },
@@ -96,7 +96,7 @@ function makeContext({ savedOrder = null, configuredOrder = [] } = {}) {
   vm.runInContext(between(app, '  // Capture immutable built-in defaults', '  // Reset card order to default'), context);
   vm.runInContext(between(config, 'function escapeHtml', '// Connection state'), context);
   vm.runInContext(between(app, 'function guard', '// Labels are presentation'), context);
-  vm.runInContext(between(config, 'function formatTimeAgo', 'function updateCacheDisplay'), context);
+  vm.runInContext(between(config, 'function formatDuration', '// The one badge style') + between(config, 'function formatTimeAgo', 'function updateCacheDisplay'), context);
   vm.runInContext(plugin, context);
   return context;
 }

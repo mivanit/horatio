@@ -110,7 +110,7 @@ function renderHardware(data) {
   valueEl.textContent = alarms.length ? `${alarms.length} issue${alarms.length === 1 ? '' : 's'}` :
     unchecked.length ? [heldCount ? `${heldCount} unchecked` : '', clearedCount ? `${clearedCount} awaiting closure` : ''].filter(Boolean).join(' · ') : stateUnknown ? 'snapshot unavailable' :
     uncertain ? (lastKnown.length ? `${lastKnown.length} last known` : 'history degraded') :
-    stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? `sensors ${sensor.status === 'stale' ? 'stale' : 'unavailable'}` :
+    stale ? 'stale' : serverUnknown ? `checks ${view.serverStatus}` : sensorsUnknown ? `sensors ${sensor.status === 'stale' ? 'stale' : sensor.status ? 'unavailable' : 'pending'}` :
     pluginsFailing.length ? `${pluginsFailing.length} plugin${pluginsFailing.length === 1 ? '' : 's'} failing` :
     pluginsUnknown ? `plugin checks ${view.pluginStatus || 'unavailable'}` :
     reviewed.length ? `${reviewed.length} reviewed` :
@@ -487,7 +487,7 @@ function renderServices(data) {
     }).join('');
     return `<span class="svc-name">` +
       `<a href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t.url)}">${escapeHtml(t.name)}</a></span>` +
-      `<span class="svc-state">${badge(kind, word, state)}${why ? ` <span class="svc-why">${escapeHtml(why)}</span>` : ''}</span>` +
+      `<span class="svc-state">${badge(kind, word, state)}${why ? ` <span class="svc-why" title="${escapeHtml(why)}">${escapeHtml(why)}</span>` : ''}</span>` +
       `<span class="svc-num">${t.ok && t.ms != null ? `${t.ms} ms` : ''}</span>` + uptime;
   }).join('');
   const head = ['', '', '', '1h', '24h', '7d'].map(h => `<span class="svc-head">${h}</span>`).join('');
@@ -621,7 +621,7 @@ function alarmEventLabel(event) {
 }
 function alarmTime(epoch) {
   return Number.isFinite(epoch) && Number.isFinite(new Date(epoch * 1000).getTime())
-    ? new Date(epoch * 1000).toLocaleString() : 'Time unavailable';
+    ? new Date(epoch * 1000).toLocaleString() : '--';
 }
 function alarmInterval(seconds) {
   let remaining = Math.round(seconds);
@@ -722,7 +722,7 @@ function alarmHistoryHTML(entry, width) {
       const observed = Number.isFinite(event.since) ? `<span>First observed: ${escapeHtml(alarmTime(event.since))}${event.since < from ? ' (before this range)' : ''}</span>` : '';
       const interval = Number.isFinite(event.active_for_s) && event.active_for_s >= 0 ? `<span>Observed interval: ${alarmInterval(event.active_for_s)}</span>` : '';
       const severity = event.reason === 'severity'
-        ? `${event.was || 'unknown'} → ${event.severity || 'unknown'}`
+        ? `${event.was || '--'} → ${event.severity || '--'}`
         : event.severity || '';
       const level = severity ? `<span>Severity: ${escapeHtml(severity)}</span>` : '';
       const initial = event.initial_severity ? `<span>Initial severity: ${escapeHtml(event.initial_severity)}</span>` : '';
@@ -1048,7 +1048,9 @@ function renderPowerReadings(rows) {
   const seen = {};
   const shade = (base, kind) => {
     const n = seen[kind] = (seen[kind] ?? -1) + 1;
-    return n ? `color-mix(in srgb, ${base} ${[100, 65, 45, 80][n % 4]}%, ${n % 4 === 3 ? 'black' : 'white'})` : base;
+    // Lighter, then darker shades; six differ before one repeats.
+    const [amount, toward] = [[100, 'white'], [65, 'white'], [45, 'white'], [75, 'black'], [55, 'black'], [85, 'white']][n % 6];
+    return n % 6 ? `color-mix(in srgb, ${base} ${amount}%, ${toward})` : base;
   };
   const colorFor = row => {
     if (row.source === 'nvidia') return GPU_COLORS[(row.gpu_index ?? Number(/\d+/.exec(row.label)?.[0] ?? 0)) % GPU_COLORS.length];

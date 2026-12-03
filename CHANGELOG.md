@@ -7,11 +7,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 
 ### Changes
 
-- **Processes columns** fit the card by default, with no horizontal scrollbar
-  unless the number columns alone are wider than the card: text columns end in
-  "…" (in full on hover), numbers are never cut. Drag a column header's edge to
-  set your own widths; the card's new fit button goes back to fitting. Widths are kept per
-  browser; Reset Layout restores the defaults.
+- **Processes columns** are fitted to the card when the table first loads,
+  with no horizontal scrollbar unless the number columns alone are wider than
+  the card: text columns end in "…" (in full on hover), numbers are never cut.
+  The card's new fit button fits them again, after a resize for example. Drag a
+  column header's edge to set your own widths, kept per browser; the fit button
+  and Reset Layout drop them.
 - **Temperatures and fans:** the hover tooltip is no longer cut off at the
   chart's edge, and a left click copies its text.
 - **Memory and GPU memory:** the GiB axis has whole-GiB ticks, not repeated
@@ -22,7 +23,9 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **ZFS pools:** each pool shows used / size with the percentage on the right,
   then a bar split by its largest top-level datasets, the rest and free space.
   Pool state, the last scrub and any errors are badges; errors are red, and
-  zero errors are not shown.
+  zero errors are not shown. The scrub badge follows the pool's alarms (red
+  when never scrubbed or overdue) and reads "scrub unknown" when zpool gives no
+  scrub details (ZFS before 2.3), rather than claiming there was none.
 - **Power colors** follow the cards: CPUs in shades of the CPU blue, RAM in
   the Memory green, each GPU in its GPU-card color, anything else grey.
 - **Power and ZFS bars:** hovering a part or its legend entry shows its details
@@ -30,7 +33,8 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   Themes set the height with `--segment-bar-height`.
 - **One tooltip:** every hover text on the page, chart tooltips included, shows
   at once in the page's own tooltip instead of the browser's; clicking text
-  that is not a control copies it.
+  that is not a control copies it with a mouse (a tap on a touch screen only
+  shows it). Screen readers get the text as the element's description.
 - **One badge style** for states: containers, ZFS, services (up, down,
   pending, stale), hardware findings (critical, warning, unchecked, last
   known) and voltage status flags.
@@ -47,7 +51,13 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
 - **Missing values** read `--`, never `0`: CPU, memory, swap and load without
   a reading keep their last value and show "No data", and a process seen only
   by nethogs, pidstat or nvidia-smi has a blank CPU cell, not 0.0%. A ping
-  target that did not answer reads "down". `N/A` and `?` are gone.
+  target without a latency reads "down". `N/A` and `?` are gone. The Network
+  card's fallback total is no data when an interface has no rates.
+- **Themes:** custom themes that styled `.power-bar`, `.power-seg`,
+  `.power-legend`, `.status-badge` or `#data-tip-tooltip` need updating: they
+  are now `.segment-bar`, `.segment`, `.segment-legend`, `.hw-pill` and
+  `#ping-tooltip` (see themes/README.md). The high-contrast theme enlarges the
+  new small text.
 
 ## [0.6.0] - 2026-12-02
 

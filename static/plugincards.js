@@ -260,7 +260,7 @@ function pluginCardChartPart(part, widget, card) {
     '<div class="info-item plugin-card-muted plugin-chart-empty">collecting…</div><div class="chart-container plugin-chart"><canvas></canvas></div>';
   part.empty = part.el.querySelector('.plugin-chart-empty');
   part.box = part.el.querySelector('.plugin-chart');
-  part.chart = new Chart(part.el.querySelector('canvas'), pluginCardChartConfig(widget, card));
+  part.chart = new Chart(part.el.querySelector('canvas'), htmlTooltip(pluginCardChartConfig(widget, card)));
 }
 
 // A live chart: a time x axis over the server's window, one trace per series.

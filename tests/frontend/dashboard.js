@@ -146,6 +146,11 @@ function testStorageCards() {
   context.renderDriveHealth({ status: 'ok', physical_drives: [physical] });
   const physicalHtml = context.elements.get('drive-health-content').innerHTML;
   assert(context.elements.get('drive-health-last-readings').innerHTML.includes('ZFS pool tank') && !physicalHtml.includes('ZFS pool tank'), 'what a drive holds is in Info');
+  context.renderDriveHealth({ status: 'ok', physical_drives: [{ ...physical, error: 'smartctl: read failed', grown_defect_list: 9, grown_defect_baseline: 2 }] });
+  const faultTile = context.elements.get('drive-health-content').innerHTML;
+  assert(faultTile.includes('<span class="text-bad">smartctl: read failed</span>') && faultTile.includes('+7 over baseline 2'),
+    'a read error and defects past baseline stay on the tile, in red');
+  assert(!context.elements.get('drive-health-last-readings').innerHTML.includes('over baseline'), 'and are not only in Info');
   const rateEl = context.elements.get('drive-rate-wwid%3AA');
   assert.equal(rateEl.innerHTML, context.ioRateHTML(2, 3));
   assert(rateEl.innerHTML.includes('class="color-read">↑2.00<') && rateEl.innerHTML.includes('class="color-write">↓3.00<'), 'Disk I/O colors');
@@ -260,7 +265,7 @@ function testStorageCards() {
     snapshots: [{ dataset: 'tank/library', status: 'unavailable', age_seconds: null, max_age_hours: 2, grace_minutes: 15 }] });
   assert(critical.zfs && warnings.zfs);
   assert(context.elements.get('zfs-content').innerHTML.includes('&lt;tank>'));
-  assert(context.elements.get('zfs-content').innerHTML.includes('age unknown'));
+  assert(context.elements.get('zfs-content').innerHTML.includes('No qualifying snapshot · limit 2h + 15m grace'), 'no snapshot, no age; the grace is named');
   context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok',
     pools: [{ name: 'tank', state: 'ONLINE', errors: 3, data_errors: 1 }],
     alarms: [{ key: 'zfs/tank/errors', text: 'tank: known device errors' }] });
@@ -285,7 +290,17 @@ function testStorageCards() {
   assert(!zfsBar.includes('films') && !zfsBar.includes('other/x'), 'nested datasets and other pools are not segments');
   assert(zfsBar.includes('free <b>700 bytes</b>'), 'the legend ends with free space');
   assert(zfsBar.includes('300 bytes / 1000 bytes') && zfsBar.includes('<span>30%</span>'), 'used / size, percent on the right');
-  assert(zfsBar.includes('no scrub on record') && !zfsBar.includes('device error'), 'no scan is amber; zero errors are not shown');
+  assert(zfsBar.includes('hw-pill-muted" title="zpool gave no scrub details') && !zfsBar.includes('device error'), 'no scan details is unknown, not never; zero errors are not shown');
+  const scanned = (scan, alarms) => {
+    context.renderZfs({ status: 'ok', capacity_status: 'ok', datasets_status: 'ok', alarms,
+      pools: [{ name: 'tank', state: 'ONLINE', size_bytes: 10, used_bytes: 1, percent: 10, errors: 0, data_errors: 0, scan }] });
+    return context.elements.get('zfs-content').innerHTML;
+  };
+  const finished = { function: 'SCRUB', state: 'FINISHED', end_time: Date.now() / 1000 - 40 * 86400 };
+  assert(scanned(finished, []).includes('hw-pill-ok">scrub finished 40d ago<'));
+  assert(scanned(finished, [{ key: 'zfs/tank/scrub-overdue', text: 'zfs tank: last scrub 40 days ago' }]).includes('hw-pill-bad">scrub overdue, last 40d ago<'),
+    'never green while the overdue alarm is active');
+  assert(scanned(undefined, [{ key: 'zfs/tank/never-scrubbed', text: 'zfs tank: never scrubbed' }]).includes('hw-pill-bad">never scrubbed<'));
   context.renderZfs({ status: 'absent', pools: [] });
   assert.equal(context.elements.get('zfs-card').style.display, 'none');
 
@@ -1348,6 +1363,7 @@ function testHardwareSince() {
   context.renderHardware({ ...state, sensor_alarms: [fan], sensor_alarm_items: [item('fan/cpu', fan, t - 7 * 60)] });
   assert.equal(header(), '5 issues');
   assert(html().includes(fan) && html().includes('(7m)'));
+  assert(html().includes(`hw-pill-bad">critical</span> ${fan}`), 'an alarm row starts with its severity badge');
 
   context.renderHardware(state);
   assert.equal(header(), '4 issues');
@@ -1359,7 +1375,7 @@ function testHardwareSince() {
   assert.equal(context.sinceText(t + 3600), `${stamp(t + 3600)} (0s)`, 'a time in the future is not a negative age');
   for (const bad of [null, undefined, NaN, Infinity, 1e18, '5']) assert.equal(context.sinceText(bad), '', `no date from ${bad}`);
   assert(html().includes(`seen since ${context.sinceText(t - 2 * 86400 - 3600)}`) && html().includes('(2d 1h)'), 'an alarm older than the history says so');
-  assert(html().includes(`>since ${context.sinceText(t - 5 * 3600)}<`) && html().includes('(5h)') && html().includes('(2m)') && /\((59s|1m)\)/.test(html()));
+  assert(html().includes(`>since ${context.sinceText(t - 5 * 3600)}<`) && html().includes('(5h)') && html().includes('(2m)') && html().includes('(59s)'));
   assert.equal(html().split('check: journalctl').length - 1, 1, 'two journal lines in a row share one hint');
   assert(html().indexOf('check: journalctl') > html().indexOf('NVRM'), 'after the last of them');
   assert(html().includes('check: smartctl'));
@@ -1750,7 +1766,7 @@ function testPowerFromHwmonAndTotals() {
   // Only PSU input left: keep the compact bar, but do not imply a known total.
   context.sensors.data = context.sensors.data.filter(s => s.type !== 'power');
   context.tickTemps();
-  assert(bar().includes('class="power-bar"') && !bar().includes('No per-part breakdown'), bar());
+  assert(bar().includes('class="segment-bar"') && !bar().includes('class="segment"'), 'no parts, an empty bar: ' + bar());
   assert.equal(context.elements.get('power-value').textContent, 'Total unavailable');
   assert.equal(context.elements.get('power-value').title, '', 'no "at least 0 W" component note without components');
   assert(meters().includes('PS1 Input Power'), 'the individual reading remains on the card');
@@ -1838,7 +1854,7 @@ function testNoAgeBeforeFirstFetch() {
     querySelector: s => (s === '.refresh-btn' ? { dataset: { refresh: 'live' } } : time) };
   const context = vm.createContext({ Date, dataCache: {}, cardStatus: { cpu: { ok: true, lastSuccess: Date.now() - 30000 } },
     setInterval: fn => { tick = fn; return 1; }, document: { querySelectorAll: () => [toolbar] } });
-  evaluate(context, between(config, 'function formatTimeAgo', '// Keep relative ages readable') +
+  evaluate(context, between(config, 'function formatDuration', '// The one badge style') + between(config, 'function formatTimeAgo', '// Keep relative ages readable') +
     between(config, 'function formatAgeSeconds', '\n}\n') + '\n}\n' +
     between(app, 'const cacheDisplayInterval', '// Clean up intervals'));
   tick();
@@ -1944,7 +1960,7 @@ async function testStartupPolling() {
 
 function testPingDisplay() {
   const context = liveContext(['ping-value', 'ping-legend']);
-  const tooltip = { style: {} };
+  const tooltip = { style: {}, dataset: {} };
   context.dashboardConfig = { ping_targets: [{ address: 'example.test' }] };
   context.DEFAULT_PING_TARGETS = [];
   context.charts = { ping: makeChart() };
@@ -1991,9 +2007,9 @@ function testPingDisplay() {
   };
   const label = () => context.elements.get('ping-value-0').textContent;
 
-  expectTooltip(0, '—', '--');  // No measurement yet, so uptime is unknown.
+  expectTooltip(0, '--', '--');  // No measurement yet, so uptime is unknown.
   tick(20);
-  expectTooltip(1, '—', '100%');  // Initial padding is not a failed ping.
+  expectTooltip(1, '--', '100%');  // Initial padding is not a failed ping.
   expectTooltip(2, '20ms', '100%');
   frame(1966);
   now = 2020;  // A quick failure follows a slow poll before its animation ends.
@@ -2008,16 +2024,16 @@ function testPingDisplay() {
   expectTooltip(2, '0ms', '67%');
 
   evaluate(context, 'resizeHistory(5)');
-  expectTooltip(0, '—', '67%');  // New padding does not change the denominator.
+  expectTooltip(0, '--', '67%');  // New padding does not change the denominator.
   expectTooltip(3, 'down', '67%');
   evaluate(context, 'fillHistoryGaps(2)');
-  expectTooltip(3, '—', '67%');  // Pause/reconnect gaps are also unmeasured.
+  expectTooltip(3, '--', '67%');  // Pause/reconnect gaps are also unmeasured.
   expectTooltip(1, 'down', '67%');
   evaluate(context, 'resizeHistory(3)');
   expectTooltip(0, '0ms', '100%');
-  expectTooltip(1, '—', '100%');
+  expectTooltip(1, '--', '100%');
   evaluate(context, 'fillHistoryGaps(3)');
-  expectTooltip(2, '—', '--');  // Every measured sample has now aged out.
+  expectTooltip(2, '--', '--');  // Every measured sample has now aged out.
   tick(null);
   expectTooltip(2, 'down', '0%');
   tick(0);
@@ -2205,7 +2221,7 @@ async function testCapturePendingAndHiddenTab() {
   evaluate(context,
     between(config, 'const IP_INFO_TIMEOUT_MS', 'const SLOW_POLL_INTERVAL') +
     between(config, 'const dataCache =', '// The CPU core temperatures') +
-    between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
+    between(config, 'function formatDuration', '// The one badge style') + between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
     between(app, 'function createCaptureState', '// Unified processes table state') +
     between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
@@ -2271,7 +2287,7 @@ async function testCaptureCacheAge() {
   evaluate(context,
     between(config, 'const IP_INFO_TIMEOUT_MS', 'const SLOW_POLL_INTERVAL') +
     between(config, 'const dataCache =', '// The CPU core temperatures') +
-    between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
+    between(config, 'function formatDuration', '// The one badge style') + between(config, 'function formatTimeAgo', 'function updateCacheDisplay') +
     between(app, 'function createCaptureState', '// Unified processes table state') +
     between(app, 'function pollCapture', 'const networkCapture') +
     between(app, 'async function fetchSlowData', '// One poll at a time') +
@@ -2473,6 +2489,7 @@ function testLiveSampleTimes() {
     isConnected: false, pollingInterval: null, Date: { now: () => now },
     getCssColor: () => '#123456', getCssNumber: (_, fallback) => fallback, lsSet() {},
     createDropdownPicker: (_, options) => { picker = options; },
+    _ensurePingTooltip: () => ({ style: {}, dataset: {} }),
   });
   evaluate(context, between(charts, '// Data stores', '// Initialize charts'));
   evaluate(context, `
@@ -2921,7 +2938,7 @@ function testServicesCard() {
   assert.equal(elements.get('services-value').textContent, 'stale');
   assert.deepEqual(flags, { data: true, critical: false, warning: true });
   assert(elements.get('services-content').innerHTML.includes('stale, was up'));
-  assert(!elements.get('services-content').innerHTML.includes('svc-dot svc-up'));
+  assert(!elements.get('services-content').innerHTML.includes('hw-pill-ok'), 'a stale check is never shown as up');
 
   context.renderServices({ targets: [target('pages', null)] });
   assert.equal(elements.get('services-value').textContent, '--', 'nothing checked yet is not "all up"');
@@ -3130,8 +3147,29 @@ function testHardwareIndependentSources() {
   }
 }
 
+// A reply without a reading is no data (the last value stays, the card says
+// so), never a 0 that looks healthy.
+function testMissingReadingsAreNoData() {
+  const context = liveContext(['load-1m', 'load-5m', 'load-15m', 'load-value']);
+  context.getLoadClass = () => 'load-high';
+  evaluate(context, 'function tickLoad() {' + between(app, "  guard('load',", "  guard('ping',") + '}');
+  const el = id => context.elements.get(id);
+  context.load = { ok: true, data: { min1: 1, min5: 2, min15: 3, cpucore: 4 } };
+  context.tickLoad();
+  assert.deepEqual([el('load-1m').textContent, el('load-value').textContent, context.statuses.load], ['1.00', '4 cores', true]);
+  context.load = { ok: true, data: { min1: 5, min5: null, min15: 3, cpucore: 4 } };
+  context.tickLoad();
+  assert.equal(context.statuses.load, false, 'a missing reading is no data, not 0');
+  assert.equal(el('load-1m').textContent, '1.00', 'the last value stays');
+  context.load = { ok: true, data: { min1: 1, min5: 2, min15: 3 } };
+  context.tickLoad();
+  assert.deepEqual([el('load-value').textContent, el('load-1m').className], ['-- cores', 'load-num '], 'no core count: no per-core colour');
+  assert.deepEqual(context.errors, []);
+}
+
 function testContainerCard() {
   const context = liveContext(['containers-value', 'containers-content']);
+  evaluate(context, between(config, 'function formatAgeSeconds', 'function updateCacheDisplay'));
   context.updateCardCritical = () => {};
   evaluate(context, between(config, 'function escapeHtml', '// Connection state'));
   const now = Date.now();
@@ -3213,9 +3251,10 @@ function testContainerCard() {
 
 async function testContainerFastPolling() {
   const context = liveContext(['containers-value', 'containers-content']);
+  evaluate(context, between(config, 'function formatAgeSeconds', 'function updateCacheDisplay'));
   let clock = 100000, requests = 0;
   Object.assign(context, {
-    Date: {now: () => clock}, availableEndpoints: null, API_BASE: '/api/4',
+    Date: {now: () => clock, parse: Date.parse}, availableEndpoints: null, API_BASE: '/api/4',
     dashboardConfig: {containers: {enabled: true, check_interval: 10}},
     containersConfigured: () => true, updateCardCritical() {},
     safeFetch: async url => {
@@ -3696,7 +3735,7 @@ async function testAlarmHistory() {
   assert.equal(context.alarmEventLabel({ event: 'changed', reason: 'new_evidence' }), 'New evidence');
   assert.equal(context.alarmEventLabel({ event: 'reopened', reason: 'evidence_unavailable' }), 'Evidence unavailable; review no longer applies');
   assert(context.hwEventText(event('reopened', 1600, { reason: 'evidence_unavailable' })).includes('evidence unavailable; review no longer applies'));
-  assert(!context.hwEventText(event('changed', 1600, { reason: 'new_evidence' })).includes('? -> ?'));
+  assert(!context.hwEventText(event('changed', 1600, { reason: 'new_evidence' })).includes(' -> '));
   // A latched alarm whose fault comes back is not "new evidence".
   const returned = context.hwEventText(event('reopened', 1600, { reason: 'fault_returned' }));
   assert(returned.includes('fault returned: CPU fan') && !returned.includes('new evidence'), returned);
@@ -4485,7 +4524,7 @@ function testCpuCoreOrder() {
   for (const test of [testOpenPanels, testSavedProcessSort, testSavedCardOrder, testConfiguredCardOrder, testSavedHistoryCards, testHistoryViewRemoval, testGlobalHistoryRangeSaved, testCardWidthChoices, testCpuCoreOrder, testModernAlarmPresentation, testFailingPluginNotClear, testPostActionRefreshQueue, testStorageCards, testDeviceDiskActivity, testDiskAccountingHistory, testNetworkAccounting, testNetworkAccountingHistory, testCardVisibility, testHardwareMemoryRows, testHardwareErrorKeepsServerFindings, testHardwareIndependentSources, testPowerHistoryPerRecord, testHistoryCapabilities, testAlarmHistory, testAlarmHistoryRefresh, testAlarmHistoryFocus, testAlarmRetirement, testFansHeader, testVoltageReadings, testVoltageSourceFreshness, testPowerFromHwmonAndTotals, testHardwareShowsServerSensorAlarms, testHistoryGapSkip, testHistoryAxes, testTempLabelsAndLimits, testServicesCard, testThemes,testFetchBodyTimeout, testStartupReadTimeouts, testIpInfoTimeout, testGpuRecovery, testGpuUnavailableReadings, testGpuInfoUnavailableReadings,
     testGpuDescriptorPrecedence, testDriveTemperatureFreshness, testTempsWithoutSensors, testDriveUsageHidden, testSensorFreshness, testHardwareSince, testPausedStatus, testLiveRefreshButton, testNoAgeBeforeFirstFetch, testStartupPolling, testPingDisplay, testPingLoss,
     testStaticInfoRecovery, testSlowPollRenderIsolation, testCaptureCacheAge, testCapturePendingAndHiddenTab, testHistorySettingsLoading, testHistorySettingsPopupOwnership, testLiveSampleTimes,
-    testVersionFooter, testDrivePowerHistory, testContainerCard, testContainerFastPolling]) {
+    testVersionFooter, testDrivePowerHistory, testContainerCard, testContainerFastPolling, testMissingReadingsAreNoData]) {
     await test();
     console.log(`PASS ${test.name}`);
   }

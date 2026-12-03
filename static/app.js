@@ -609,45 +609,66 @@ historyLengthBtn.addEventListener('click', () => {
     chart.classList.remove('seg-hover');
     chart.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
   });
+  // A title becomes data-tip. Screen readers keep it as the description (and as
+  // the name of an icon-only control), since data-tip is not announced.
+  const adoptTitle = el => {
+    const text = el.getAttribute('title');
+    el.removeAttribute('title');
+    if (text && !el.hasAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', text);
+    if (text) { el.dataset.tip = text; el.setAttribute('aria-description', text); }
+    else { delete el.dataset.tip; el.removeAttribute('aria-description'); }
+  };
   const tipTarget = target => {
     if (!(target instanceof Element)) return null;
     const part = target.closest('.segment-chart [data-seg]');
     if (part) return { el: part, lines: part.dataset.tipLines.split('\n'), heading: true };
     const el = target.closest('[title], [data-tip]');
     if (!el) return null;
-    if (el.hasAttribute('title')) {
-      const text = el.getAttribute('title');
-      el.removeAttribute('title');
-      // The title was the accessible name of an icon-only control.
-      if (text && !el.hasAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', text);
-      if (text) el.dataset.tip = text; else delete el.dataset.tip;
-    }
+    if (el.hasAttribute('title')) adoptTitle(el);
     return el.dataset.tip ? { el, lines: el.dataset.tip.split('\n'), heading: false } : null;
   };
   let tipFor = null;
-  document.addEventListener('mouseover', e => {
-    const found = tipTarget(e.target);
-    if (found?.el === tipFor) return;  // still inside the same element
+  const show = (found, x, y) => {
     tipFor = found?.el || null;
     const part = found?.heading ? found.el : null;
     clearSegments(part?.closest('.segment-chart'));
+    watchTitle.disconnect();
     if (!found) { hideTip(); return; }
     if (part) {
       const chart = part.closest('.segment-chart');
       chart.querySelectorAll('.seg-hot').forEach(el => el.classList.remove('seg-hot'));
       chart.classList.add('seg-hover');
       chart.querySelectorAll(`[data-seg="${part.dataset.seg}"]`).forEach(el => el.classList.add('seg-hot'));
+    } else {
+      watchTitle.observe(found.el, { attributes: true, attributeFilter: ['title'] });
     }
-    showHtmlTip(found.lines, e.clientX, e.clientY, { heading: found.heading, owner: 'hover' });
+    showHtmlTip(found.lines, x, y, { heading: found.heading, owner: 'hover' });
+  };
+  let lastX = 0, lastY = 0;
+  // Code that sets el.title while it is hovered (a ticking age): take the new
+  // text at once, so neither the browser's tooltip nor the old text shows.
+  const watchTitle = new MutationObserver(() => {
+    if (tipFor?.hasAttribute('title')) show(tipTarget(tipFor), lastX, lastY);
+  });
+  document.addEventListener('mouseover', e => {
+    lastX = e.clientX; lastY = e.clientY;
+    const found = tipTarget(e.target);
+    if (found?.el === tipFor && tipFor?.isConnected) return;  // still inside the same element
+    show(found, e.clientX, e.clientY);
   });
   document.addEventListener('mousemove', e => {
+    lastX = e.clientX; lastY = e.clientY;
+    // The element under the pointer was redrawn (the power bar, every poll): find it again.
+    if (tipFor && !tipFor.isConnected) { show(tipTarget(e.target), e.clientX, e.clientY); return; }
     if (tip.dataset.owner === 'hover' && tip.style.opacity === '1') placeHtmlTip(tip, e.clientX, e.clientY);
   });
-  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { tipFor = null; clearSegments(); hideTip(); } });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) show(null); });
+  // A mouse click copies; a tap on a touch screen only shows the tooltip.
   document.addEventListener('click', e => {
-    if (!tipFor || !tipFor.contains(e.target) || getSelection()?.toString()) return;
-    if (e.target.closest('button, a, input, select, textarea, summary, label, [role="button"], [tabindex], th.sortable, .ip-copyable, .drag-handle')) return;
-    copyToClipboard(tipFor.dataset.tipLines || tipFor.dataset.tip).then(() => tip.insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
+    if (['touch', 'pen'].includes(e.pointerType) || getSelection()?.toString()) return;
+    if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, summary, label, [role="button"], [tabindex], th.sortable, .ip-copyable, .drag-handle, .col-resizer')) return;
+    const found = tipTarget(e.target);  // what is under the pointer now, even if just redrawn
+    if (found) copyTipText(found.lines.join('\n'));
   });
 })();
 

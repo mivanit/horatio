@@ -545,7 +545,7 @@ function drawPingBandPattern(entries) {
 // Rows for the shared tooltip. entry: {name,color,down,cur,min,max,pct}
 function pingRowsHTML(entries) {
   return entries.map(e => {
-    const cur = e.down ? 'down' : (e.cur == null ? '—' : `${e.cur}ms`);
+    const cur = e.down ? 'down' : (e.cur == null ? '--' : `${e.cur}ms`);
     const rng = (e.down || e.min == null) ? '' : `[${e.min}ms, ${e.max}ms]`;
     const pct = e.pct == null ? '<span></span>'
       : `<span class="r ${e.pct >= 100 ? 'text-success' : e.pct <= 0 ? 'text-error' : 'text-warning'}">${e.pct}%</span>`;
@@ -577,12 +577,26 @@ function showHtmlTip(lines, clientX, clientY, { heading = true, owner = 'chart' 
   el.style.opacity = 1;
   return el;
 }
+// Viewport coordinates: the tooltip is position: fixed, so even hidden it never
+// lengthens the page. Flipped left or up when it would leave the window.
 function placeHtmlTip(el, clientX, clientY) {
-  el.style.left = '0px';  // measure at full width, not squeezed against the right edge
-  let left = clientX + 14;
-  if (left + el.offsetWidth > document.documentElement.clientWidth - 8) left = clientX - 14 - el.offsetWidth;
-  el.style.left = window.scrollX + Math.max(8, left) + 'px';
-  el.style.top = window.scrollY + clientY - 10 + 'px';
+  el.style.left = el.style.top = '0px';  // measure at full size, not squeezed against an edge
+  const view = document.documentElement;
+  let left = clientX + 14, top = clientY - 10;
+  if (left + el.offsetWidth > view.clientWidth - 8) left = clientX - 14 - el.offsetWidth;
+  if (top + el.offsetHeight > view.clientHeight - 8) top = clientY - 10 - el.offsetHeight;
+  el.style.left = Math.max(8, left) + 'px';
+  el.style.top = Math.max(8, top) + 'px';
+}
+
+// Copy a tooltip's text, saying so once at its foot (or that it failed).
+function copyTipText(text) {
+  const el = _ensurePingTooltip();
+  const note = message => {
+    el.querySelector('.foot.copied')?.remove();
+    el.insertAdjacentHTML('beforeend', `<div class="foot copied">${message}</div>`);
+  };
+  copyToClipboard(text).then(() => note('Copied'), () => note('Copy failed'));
 }
 
 // Build a Chart.js tooltip config using the shared external HTML tooltip.
@@ -593,16 +607,17 @@ function pingTooltipCfg(entriesFor, footerFor, titleFor) {
     enabled: false,
     external: (ctx) => {
       const { chart, tooltip } = ctx;
-      if (tooltip.opacity === 0) { el.style.opacity = 0; return; }
+      // Only its own tooltip: one frame late, Chart.js would hide a hover tip.
+      if (tooltip.opacity === 0) { if (el.dataset.owner === 'chart') el.style.opacity = 0; chart._tooltipText = ''; return; }
       el.dataset.owner = 'chart';
       const i = tooltip.dataPoints[0].dataIndex;
       const title = titleFor ? titleFor(i) : (chart.data.labels?.[i] ?? '');
-      let html = `<div class="ttl">${title}</div><div class="grid">${pingRowsHTML(entriesFor(i))}</div>`;
-      if (footerFor) html += `<div class="foot">${footerFor()}</div>`;
+      let html = `<div class="ttl">${escapeHtml(title)}</div><div class="grid">${pingRowsHTML(entriesFor(i))}</div>`;
+      if (footerFor) html += `<div class="foot">${escapeHtml(footerFor())}</div>`;
       el.innerHTML = html;
+      chart._tooltipText = el.innerText;  // a click copies it (htmlTooltip's onClick)
       const r = chart.canvas.getBoundingClientRect();
-      el.style.left = window.scrollX + r.left + tooltip.caretX + 14 + 'px';
-      el.style.top  = window.scrollY + r.top  + tooltip.caretY - 10 + 'px';
+      placeHtmlTip(el, r.left + tooltip.caretX, r.top + tooltip.caretY);
       el.style.opacity = 1;
     }
   };

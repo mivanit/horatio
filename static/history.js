@@ -1761,7 +1761,8 @@ async function refreshHistoryCard(id) {
   } catch (err) {
     console.error('History refresh failed:', err);
     button.classList.add('refresh-error');
-    button.dataset.originalTitle = button.title;
+    // A hovered button's title has moved to data-tip (app.js): keep whichever holds it.
+    button.dataset.originalTitle = button.title || button.dataset.tip || '';
     button.title = `Refresh failed: ${err.message || err}`;
   } finally {
     button.classList.remove('refreshing');
@@ -1809,7 +1810,7 @@ async function refreshAllHistory() {
   } catch (err) {
     console.error('History refresh failed:', err);
     const msg = `Refresh failed: ${err.message || err}`;
-    allBtns.forEach(b => { b.classList.add('refresh-error'); b.dataset.originalTitle = b.title; b.title = msg; });
+    allBtns.forEach(b => { b.classList.add('refresh-error'); b.dataset.originalTitle = b.title || b.dataset.tip || ''; b.title = msg; });
   } finally {
     allBtns.forEach(b => b.classList.remove('refreshing'));
   }

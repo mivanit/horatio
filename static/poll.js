@@ -289,7 +289,7 @@ function diskScopeKey(io) {
     (io?.drives || []).map(d => diskSeriesKey(io, d)).sort()]);
 }
 function diskDisplayName(drive) {
-  const name = drive.name || drive.device || 'Unknown';
+  const name = drive.name || drive.device || '--';
   return drive.device && name !== drive.device ? `${name} (${drive.device})` : name;
 }
 // A total that is unknown reads "--", never a stale or zero value.
@@ -391,7 +391,7 @@ function networkInterfaceHidden(name) {
     && new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$').test(name));
 }
 function networkDisplayName(row) {
-  const name = row.name || row.interface || 'Unknown';
+  const name = row.name || row.interface || '--';
   return (row.interface && name !== row.interface ? `${name} (${row.interface})` : name)
     + (row.counted ? '' : ' (not in total)');
 }
@@ -523,7 +523,8 @@ async function fetchDataOnce() {
 
       cpuCoresValueEl.style.color = '';
       cpuCoresValueEl.textContent = percpu.data.length + ' cores';
-      updateCardNoData('cpu-cores', true);
+      // Cores without a single reading are no data, not idle.
+      updateCardNoData('cpu-cores', values.length > 0);
 
       // Cross-core spread (live): min/median/max across cores this poll
       if (!values.length) { updateCardNoData('cpu-cores-spread', false); return; }
@@ -736,19 +737,20 @@ async function fetchDataOnce() {
     // Network (sum all interfaces, use rate)
     const netInEl = document.getElementById('net-in-value');
     const netOutEl = document.getElementById('net-out-value');
-    if (network.ok) {
+    // An interface without its rates makes the total unknown (no data), as on
+    // the accounted path: never a partial sum or a 0.
+    const ifaces = network.ok && Array.isArray(network.data)
+      ? network.data.filter(iface => iface.interface_name && !iface.interface_name.startsWith('lo')) : null;
+    const rated = iface => Number.isFinite(iface.bytes_recv_rate_per_sec) && Number.isFinite(iface.bytes_sent_rate_per_sec);
+    if (ifaces && ifaces.every(rated)) {
       // MB/s summed over interfaces, each capped on its own (config.json
       // limits; Glances' deltas occasionally come out absurd). The total is not
       // capped: bridges, veths and tunnels count the same traffic again.
       let inMBps = 0, outMBps = 0;
-      if (Array.isArray(network.data)) {
-        network.data.forEach(iface => {
-          if (iface.interface_name && !iface.interface_name.startsWith('lo')) {
-            inMBps += clampRate((iface.bytes_recv_rate_per_sec || 0) / 1e6, limits.network_mbps);
-            outMBps += clampRate((iface.bytes_sent_rate_per_sec || 0) / 1e6, limits.network_mbps);
-          }
-        });
-      }
+      ifaces.forEach(iface => {
+        inMBps += clampRate(iface.bytes_recv_rate_per_sec / 1e6, limits.network_mbps);
+        outMBps += clampRate(iface.bytes_sent_rate_per_sec / 1e6, limits.network_mbps);
+      });
       pushHistory(history.netIn, inMBps);
       pushHistory(history.netOut, outMBps);
       animateValue(netInEl, inMBps, '', 2);
@@ -902,8 +904,9 @@ async function fetchDataOnce() {
         const ms = data?.latency_ms;
         if (history.pings[i]) pushHistory(history.pings[i], ms ?? null);
         const el = document.getElementById('ping-value-' + i);
-        // In the reply without a latency: it did not answer. Not in the reply: unknown.
-        if (el) el.textContent = ms != null ? ms.toFixed(1) : data ? 'down' : '--';
+        // No latency is "down", whatever the cause (no answer, not in the reply,
+        // ping could not run), as in the tooltip and the loss band.
+        if (el) el.textContent = ms != null ? ms.toFixed(1) : 'down';
         if (ms != null) worstMs = Math.max(worstMs, ms);
       });
       // This slot was actually measured (see history.pingGap).

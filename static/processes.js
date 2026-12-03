@@ -136,22 +136,13 @@ function applyProcessColWidths(table) {
   table.style.minWidth = widths ? '0' : '';
 }
 
-// Fit the columns unless this browser dragged its own widths. Run when the
-// table is built, when the card's width changes, and when new content no
-// longer fits a column (capture rates arriving), not on every poll.
+// Fit the columns unless this browser dragged its own widths: once, when the
+// table first has rows. The card's fit button fits again (after a resize, or
+// once values have grown); refitting by itself would make columns jump.
 function autoFitProcessColumns(table) {
   if (processWidthsCustom() || !table?.tBodies[0].rows.length) return;
   processAutoWidths = fitProcessColumns(table);
   applyProcessColWidths(table);
-}
-const processTableBox = globalThis.document?.getElementById?.('processes-table');
-let processTableBoxWidth = 0;
-if (processTableBox && typeof ResizeObserver === 'function') {
-  new ResizeObserver(() => {
-    if (processTableBox.clientWidth === processTableBoxWidth) return;
-    processTableBoxWidth = processTableBox.clientWidth;
-    autoFitProcessColumns(processTableBox.querySelector('table.process-table'));
-  }).observe(processTableBox);
 }
 
 // The card's fit button: drop dragged widths and fit again.
@@ -187,7 +178,7 @@ function fitProcessColumns(table) {
   const widths = PROCESS_COLUMNS.map((col, i) => {
     const cells = rows.map(row => textWidth(row.cells[i])).sort((a, b) => a - b);
     // Numbers are never cut: their widest. Text ends in "…": what most rows need.
-    const needed = col.cssClass === 'num-cell' ? cells.at(-1) : cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
+    const needed = col.cssClass.split(' ').includes('num-cell') ? cells.at(-1) : cells[Math.min(cells.length - 1, Math.floor(cells.length * 0.9))];
     return Math.ceil(Math.min(480, Math.max(needed, heads[i])));
   });
   // A group header (the capture controls over Up/Down, Read/Write) needs its
@@ -510,16 +501,25 @@ function initProcessTableListeners() {
     const handle = e.target.closest('.col-resizer');
     const table = handle?.closest('table');
     const cells = table?.tBodies[0].rows[0]?.cells;
-    if (!cells) return;
+    if (!cells || e.button !== 0) return;
     e.preventDefault();
-    PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = Math.round(cells[i].getBoundingClientRect().width); });
-    const key = handle.dataset.colKey, start = processColWidths[key], x0 = e.clientX;
-    const move = ev => { processColWidths[key] = Math.max(32, Math.round(start + ev.clientX - x0)); applyProcessColWidths(table); };
+    // Widths become this browser's own only once the strip really moves: a
+    // plain click on it (aiming for the sort) changes nothing.
+    const widths = PROCESS_COLUMNS.map((col, i) => Math.round(cells[i].getBoundingClientRect().width));
+    const key = handle.dataset.colKey, index = PROCESS_COLUMNS.findIndex(col => col.key === key), x0 = e.clientX;
+    let moved = false;
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 2) return;
+      if (!moved) PROCESS_COLUMNS.forEach((col, i) => { processColWidths[col.key] = widths[i]; });
+      moved = true;
+      processColWidths[key] = Math.max(32, Math.round(widths[index] + ev.clientX - x0));
+      applyProcessColWidths(table);
+    };
     handle.setPointerCapture(e.pointerId);
     handle.addEventListener('pointermove', move);
     handle.addEventListener('lostpointercapture', () => {
       handle.removeEventListener('pointermove', move);
-      lsSet('processColWidths', JSON.stringify(processColWidths));
+      if (moved) lsSet('processColWidths', JSON.stringify(processColWidths));
     }, { once: true });
   });
 
@@ -612,6 +612,7 @@ function renderUnifiedProcesses() {
   if (!hasAnyData) {
     processesTable.innerHTML = '<div class="empty-state">No process data</div>';
     lastProcessRowsHtml = null;
+    processesValueEl.textContent = 'of --';  // not the last count
     updateCardNoData('processes', false);
     return;
   }
@@ -725,7 +726,7 @@ function renderUnifiedProcesses() {
   if (procs.length === 0) {
     processesTable.innerHTML = '<div class="empty-state">No active processes</div>';
     lastProcessRowsHtml = null;
-    processesValueEl.textContent = '0';
+    processesValueEl.textContent = 'of 0';
   } else {
     processesValueEl.textContent = `of ${totalProcesses}`;
 
@@ -753,10 +754,8 @@ function renderUnifiedProcesses() {
     }).join('');
     if (rows !== lastProcessRowsHtml) {
       table.tBodies[0].innerHTML = rows;
-      const first = lastProcessRowsHtml === null;
       lastProcessRowsHtml = rows;
-      // Fitted once rows exist; again only when a value no longer fits its column.
-      if (first || !processAutoWidths || [...table.tBodies[0].querySelectorAll('td.num-cell')].some(td => td.scrollWidth > td.clientWidth + 1)) autoFitProcessColumns(table);
+      if (!processAutoWidths) autoFitProcessColumns(table);  // once; the fit button does it again
     }
     // Event handlers are set up via delegation in initProcessTableListeners()
   }

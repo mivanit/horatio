@@ -96,5 +96,7 @@ body { font-size: 110%; }
 .data-table :is(th, td), .hw-row, .status-text, .cache-time,
 .poll-label, .history-controls-label, .history-settings-row,
 .history-range-input, .history-settings-input, .dropdown-picker-input,
-.snapshot-time, .mail-muted, .alarm-legend, .alarm-axis { font-size: 14px; }
+.snapshot-time, .mail-muted, .alarm-legend, .alarm-axis,
+.hw-pill, .segment-legend, .svc-why, .container-details, .container-io,
+.drive-usage-footer .drive-rate { font-size: 14px; }
 :root :focus-visible { outline: 3px solid #ffff00; outline-offset: 2px; }

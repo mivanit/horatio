@@ -197,7 +197,7 @@ function renderContainers() {
   header.className = 'value ' + (bad ? 'text-error' : unknown ? 'text-warning' : '');
   header.title = data?.error ? 'Docker: ' + data.error : '';
   const ageEl = document.querySelector('#containers-card .snapshot-time');
-  if (ageEl) ageEl.textContent = age === null ? '' : `${Math.floor(age)}s ago`;
+  if (ageEl) ageEl.textContent = age === null ? '' : formatAgeSeconds(age);
   const content = rows.map(row => {
     const expectation = expected.find(e => e.engine === row.engine && e.name === row.name);
     // Docker keeps the last health status after a container stops; it is only
@@ -844,12 +844,13 @@ function renderZfs(data) {
       + badge(p.state === 'ONLINE' ? 'ok' : 'bad', p.state || 'unknown') + '</div>'
       + `<div class="drive-usage-header ${fill}"><span>${bytes(p.used_bytes)} / ${bytes(p.size_bytes)}</span><span>${Number.isFinite(p.percent) ? p.percent + '%' : '--'}</span></div>`
       + zfsPoolBar(p, data?.datasets_status === 'ok' ? data.datasets || [] : [])
-      + `<div class="badge-row">${zfsScanBadge(p.scan)}${errors}</div></div>`;
+      + `<div class="badge-row">${zfsScanBadge(p, data?.alarms)}${errors}</div></div>`;
   });
   const snapshots = (data?.snapshots || []).map(s => {
-    const age = Number.isFinite(s.age_seconds) ? `${formatDuration(s.age_seconds)} ago` : 'age unknown';
-    return `<div class="drive-usage-item"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'ok' : 'warn', s.status)}</div>`
-      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')} · ${age} · limit ${formatDuration(s.max_age_hours * 3600)} + ${formatDuration(s.grace_minutes * 60)}</div></div>`;
+    // No age when there is no qualifying snapshot to be old.
+    const age = Number.isFinite(s.age_seconds) ? ` · ${formatDuration(s.age_seconds)} ago` : '';
+    return `<div class="drive-usage-item zfs-snapshot"><div class="drive-usage-header"><span>${escapeHtml(s.dataset)}</span>${badge(s.status === 'ok' ? 'ok' : 'warn', s.status)}</div>`
+      + `<div class="mail-muted">${escapeHtml(s.latest || 'No qualifying snapshot')}${age} · limit ${formatDuration(s.max_age_hours * 3600)}${s.grace_minutes > 0 ? ` + ${formatDuration(s.grace_minutes * 60)} grace` : ''}</div></div>`;
   });
   const state = data?.status || 'pending';
   const unknown = data?.partial || state !== 'ok' || data?.capacity_status !== 'ok' || data?.datasets_status !== 'ok';
@@ -869,15 +870,20 @@ function renderZfs(data) {
   updateCardWarning('zfs', unknown || (Array.isArray(alarms) ? alarms.some(row => row.severity === 'warning') : (data?.pools || []).some(p => p.capacity_severity === 'warning') || (data?.snapshots || []).some(s => s.status !== 'ok')) ? 1 : 0, 0);
 }
 
-// The last scrub or resilver as a badge: green when it finished, blue while it
-// runs, amber when it was cancelled or there is no record.
-function zfsScanBadge(scan) {
-  if (!scan) return badge('warn', 'no scrub on record');
+// The last scrub or resilver as a badge. The backend's alarms decide red
+// (never scrubbed, overdue), so the badge never says green while the card is
+// red; blue while one runs, amber when it was cancelled; grey without details
+// (ZFS before 2.3 or a failed zpool status sends none: unknown, not "never").
+function zfsScanBadge(pool, alarms) {
+  const alarmed = what => (alarms || []).some(row => row.key === `zfs/${pool.name}/${what}`);
+  if (alarmed('never-scrubbed')) return badge('bad', 'never scrubbed');
+  const scan = pool.scan;
+  if (!scan) return badge('muted', 'scrub unknown', 'zpool gave no scrub details (ZFS before 2.3, or zpool status failed)');
   const what = String(scan.function || 'scan').toLowerCase();
   const state = String(scan.state || 'unknown').toUpperCase();
   if (state === 'FINISHED') {
     const ago = Number.isFinite(scan.end_time) ? ` ${formatDuration(Date.now() / 1000 - scan.end_time)} ago` : '';
-    return badge('ok', `${what} finished${ago}`);
+    return alarmed('scrub-overdue') ? badge('bad', `${what} overdue, last${ago}`) : badge('ok', `${what} finished${ago}`);
   }
   if (state === 'SCANNING') return badge('info', `${what} running`);
   return badge('warn', `${what} ${state.toLowerCase()}`);
@@ -895,7 +901,9 @@ function zfsPoolBar(pool, datasets) {
     if (!(total > 0 && Number.isFinite(pool.used_bytes))) return '';
     const free = Number.isFinite(pool.free_bytes) ? pool.free_bytes : total - pool.used_bytes;
     return segmentBarHTML([
-      { label: 'allocated', value: pool.used_bytes, text: formatBytes(pool.used_bytes), color: getDriveUsageColor(pool.percent),
+      { label: 'allocated', value: pool.used_bytes, text: formatBytes(pool.used_bytes),
+        // The pool's own capacity severity (its configured thresholds), as on the text line.
+        color: getCssColor(pool.capacity_severity === 'critical' ? '--color-error' : pool.capacity_severity === 'warning' ? '--color-warning' : '--color-success'),
         tip: [`${pool.name}: allocated`, `${formatBytes(pool.used_bytes)} · ${share(pool.used_bytes, total)}`, 'Dataset space unavailable, so no breakdown'] },
       { label: 'free', value: free, text: formatBytes(free), tip: [`${pool.name}: free`, `${formatBytes(free)} · ${share(free, total)}`] },
     ], { max: total });
@@ -961,7 +969,7 @@ function renderDrives(data, fetchOk = true) {
     const value = document.getElementById('drive-usage-value');
     if (value) {
       const top = known.length ? Math.max(...known) : null;
-      value.textContent = top == null ? '--' : `fullest ${top.toFixed(0)}%`;
+      value.textContent = top == null ? '--' : `fullest ${top.toFixed(1)}%`;  // as the rows, so text and colour agree
       value.className = 'value' + (top >= 90 ? ' text-error' : top >= 75 ? ' text-warning' : '');
     }
     updateCardNoData('drive-usage', fetchOk);

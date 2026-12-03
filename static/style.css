@@ -904,7 +904,7 @@ a.svc-label:hover { text-decoration: underline; }
   display: flex;
   gap: 1px;
   height: var(--segment-bar-height);
-  background: var(--bg-elevated);
+  background: var(--bg-bar);  /* the track: free space shows on any card or row background */
   border-radius: var(--radius);
   overflow: hidden;
   margin: 8px 0;
@@ -975,6 +975,8 @@ a.svc-label:hover { text-decoration: underline; }
 .zfs-pool { margin-bottom: 14px; }
 .zfs-pool .drive-usage-header { font-variant-numeric: tabular-nums; }
 .badge-row { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Snapshot names have no break points; wrap them inside the card. */
+.zfs-snapshot :is(.drive-usage-header > span, .mail-muted) { min-width: 0; overflow-wrap: anywhere; }
 .badge-row:empty { display: none; }
 
 .drive-usage-bar {
@@ -1145,7 +1147,7 @@ a.svc-label:hover { text-decoration: underline; }
 
 /* Chart tooltip shared by the ping / history charts (element created by config.js) */
 #ping-tooltip {
-  position: absolute;
+  position: fixed;  /* viewport coordinates; never lengthens the page */
   pointer-events: none;
   opacity: 0;
   transition: opacity .08s;
@@ -1349,6 +1351,8 @@ a.svc-label:hover { text-decoration: underline; }
   color: var(--text-muted);
   font-size: 11px;
   white-space: nowrap;
+  min-width: 9ch;  /* room for "1h 5m ago", so a fit made at "0s/10s" still holds */
+  text-align: right;
   text-transform: none;  /* Override th uppercase */
   margin-left: auto;  /* Push to right */
 }
@@ -1387,6 +1391,8 @@ a.svc-label:hover { text-decoration: underline; }
   color: var(--text-muted);
   font-size: 11px;
   white-space: nowrap;
+  min-width: 9ch;  /* room for "1h 5m ago", so a fit made at "0s/10s" still holds */
+  text-align: right;
   text-transform: none;  /* Override th uppercase */
   margin-left: auto;  /* Push to right */
 }

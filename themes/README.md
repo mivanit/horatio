@@ -163,12 +163,14 @@ shapes rather than colors:
   `.range-toggle`. Use `.card-toolbar button` to cover every card control,
   including info, hide and width buttons, and its hover/pressed/expanded states.
 - **Popups and tooltips**: `.dropdown-picker` (with `.dropdown-picker-item`),
-  `.history-settings-popup`, `.status-tooltip`, `#data-tip-tooltip`,
-  `#ping-tooltip`, `.toast`.
+  `.history-settings-popup`, `.status-tooltip`, `.toast`, and `#ping-tooltip`,
+  the one tooltip every hover text, chart and bar on the page uses.
 - **Inputs**: `input`, `select`, `.dropdown-picker-input`,
   `.history-range-input`, `.history-settings-input`.
 - **Tables and bars**: `.table-container`, `.data-table th`, `.data-table td`,
-  `.drive-usage-bar-container`, `.segment-bar` (height: `--segment-bar-height`), `.hw-pill`.
+  `.drive-usage-bar-container`, `.segment-bar` (height: `--segment-bar-height`),
+  and the state badges `.hw-pill` with `.hw-pill-ok`, `-warn`, `-bad`, `-info`
+  and `-muted`.
 
 To square every corner, including round dots and pills,
 `*, *::before, *::after { border-radius: 0 !important; }` is fine.

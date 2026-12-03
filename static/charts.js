@@ -285,9 +285,10 @@ function htmlTooltip(config) {
     const r = chart.canvas.getBoundingClientRect();
     showHtmlTip(lines, r.left + tooltip.caretX, r.top + tooltip.caretY);
   };
+  // A tap on a touch screen shows the tooltip; only a mouse click copies.
   config.options.onClick = (event, elements, chart) => {
-    if (!chart._tooltipText) return;
-    copyToClipboard(chart._tooltipText).then(() => el.insertAdjacentHTML('beforeend', '<div class="foot">Copied</div>'));
+    if (!chart._tooltipText || ['touch', 'pen'].includes(event.native?.pointerType)) return;
+    copyTipText(chart._tooltipText);
   };
   return config;
 }
