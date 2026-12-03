@@ -653,3 +653,32 @@ def test_lifespan_drains_replaced_recorder_before_closing_clients(
         assert stopped == [process]
 
     asyncio.run(run())
+
+
+def test_stop_glances_does_not_wait_on_a_process_stuck_in_the_kernel() -> None:
+    """SIGKILL waits for an uninterruptible call; stopping must not wait with it."""
+    import subprocess
+    from typing import cast
+
+    from horatio import app
+
+    calls: list[str] = []
+
+    class Stuck:
+        pid = 4242
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            calls.append("terminate")
+
+        def kill(self) -> None:
+            calls.append("kill")
+
+        def wait(self, timeout: float | None = None) -> None:
+            calls.append(f"wait {timeout}")
+            raise subprocess.TimeoutExpired("glances", timeout or 0)
+
+    app.stop_glances(cast(Any, Stuck()))
+    assert calls == ["terminate", "wait 5", "kill", "wait 5"]

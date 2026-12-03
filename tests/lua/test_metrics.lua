@@ -12,7 +12,7 @@ local readable = {
     ["/proc/cpuinfo"] = true, ["/sys/devices/system/cpu/cpu0/cache/index3/size"] = true,
     [cache_path] = true, [rates_path] = true,
     ["/proc/stat"] = true, ["/proc/net/dev"] = true, ["/proc/uptime"] = true,
-    ["/proc/net/route"] = true,
+    ["/proc/net/route"] = true, ["/proc/loadavg"] = true,
     ["/proc/sys/kernel/hostname"] = true, ["/proc/sys/kernel/osrelease"] = true,
     ["/etc/openwrt_release"] = true, ["/etc/os-release"] = true,
 }
@@ -637,6 +637,23 @@ for seconds, text in pairs({[0] = "0:00:00", [72843.7] = "20:14:03", [86400] = "
 end
 files["/proc/uptime"] = nil
 check(metrics.uptime() == "unknown", "no /proc/uptime")
+
+-- What could not be read is left out, never a 0 the dashboard would show as real.
+files["/proc/loadavg"] = nil
+local load = metrics.load()
+check(load.min1 == nil and load.min5 == nil and load.min15 == nil and load.cpucore == 2,
+    "an unreadable /proc/loadavg is no load, not 0; the core count is still read")
+files["/proc/loadavg"] = "0.50 0.40 0.30 1/100 123\n"
+load = metrics.load()
+check(load.min1 == 0.5 and load.min5 == 0.4 and load.min15 == 0.3, "a readable load is reported as read")
+local stat = files["/proc/stat"]
+files["/proc/stat"] = nil
+load = metrics.load()
+check(load.cpucore == nil, "no /proc/stat is an unknown core count, not 1")
+on_sleep = function() end
+local unread = metrics.sample()
+check(unread.cpu.total == nil and #unread.cpu.cores == 0, "an unreadable /proc/stat is no CPU reading, not 0% busy")
+files["/proc/stat"] = stat
 
 io.open, io.popen, os.rename, os.remove = real_open, real_popen, real_rename, real_remove
 print("All " .. checks .. " metrics checks passed")

@@ -121,7 +121,16 @@ def stop_glances(process: subprocess.Popen[bytes]) -> None:
         except subprocess.TimeoutExpired:
             core.logger.warning("Glances didn't stop gracefully, killing...")
             process.kill()
-            process.wait()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Stuck in the kernel (a dead mount): SIGKILL lands when the call
+                # returns. Waiting would hold every service stop until systemd's
+                # stop timeout.
+                core.logger.error(
+                    "Glances (pid %d) ignores SIGKILL; not waiting for it", process.pid
+                )
+                return
         core.logger.info("Glances process stopped")
 
 
@@ -240,12 +249,12 @@ async def check_disconnected_clients() -> None:
                                 " and ignores SIGKILL, likely on a dead mount; cards"
                                 " that use it are unavailable until it exits"
                             )
+                            # The glances/stuck alarm pages; no push of its own here.
                             core.logger.error(
                                 "%s (see /proc/%d/stack)",
                                 alarm_state.glances_stuck,
                                 glances.pid,
                             )
-                            notify.warn(alarm_state.glances_stuck)
                         why = None
                 if why:
                     alarm_state.glances_stuck = None

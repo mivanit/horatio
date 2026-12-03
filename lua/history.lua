@@ -90,7 +90,7 @@ local function build_record()
     -- CPU and network share one 1 s sampling window
     local sample = metrics.sample()
     local cpu = sample.cpu
-    record.cpu = {avg = cpu.total, min = cpu.total, max = cpu.total}
+    if cpu.total then record.cpu = {avg = cpu.total, min = cpu.total, max = cpu.total} end
     if #cpu.cores > 0 then
         local lo, hi = cpu.cores[1], cpu.cores[1]
         for _, v in ipairs(cpu.cores) do
@@ -192,8 +192,11 @@ local function build_record()
     end
 
     -- Load
+    -- Not read, not recorded: a gap in the chart, never a 0.
     local load_data = metrics.load()
-    record.load = {min1 = load_data.min1, min5 = load_data.min5, min15 = load_data.min15}
+    if load_data.min1 and load_data.min5 and load_data.min15 then
+        record.load = {min1 = load_data.min1, min5 = load_data.min5, min15 = load_data.min15}
+    end
 
     -- Ping. Record an entry for every target (one ping/cycle, so loss is 0 or 1):
     -- success -> {avg,min,max,loss=0}; timeout -> {loss=1.0} (avg omitted = full

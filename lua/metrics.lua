@@ -136,11 +136,10 @@ end
 -- Snapshot endpoints (no state needed)
 ------------------------------------------------------------------------
 
+-- What could not be read is left out (nil), never 0: the dashboard shows a
+-- missing reading as no data, and cannot tell a made-up 0 from a real one.
 function M.load()
-    local content = read_line("/proc/loadavg")
-    if not content then
-        return {min1 = 0, min5 = 0, min15 = 0, cpucore = 1}
-    end
+    local content = read_line("/proc/loadavg") or ""
     local m1, m5, m15 = content:match("^(%S+)%s+(%S+)%s+(%S+)")
     -- Count CPU cores
     local cpucore = 0
@@ -148,12 +147,11 @@ function M.load()
     if stat then
         for _ in stat:gmatch("\ncpu%d+") do cpucore = cpucore + 1 end
     end
-    if cpucore == 0 then cpucore = 1 end
     return {
-        min1 = tonumber(m1) or 0,
-        min5 = tonumber(m5) or 0,
-        min15 = tonumber(m15) or 0,
-        cpucore = cpucore
+        min1 = tonumber(m1),
+        min5 = tonumber(m5),
+        min15 = tonumber(m15),
+        cpucore = cpucore > 0 and cpucore or nil
     }
 end
 
@@ -324,8 +322,9 @@ end
 -- Rates between two snapshot pairs: {cpu = {total = pct, cores = {pct, ...}},
 -- network = {iface, ...}}, network entries shaped as /4/network serves them.
 local function measure(stat_a, net_a, stat_b, net_b)
-    local cpu = {total = 0, cores = {}}
-    if stat_a and stat_b then
+    -- No total without both /proc/stat reads: unknown (nil), not 0% busy.
+    local cpu = {cores = {}}
+    if stat_a and stat_b and stat_a.all and stat_b.all then
         cpu.total = busy_pct(stat_a.all, stat_b.all)
         for i = 1, math.min(#stat_a.cores, #stat_b.cores) do
             cpu.cores[i] = busy_pct(stat_a.cores[i], stat_b.cores[i])
@@ -418,7 +417,7 @@ end
 
 -- Best effort: without the file every request measures its own 1 s window.
 local function write_rates(stat, net, result)
-    if not stat or not stat.all or not net then return end
+    if not stat or not stat.all or not net or not result.cpu.total then return end
     local lines = {
         string.format("time %.2f", net.time),
         string.format("cpu %.0f %.0f", stat.all.idle, stat.all.total)

@@ -53,6 +53,12 @@ Releases are `vX.Y.Z` git tags (see [versions and updates](docs/operations.md#ve
   by nethogs, pidstat or nvidia-smi has a blank CPU cell, not 0.0%. A ping
   target without a latency reads "down". `N/A` and `?` are gone. The Network
   card's fallback total is no data when an interface has no rates.
+- **OpenWrt:** a router that cannot read `/proc/stat` or `/proc/loadavg`
+  reports no CPU or load reading (the card shows "No data") instead of 0% busy
+  or a load of 0 on 1 core, and records no zeros in history.
+- **Stuck Glances:** stopping the dashboard no longer waits about 90 s for a
+  Glances process stuck in the kernel, and the `glances/stuck` alarm is its
+  only notification (the watchdog sent a second one).
 - **Themes:** custom themes that styled `.power-bar`, `.power-seg`,
   `.power-legend`, `.status-badge` or `#data-tip-tooltip` need updating: they
   are now `.segment-bar`, `.segment`, `.segment-legend`, `.hw-pill` and
