@@ -1970,6 +1970,7 @@ function testPingDisplay() {
   context.escapeHtml = String;
   context.window = { scrollX: 0, scrollY: 0 };
   context._ensurePingTooltip = () => tooltip;
+  context.placeHtmlTip = () => {};
   evaluate(context,
     between(config, 'function pingWinUp', '// Canvas hatch') +
     between(config, 'function pingRowsHTML', 'function _ensurePingTooltip') +

@@ -253,7 +253,7 @@ function createRateColumn(key, label, field, width, group) {
     // KB); every rate on the page is shown in decimal KB/s and MB/s.
     render: (p) => p[field] !== undefined ? formatNetworkRate(p[field] * 1.024) : '',
     color: (p) => p[field] !== undefined ? getNetworkRateColor(p[field]) : null,
-    widest: '999.9 KB/s',
+    widest: '999.9 MB/s',
     cssClass: 'num-cell'
   };
 }
